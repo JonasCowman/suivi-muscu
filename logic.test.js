@@ -540,4 +540,42 @@ for (const advice of [[{ t: '' }], [{ t: 'x', s: ['inconnue'] }], 'x', [{ t: 'x'
 // Réponses gardées dans le profil : mots courts seulement
 assert.deepStrictEqual(L.migrate({ v: 2, logs: {}, profile: { ...prof, morpho: { cage: 'non', ant: ['genou', 'genou'], bad: '<b>', X: 'y', n: 5, liste: [1] } }, program: mini }, DEF).profile.morpho, { cage: 'non', ant: ['genou'] });
 assert.ok(!('morpho' in L.migrate({ v: 2, logs: {}, profile: prof, program: mini }, DEF).profile));
+// Muscles prioritaires (règles validées le 28/11/2026) : haut de la fourchette, en premier, 2 au plus
+const pr = (prios, t = [], equipment = FULL) => L.generateProgram({ equipment, refused: [], start: '2027-01-04', tags: t, prios }, LIB);
+const volOf = (g, m) => g.program.sessions.flatMap(s => s.ex).reduce((n, e) => n + e.s * (e.muscles[m] || 0), 0);
+const pecs = pr(['pecs']);
+assert.strictEqual(volOf(pecs, 'pecs'), 12);
+assert.deepStrictEqual(list(pecs)['upper-a'], 'dchalteres4 pecfly4 tractions3 rowingmachine2 latpoulie2 oiseau2 curlincline2', 'pecs en premier');
+assert.deepStrictEqual(pecs.program.sessions.map(s => s.id), ['upper-a', 'lower-a', 'upper-b', 'lower-b'], 'haut du corps : jours inchangés');
+assert.ok(pecs.why.some(w => w.tags[0] === 'prio' && w.txt.startsWith('Pectoraux : 12 séries')));
+// Premier muscle du bas : Lower le lundi et le jeudi, identifiants inchangés ; leg extension ajouté, jamais à l'échec
+const quad = pr(['quadriceps']);
+assert.deepStrictEqual(quad.program.sessions.map(s => [s.id, s.dow, s.name]), [['lower-a', 1, 'Lundi — Lower A'], ['upper-a', 2, 'Mardi — Upper A'], ['lower-b', 4, 'Jeudi — Lower B'], ['upper-b', 5, 'Vendredi — Upper B']]);
+assert.strictEqual(list(quad)['lower-b'], 'presse4 legext2 sdjt3 molletsassis2 crunch2');
+assert.ok(exOf(quad, 'legext').noFail);
+// Deltoïdes latéraux et postérieurs ensemble : 6 + 6
+const delts = pr(['epaules_lat', 'epaules_post']);
+assert.deepStrictEqual([volOf(delts, 'epaules_lat'), volOf(delts, 'epaules_post')], [6, 6]);
+// Ischios prioritaires = « Ischios en retard »
+assert.deepStrictEqual(list(pr(['ischios'])), list(mo(['ischios_retard'])));
+// 2 au plus, muscle inconnu ignoré ; antécédent coude : triceps sous le haut, signalé
+assert.deepStrictEqual(list(pr(['pecs', 'dos', 'biceps'])), list(pr(['pecs', 'dos'])));
+assert.deepStrictEqual(list(pr(['avantbras'])), list(neutral));
+assert.deepStrictEqual(pr(['triceps'], ['ant_coude']).short, [{ m: 'triceps', v: 7, high: 10 }]);
+// Exercice ajouté : chaîne de remplacement si le matériel manque
+assert.strictEqual(list(pr(['fessiers'], [], FULL.filter(q => q !== 'poulie')))['lower-b'].split(' ')[0], 'kickbackelastique4');
+assert.strictEqual(list(pr(['adducteurs'], [], FULL.filter(q => q !== 'machines')))['lower-b'].split(' ')[0], 'sumosquat4');
+// Repos de 1 min 30 au plus en isolation ; bloc 4 : +1 série (extra), pas en semaine allégée
+assert.ok(pecs.program.sessions.flatMap(s => s.ex).filter(e => e.muscles.pecs === 1 && e.iso).every(e => e.rest <= 90));
+const fly = exOf(pecs, 'pecfly');
+assert.deepStrictEqual(fly.extra, { from: 19, to: 23, s: 1 });
+assert.ok(!('extra' in exOf(pecs, 'tractions')));
+L.setProgram(pecs.program);
+assert.deepStrictEqual([17, 18, 19, 23, 24].map(w => L.setsFor(w, fly)), [4, 2, 5, 5, 2]);
+assert.strictEqual(L.setsFor(19, { ...fly, bonus: 1 }, 2), 4, 'fatigue à 2 : séries bonus retirées');
+L.setProgram(DEF);
+assert.deepStrictEqual(L.validateProgram(pecs.program), []);
+for (const extra of [{ from: 19, to: 23 }, { from: 20, to: 19, s: 1 }, { from: 19, to: 23, s: 9 }, 1]) assert.strictEqual(L.validateProgram({ ...pecs.program, keyLifts: [], sessions: [{ ...pecs.program.sessions[0], ex: [{ ...fly, extra }] }] }).length, 1, JSON.stringify(extra));
+// Choix gardés dans le profil, dans l'ordre
+assert.deepStrictEqual(L.migrate({ v: 2, logs: {}, profile: { ...prof, morpho: { prio: ['quadriceps', 'pecs'] } }, program: mini }, DEF).profile.morpho, { prio: ['quadriceps', 'pecs'] });
 console.log('logic ok');

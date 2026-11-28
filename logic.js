@@ -60,6 +60,7 @@ function validateProgram(p) {
         if (!isRange(e.r)) err.push(`${w} : "r" = fourchette de reps [min, max].`);
         if (!isInt(e.rest, 10, 600)) err.push(`${w} : "rest" = repos en secondes (10 à 600).`);
         if (e.bonus !== undefined && !isInt(e.bonus, 1, (e.s || 1))) err.push(`${w} : "bonus" doit être inférieur ou égal à "s".`);
+        if (e.extra !== undefined && !(isObj(e.extra) && isInt(e.extra.from, 1, 104) && isInt(e.extra.to, e.extra.from, 104) && isInt(e.extra.s, 1, 5))) err.push(`${w} : "extra" = { "from": semaine, "to": semaine, "s": séries en plus (1 à 5) }.`);
         for (const [k, list] of [['joints', JOINTS], ['patterns', PATTERNS]]) if (e[k] !== undefined && !(Array.isArray(e[k]) && e[k].every(x => Object.hasOwn(list, x)))) err.push(`${w} : "${k}" = liste parmi ${Object.keys(list).join(', ')}.`);
         if (e.cat !== undefined && e.cat !== 'postural') err.push(`${w} : "cat" = "postural" ou supprime le champ.`);
         if (e.inc !== undefined && !(typeof e.inc === 'number' && e.inc > 0 && e.inc <= 20)) err.push(`${w} : "inc" = hausse de charge en kg (plus de 0, 20 maximum).`);
@@ -171,6 +172,7 @@ function rangeFor(week, ex) {
 
 function setsFor(week, ex, fatigue = 0) {
   if (isLight(week, fatigue)) return Math.ceil(ex.s / 2);
+  if (ex.extra && week >= ex.extra.from && week <= ex.extra.to) return ex.s + ex.extra.s - (fatigue === 2 && ex.bonus ? ex.bonus : 0);
   if (fatigue === 2 && ex.bonus) return ex.s - ex.bonus;
   return ex.s;
 }
@@ -397,9 +399,13 @@ function toProgramEx(e, s, blocks, tags = []) {
   return JSON.parse(JSON.stringify(out));
 }
 
-// Renvoie { program, low, why } : low = muscles sous leur base [{ m, v, base }] ; why = ce que la morphologie change [{ txt, tags }].
-// program null si aucune séance n'est possible. tags : étiquettes de morphologie et d'antécédents (morphoTags)
-function generateProgram({ equipment, refused = [], start, tags = [] }, lib) {
+// Renvoie { program, low, short, why } : low = muscles sous leur base [{ m, v, base }] ; short = muscles prioritaires sous le haut de leur fourchette [{ m, v, high }] ;
+// why = ce qui change [{ txt, tags }]. program null si aucune séance n'est possible. tags : étiquettes de morphologie et d'antécédents (morphoTags) ;
+// prios : muscles prioritaires, dans l'ordre (2 au plus, règles MORPHO.priority)
+function generateProgram({ equipment, refused = [], start, tags = [], prios = [] }, lib) {
+  const Q = lib.MORPHO.priority;
+  prios = prios.filter(m => Object.hasOwn(Q.high, m)).slice(0, Q.max);
+  tags = [...new Set([...tags, ...prios.filter(m => Q.tag[m]).map(m => Q.tag[m])])];
   const byId = Object.fromEntries(lib.CATALOGUE.map(e => [e.id, e]));
   const banned = id => byId[id].incompatibleWith.some(t => tags.includes(t));
   const allowed = id => byId[id].equipment.some(a => a.every(q => equipment.includes(q))) && !refused.includes(id) && !(byId[id].fromWeek > 1) && !banned(id);
@@ -422,15 +428,53 @@ function generateProgram({ equipment, refused = [], start, tags = [] }, lib) {
     list.reduce((a, x) => x.s < a.s ? x : a).s++;
   }
   const vol = volumeOf(built, byId), low = Object.entries(lib.VOLUME_BASE).map(([m, base]) => ({ m, v: vol[m] || 0, base })).filter(x => x.v < x.base);
-  const sessions = built.map(({ id, dow, name, focus, ex }) => ({ id, dow, name, focus, ex: ex.filter(x => x.id).map(x => toProgramEx(byId[x.id], x.s, lib.BLOCKS, tags)) })).filter(s => s.ex.length);
-  if (!sessions.length) return { program: null, low, why };
+  // Muscles prioritaires : haut de la fourchette, par +1 série puis un exercice ciblé (remplaçants du catalogue si besoin)
+  for (const s of built) s.ex = s.ex.filter(x => x.id);
+  const total = s => s.ex.reduce((t, x) => t + x.s, 0), short = [], high = { ...Q.high };
+  if (Q.both.muscles.every(m => prios.includes(m))) for (const m of Q.both.muscles) high[m] = Q.both.high;
+  for (const m of prios) {
+    const before = vol[m] || 0, add = [];
+    while ((volumeOf(built, byId)[m] || 0) < high[m]) {
+      const list = built.filter(s => total(s) < Q.maxSession).flatMap(s => s.ex).filter(x => mainMuscle(byId[x.id]) === m && x.s < Q.maxEx);
+      if (list.length) { list.reduce((a, x) => x.s < a.s ? x : a).s++; continue; }
+      const here = new Set(built.flatMap(s => s.ex.map(x => x.id))), tg = Q.targets[m], iso = e => !isPoly(e);
+      const rest = lib.CATALOGUE.filter(e => mainMuscle(e) === m).map((e, i) => [e, i]).sort(([a, i], [b, j]) => (!iso(a) - !iso(b)) || (!a.recommendedFor.some(t => tags.includes(t)) - !b.recommendedFor.some(t => tags.includes(t))) || i - j).map(([e]) => e.id);
+      const cand = [...new Set([...(tg ? [tg, ...byId[tg].swapIds] : []), ...rest])].find(x => mainMuscle(byId[x]) === m && allowed(x) && !here.has(x));
+      const ses = built.filter(s => s.id.startsWith('upper') === Q.upper.includes(m) && total(s) <= Q.maxSession - 2).map((s, i) => [s, i]).sort(([a, i], [b, j]) => total(a) - total(b) || i - j)[0];
+      if (!cand || !ses) break;
+      ses[0].ex.push({ id: cand, from: cand, s: 2 }); add.push(byId[cand].n);
+    }
+    const v = volumeOf(built, byId)[m] || 0;
+    if (v < high[m]) short.push({ m, v, high: high[m] });
+    why.push({ txt: `${MUSCLES[m]} : ${String(v).replace('.', ',')} séries par semaine au lieu de ${String(before).replace('.', ',')}${add.length ? `, avec ${add.join(', ')}` : ''}. Ses exercices passent en premier`, tags: ['prio'] });
+  }
+  // Ordre : exercices imposés en tête par la morphologie, puis ceux des muscles prioritaires
+  const pin = new Set(Object.entries(Q.pinned).filter(([t]) => tags.includes(t)).flatMap(([, ids]) => ids));
+  const rank = x => pin.has(x.id) ? 0 : 1 + (prios.includes(mainMuscle(byId[x.id])) ? prios.indexOf(mainMuscle(byId[x.id])) : prios.length);
+  if (prios.length) for (const s of built) s.ex.sort((a, b) => rank(a) - rank(b));
+  // Bloc 4 : +1 série sur leurs exercices, tant que la séance reste sous le plafond
+  for (const s of built) { let room = Q.maxSession - total(s); for (const x of s.ex) if (prios.includes(mainMuscle(byId[x.id])) && room > 0) { x.extra = true; room--; } }
+  // Premier muscle du bas du corps : séances du bas en début de semaine
+  const lowerFirst = prios.length && !Q.upper.includes(prios[0]);
+  if (lowerFirst) why.push({ txt: 'Séances du bas du corps le lundi et le jeudi', tags: ['prio'] });
+  const DAY = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+  const sessions = built.map(({ id, dow, name, focus, ex }) => {
+    const d = lowerFirst ? Q.lowerFirst[id] : dow;
+    return { id, dow: d, name: `${DAY[d]} — ${name.split(' — ').pop()}`, focus, ex: ex.map(x => {
+      const e = toProgramEx(byId[x.id], x.s, lib.BLOCKS, tags), mine = prios.includes(mainMuscle(byId[x.id]));
+      if (mine && e.iso) e.rest = Math.min(e.rest, Q.isoRest);
+      if (x.extra) e.extra = { from: Q.block4.from, to: Q.block4.to, s: Q.block4.s };
+      return e;
+    }) };
+  }).filter(s => s.ex.length).sort((a, b) => a.dow - b.dow);
+  if (!sessions.length) return { program: null, low, short, why };
   // Objectifs de charge : l'exercice de base, ou celui qui le remplace ; retiré par la morphologie : plus d'objectif
   const keyLifts = [...new Set(lib.UPPER_LOWER.keyLifts.map(k => (built.flatMap(s => s.ex).find(x => x.from === k) || {}).id).filter(Boolean))];
   const ids = sessions.map(x => x.id), advice = lib.MORPHO.advice.filter(a => tags.includes(a.tag)).map(({ t, s: on }) => on ? { t, s: on.filter(x => ids.includes(x)) } : { t }).filter(a => !a.s || a.s.length);
   const mesos = lib.BLOCKS.flatMap((b, i) => [
     { id: 'B' + (i + 1), name: `Bloc ${i + 1} ${b.name}`, from: 6 * i + 1, to: 6 * i + 5, phase: 'Prise de muscle', bigR: [...b.poly], rirBig: b.rirPoly, rirIso: b.rirIso },
     { id: 'A' + (i + 1), name: 'Semaine allégée', from: 6 * i + 6, to: 6 * i + 6, deload: true, phase: 'Récupération' }]);
-  return { program: { format: 'suivi-muscu-programme', version: 1, generated: true, name: lib.UPPER_LOWER.name, start, weeks: 6 * lib.BLOCKS.length, rirLight: '3', keyLifts, mesos, sessions, ...(advice.length ? { advice } : {}) }, low, why };
+  return { program: { format: 'suivi-muscu-programme', version: 1, generated: true, name: lib.UPPER_LOWER.name, start, weeks: 6 * lib.BLOCKS.length, rirLight: '3', keyLifts, mesos, sessions, ...(advice.length ? { advice } : {}) }, low, short, why };
 }
 
 // Repos après une série W, selon le pourcentage de la charge de travail (barème fourni par l'utilisateur)

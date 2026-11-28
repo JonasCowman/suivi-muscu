@@ -448,7 +448,11 @@ function viewProgramCard() {
 // cycle : nouveau cycle. Dernière semaine : lundi prochain, pour finir la semaine allégée
 function openGen(cycle) {
   const saved = db.profile || ui.genSaved || {};
-  ui.gen = { equipment: saved.equipment || Object.keys(EQUIPMENT), refused: saved.refused || [], morpho: { ...saved.morpho }, zones: true, start: !db.profile ? ui.setup.start || nextMonday() : cycle && cycleState(today(), db.shifts) === 'last' ? addDays(wk(), 7) : P.generated && !cycle ? P.start : nextMonday(), res: null };
+  const morpho = { ...saved.morpho };
+  // Question « Ischios en retard » remplacée par Ischios prioritaires (28/11/2026)
+  if (morpho.ischios === 'oui' && !(morpho.prio || []).length) morpho.prio = ['ischios'];
+  delete morpho.ischios;
+  ui.gen = { equipment: saved.equipment || Object.keys(EQUIPMENT), refused: saved.refused || [], morpho, zones: true, start: !db.profile ? ui.setup.start || nextMonday() : cycle && cycleState(today(), db.shifts) === 'last' ? addDays(wk(), 7) : P.generated && !cycle ? P.start : nextMonday(), res: null };
 }
 
 function viewGen() {
@@ -457,7 +461,7 @@ function viewGen() {
   const all = Object.keys(EQUIPMENT), chk = (k, v, label, on) => `<label class="chk"><span>${esc(label)}</span><input type="checkbox" data-g="${k}" value="${v}" ${on ? 'checked' : ''}></label>`;
   let h = `<div class="gen"><h1 tabindex="-1">${db.profile ? 'Créer un programme' : 'Adapter le programme'}</h1><div class="mut">Upper/Lower : 4 séances par semaine, 24 semaines, prise de muscle, en salle.</div>`;
   h += `<h2>Mon corps</h2><div class="card"><div class="mut" style="margin-bottom:8px">Réponds à ce que tu sais. « Je ne sais pas » ne change rien au programme.</div>`;
-  MORPHO.cards.forEach((c, ci) => { h += `<details><summary><span>${esc(c.name)}</span><span class="mut" data-gm="${ci}">${answered(c, g.morpho)}</span></summary>${c.q.map(q => viewQuestion(q, g.morpho[q.id])).join('')}${ci === MORPHO.cards.length - 1 ? '<div class="mut" style="padding:8px 0">Données de santé : elles restent sur ce téléphone et dans tes sauvegardes.</div>' : ''}</details>`; });
+  MORPHO.cards.forEach((c, ci) => { h += `<details><summary><span>${esc(c.name)}</span><span class="mut" data-gm="${ci}">${answered(c, g.morpho)}</span></summary>${c.q.map(q => viewQuestion(q, g.morpho[q.id])).join('')}${c.q.some(q => q.id === 'trapezes') ? viewPrio(g.morpho) : ''}${ci === MORPHO.cards.length - 1 ? '<div class="mut" style="padding:8px 0">Données de santé : elles restent sur ce téléphone et dans tes sauvegardes.</div>' : ''}</details>`; });
   const miss = all.length - g.equipment.length;
   h += `</div><h2>Ma salle</h2><div class="card"><details><summary><span>Il manque quelque chose dans ma salle</span><span class="mut" data-gq>${miss ? miss + ' manquant' + (miss > 1 ? 's' : '') : ''}</span></summary><div role="group" aria-label="Mon matériel">${chk('all', '', 'Salle complète (tout)', g.equipment.length === all.length)}${all.map(k => chk('eq', k, EQUIPMENT[k], g.equipment.includes(k))).join('')}</div></details></div>`;
   h += `<h2>Exercices refusés</h2><div class="card"><div class="mut" style="margin-bottom:8px">Facultatif. Coche ceux que tu ne veux pas faire.</div>`;
@@ -475,6 +479,23 @@ function viewQuestion(q, v) {
   if (q.multi) return `<fieldset class="mq"><legend>${esc(q.label)}</legend><div class="mut">${esc(q.help)}</div>${q.opts.map(([k, l]) => `<label class="chk"><span>${esc(l)}</span><input type="checkbox" data-g="mqm" data-q="${q.id}" value="${k}" ${(v || []).includes(k) ? 'checked' : ''}></label>`).join('')}</fieldset>`;
   return `<fieldset class="mq"><legend>${esc(q.label)}</legend><div class="mut">${esc(q.help)}</div><div class="seg">${[...q.opts, ['', 'Je ne sais pas']].map(([k, l]) => `<label><input type="radio" name="mq-${q.id}" data-g="mq" data-q="${q.id}" value="${k}" ${(v || '') === k ? 'checked' : ''}><span>${esc(l)}</span></label>`).join('')}</div></fieldset>`;
 }
+// Muscles prioritaires : cases dans l'ordre du clic, 2 au plus, trapèzes bloqués si « Trapèzes dominants »
+function viewPrio(m) {
+  const Q = MORPHO.priority, list = m.prio || [];
+  return `<fieldset class="mq"><legend>Muscles prioritaires</legend><div class="mut">Facultatif, ${Q.max} au plus. Le premier coché passe en premier.</div>${Object.keys(Q.high).map(k => `<label class="chk"><span>${esc(MUSCLES[k])} <b class="c" data-pn="${k}">${list.includes(k) ? 'n° ' + (list.indexOf(k) + 1) : ''}</b></span><input type="checkbox" data-g="prio" value="${k}" ${list.includes(k) ? 'checked' : prioOff(k, m) ? 'disabled' : ''}></label>`).join('')}<div class="mut" data-pmax aria-live="polite"></div></fieldset>`;
+}
+// Case désactivée : déjà 2 muscles, ou muscle bloqué par une réponse (trapèzes dominants)
+function prioOff(k, m) { const Q = MORPHO.priority; return (m.prio || []).length >= Q.max || (!!Q.blocked[k] && morphoTags(m, MORPHO).includes(Q.blocked[k])); }
+// Numéros et cases désactivées, sans nouveau rendu (le focus reste)
+function syncPrio() {
+  const Q = MORPHO.priority, m = ui.gen.morpho, list = m.prio || [], full = list.length >= Q.max;
+  document.querySelectorAll('[data-g=prio]').forEach(b => {
+    const k = b.value;
+    b.disabled = !b.checked && prioOff(k, m);
+    $(`[data-pn=${k}]`).textContent = list.includes(k) ? 'n° ' + (list.indexOf(k) + 1) : '';
+  });
+  $('[data-pmax]').textContent = full ? `${Q.max} au plus : décoche un muscle pour en choisir un autre.` : '';
+}
 function answered(c, m) { const n = c.q.filter(q => q.multi ? (m[q.id] || []).length : m[q.id]).length; return n ? n + ' réponse' + (n > 1 ? 's' : '') : ''; }
 // Zones à suivre au check-in pour les antécédents cochés, sauf celles déjà suivies (même articulation seule)
 function antZones(tags, have = []) {
@@ -482,12 +503,13 @@ function antZones(tags, have = []) {
     .map(t => ({ id: 'z' + Date.now().toString(36) + t.slice(4), label: MORPHO.zones[t][0], tags: [MORPHO.zones[t][1]] }));
 }
 
-function viewGenPreview({ program, low, why, zones }) {
+function viewGenPreview({ program, low, short, why, zones }) {
   let h = `<div class="gen"><h1 tabindex="-1">Aperçu</h1><div class="mut" style="margin-bottom:12px">${esc(program.name)} · début le ${esc(frDate(program.start))}. Reps du premier bloc.</div>`;
+  if (short.length) h += `<div class="banner mid" role="status">${short.map(x => `${esc(MUSCLES[x.m])} : ${fmt(x.v)} séries par semaine au lieu de ${fmt(x.high)} (plafond de 22 séries par séance, ou exercice impossible).`).join('<br>')}</div>`;
   if (low.length) h += `<div class="banner mid" role="status">${low.map(x => x.v ? `${esc(MUSCLES[x.m])} : ${fmt(x.v)} séries par semaine au lieu de ${fmt(x.base)}.` : `${esc(MUSCLES[x.m])} : aucun exercice possible avec tes réponses.`).join('<br>')}</div>`;
   h += `<h2>Ce qui change pour toi</h2><div class="card">${why.length ? why.map(w => `<div style="padding:5px 0">${esc(w.txt)}<div class="mut">${w.tags.map(t => esc(MORPHO.labels[t] || t)).join(', ')}</div></div>`).join('') : '<div class="mut">Rien : c\'est le programme de base.</div>'}</div>`;
   if (program.advice) h += `<h2>Conseils</h2><div class="card">${program.advice.map(a => `<div style="padding:5px 0">${esc(a.t)}</div>`).join('')}</div>`;
-  for (const s of program.sessions) h += `<h2>${esc(s.name)}</h2><div class="card">${s.ex.map(e => `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${e.s} × ${(e.big ? program.mesos[0].bigR : e.r).join('-')}</span></div>${e.note ? `<div class="mut">${esc(e.note)}</div>` : ''}</div>`).join('')}</div>`;
+  for (const s of program.sessions) h += `<h2>${esc(s.name)}</h2><div class="card">${s.ex.map(e => `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${e.s} × ${(e.big ? program.mesos[0].bigR : e.r).join('-')}</span></div>${e.note ? `<div class="mut">${esc(e.note)}</div>` : ''}${e.extra ? `<div class="mut">+${e.extra.s} série semaines ${e.extra.from} à ${e.extra.to}</div>` : ''}</div>`).join('')}</div>`;
   if (zones.length) h += `<div class="card" style="margin-top:12px"><label class="chk" style="border:0"><span>Suivre ${esc(zones.map(z => z.label.toLowerCase()).join(', '))} au check-in après chaque séance</span><input type="checkbox" data-g="zones" ${ui.gen.zones ? 'checked' : ''}></label></div>`;
   return h + `<div class="mut" style="margin:12px 0">Ce programme ne remplace pas un avis médical. En cas de douleur ou de doute, demande à un professionnel de santé.</div><button class="primary" style="width:100%" data-a="gen-accept">Accepter ce programme</button><button style="width:100%;margin-top:8px" data-a="gen-edit">Modifier mes réponses</button><button class="ghost" style="width:100%;margin-top:8px" data-a="gen-close">Annuler</button></div>`;
 }
@@ -657,7 +679,7 @@ document.addEventListener('click', ev => {
   else if (a === 'gen-close') { ui.gen = null; render(); window.scrollTo(0, 0); }
   else if (a === 'gen-edit') { ui.gen.res = null; showGen(); }
   else if (a === 'gen-preview') {
-    const g = ui.gen, tags = morphoTags(g.morpho, MORPHO), res = g.start ? generateProgram({ ...g, tags }, LIBRARY) : null;
+    const g = ui.gen, tags = morphoTags(g.morpho, MORPHO), res = g.start ? generateProgram({ ...g, tags, prios: g.morpho.prio || [] }, LIBRARY) : null;
     if (res) res.zones = antZones(tags, db.profile ? db.profile.trackedZones : []);
     ui.err.gen = !res ? 'Choisis une date de début.' : !res.program ? 'Aucun exercice possible : coche plus de matériel ou refuse moins d\'exercices.' : '';
     if (ui.err.gen) return showErr('gen');
@@ -705,7 +727,13 @@ document.addEventListener('change', ev => {
     const card = () => { const d = i.closest('details'); d.querySelector('[data-gm]').textContent = answered(MORPHO.cards[+d.querySelector('[data-gm]').dataset.gm], g.morpho); };
     if (i.dataset.g === 'all') { g.equipment = i.checked ? Object.keys(EQUIPMENT) : []; box('eq').forEach(b => { b.checked = i.checked; }); miss(); }
     else if (i.dataset.g === 'eq') { g.equipment = put(g.equipment, i.value); box('all')[0].checked = g.equipment.length === Object.keys(EQUIPMENT).length; miss(); }
-    else if (i.dataset.g === 'mq') { if (i.value) g.morpho[i.dataset.q] = i.value; else delete g.morpho[i.dataset.q]; card(); }
+    else if (i.dataset.g === 'mq') {
+      if (i.value) g.morpho[i.dataset.q] = i.value; else delete g.morpho[i.dataset.q];
+      // Trapèzes dominants : trapèzes retirés des muscles prioritaires
+      if (i.dataset.q === 'trapezes' && i.value === 'oui' && (g.morpho.prio || []).includes('trapezes')) { g.morpho.prio = g.morpho.prio.filter(x => x !== 'trapezes'); $('[data-g=prio][value=trapezes]').checked = false; }
+      card(); if ($('[data-g=prio]')) syncPrio();
+    }
+    else if (i.dataset.g === 'prio') { g.morpho.prio = put(g.morpho.prio || [], i.value); syncPrio(); }
     else if (i.dataset.g === 'mqm') { g.morpho[i.dataset.q] = put(g.morpho[i.dataset.q] || [], i.value); card(); }
     else if (i.dataset.g === 'zones') g.zones = i.checked;
     else {
