@@ -593,4 +593,35 @@ assert.deepStrictEqual(L.validateProgram(pecs.program), []);
 for (const extra of [{ from: 19, to: 23 }, { from: 20, to: 19, s: 1 }, { from: 19, to: 23, s: 9 }, 1]) assert.strictEqual(L.validateProgram({ ...pecs.program, keyLifts: [], sessions: [{ ...pecs.program.sessions[0], ex: [{ ...fly, extra }] }] }).length, 1, JSON.stringify(extra));
 // Choix gardés dans le profil, dans l'ordre
 assert.deepStrictEqual(L.migrate({ v: 2, logs: {}, profile: { ...prof, morpho: { prio: ['quadriceps', 'pecs'] } }, program: mini }, DEF).profile.morpho, { prio: ['quadriceps', 'pecs'] });
+// Explication seulement si la règle change quelque chose : leg curl déjà en tête par « ischios en retard »
+assert.deepStrictEqual(mo(['ischios_retard', 'ant_genou']).why.map(w => w.txt), [M.rules[8].txt]);
+
+// Profil femme (spécification de l'utilisateur, Femme_valide.xlsx, 28/11/2026)
+const fe = (t = [], prios = [], equipment = FULL) => L.generateProgram({ equipment, refused: [], start: '2027-01-04', tags: t, prios, sexe: 'f' }, LIB);
+const fb = fe();
+assert.deepStrictEqual(list(fb), { 'lower-a': 'hipthrust3 fentesbulgares3 legcurlassis3 abducteurs2 mollets2 crunch2', 'upper-a': 'tractions3 inclinemachine2 rowingmachine2 pecfly2 latpoulie2 oiseau2 curlincline2', 'lower-b': 'sdjt3 presse3 legext2 molletsassis2 crunch2', 'upper-b': 'tiragehorizontal3 chestpress2 tirageneutre2 lathalteres2 oiseaumachine2 triceps4' });
+assert.deepStrictEqual(fb.program.sessions.map(s => s.id), ['lower-a', 'upper-a', 'lower-b', 'upper-b'], 'bas du corps en premier');
+assert.deepStrictEqual([volOf(fb, 'fessiers'), volOf(fb, 'pecs'), volOf(fb, 'dos'), volOf(fb, 'quadriceps')], [11, 6, 10, 6.5]);
+assert.deepStrictEqual([fb.low, fb.why], [[], []]);
+assert.deepStrictEqual(fb.program.keyLifts, ['hipthrust', 'sdjt', 'tractions', 'inclinemachine']);
+assert.ok(['presse', 'fentesbulgares'].every(id => exOf(fb, id).note.includes('genoux dans l\'axe')) && !exOf(fb, 'hipthrust').note.includes('genoux dans l\'axe'));
+assert.deepStrictEqual(L.validateProgram(fb.program), []);
+assert.deepStrictEqual(list(L.generateProgram({ equipment: FULL, refused: [], start: '2027-01-04', sexe: 'h' }, LIB)), list(neutral), 'homme : base inchangée');
+// Règles propres à la base femme : remplacement là où est l'exercice ; leg extension devant la presse ; règle sans effet masquée
+assert.ok(!list(fe(['ant_epaule']))['upper-a'].includes('inclinemachine') && list(fe(['ant_epaule']))['upper-a'].includes('chestpress2'));
+assert.deepStrictEqual(fe(['ant_epaule']).program.keyLifts, ['hipthrust', 'sdjt', 'tractions', 'chestpress']);
+assert.strictEqual(list(fe(['cage_plate', 'bras_longs']))['upper-a'], 'tractions3 chestpress2 rowingmachine2 ecartepoulie2 latpoulie2 oiseau2 curlincline2');
+for (const t of [['trapezes_dominants'], ['trapezes_dominants', 'dorsaux_courts']]) { const u = list(fe(t))['upper-a'] + ' ' + list(fe(t))['upper-b']; assert.ok(!/rowingmachine|tiragehorizontal/.test(u) && u.includes('tirage45'), u); }
+assert.deepStrictEqual([list(fe(['femurs_longs']))['lower-b'], list(fe(['femurs_longs']))['lower-a'], fe(['femurs_longs']).why], ['sdjt3 legext2 presse3 molletsassis2 crunch2', list(fb)['lower-a'], [{ txt: 'Leg extension avant la presse', tags: ['femurs_longs'] }]]);
+assert.deepStrictEqual([list(fe(['cage_plate'])), fe(['cage_plate']).why], [list(fb), []]);
+assert.strictEqual(list(fe(['ischios_retard']))['lower-a'].split(' ')[0], 'legcurlassis4', 'sécurité et posture avant fessiers');
+assert.deepStrictEqual(fe(['ant_lombaire']).program.keyLifts, ['hipthrust', 'legcurlallonge', 'tractions', 'inclinemachine']);
+// Priorités : haut du corps en priorité 1, séances du haut en premier ; fessiers : abducteurs à 3 séries, 12 par semaine
+const fp = fe([], ['pecs']);
+assert.deepStrictEqual([fp.program.sessions.map(s => s.id), fp.why.at(-1).txt], [['upper-a', 'lower-a', 'upper-b', 'lower-b'], 'Séances du haut du corps en 1re et 3e position']);
+assert.deepStrictEqual(fe([], ['quadriceps']).program.sessions.map(s => s.id), ['lower-a', 'upper-a', 'lower-b', 'upper-b']);
+assert.deepStrictEqual([volOf(fe([], ['fessiers']), 'fessiers'), exOf(fe([], ['fessiers']), 'abducteurs').s], [12, 3]);
+// Haltères et banc : développé couché en dernier recours, quadriceps signalé sous la base
+const fh = fe([], [], ['halteres', 'banc']);
+assert.ok(exOf(fh, 'dchalteres') && fh.low.some(x => x.m === 'quadriceps'));
 console.log('logic ok');

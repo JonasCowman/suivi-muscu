@@ -23,12 +23,12 @@ const save = () => localStorage.setItem(KEY, JSON.stringify(db));
 if (raw && db.program && !JSON.parse(raw).program) save(); // programme figé par migrate() : enregistré avant toute mise à jour de l'appli
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 // Sans profil : programme neutre du générateur. DEFAULT_PROGRAM (31 semaines) ne sert qu'aux profils existants, voir migrate()
-function neutralProgram() { return generateProgram({ equipment: Object.keys(EQUIPMENT), start: nextMonday() }, LIBRARY).program; }
-function baseProgram() { return db.program || (db.profile ? DEFAULT_PROGRAM : neutralProgram()); }
+function neutralProgram(sexe) { return generateProgram({ equipment: Object.keys(EQUIPMENT), start: nextMonday(), sexe }, LIBRARY).program; }
+function baseProgram() { return db.program || (db.profile ? DEFAULT_PROGRAM : neutralProgram(ui.setup.sexe)); }
 const applyProgram = () => setProgram(baseProgram(), db.profile && db.profile.start);
-applyProgram();
 
 const ui = { tab: 'dash', sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] } };
+applyProgram();  // après ui : le programme neutre suit le sexe choisi au premier lancement
 const sex = () => (db.profile && db.profile.sexe) || 'h';
 const frDate = d => new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 const shiftCount = () => db.shifts.filter(s => s >= mondayOf(P.start)).length;
@@ -453,7 +453,7 @@ function openGen(cycle) {
   // Question « Ischios en retard » remplacée par Ischios prioritaires (28/11/2026)
   if (morpho.ischios === 'oui' && !(morpho.prio || []).length) morpho.prio = ['ischios'];
   delete morpho.ischios;
-  ui.gen = { equipment: saved.equipment || Object.keys(EQUIPMENT), refused: saved.refused || [], morpho, zones: true, start: !db.profile ? ui.setup.start || nextMonday() : cycle && cycleState(today(), db.shifts) === 'last' ? addDays(wk(), 7) : P.generated && !cycle ? P.start : nextMonday(), res: null };
+  ui.gen = { equipment: saved.equipment || Object.keys(EQUIPMENT), refused: saved.refused || [], morpho, zones: true, sexe: db.profile ? db.profile.sexe : ui.setup.sexe, start: !db.profile ? ui.setup.start || nextMonday() : cycle && cycleState(today(), db.shifts) === 'last' ? addDays(wk(), 7) : P.generated && !cycle ? P.start : nextMonday(), res: null };
 }
 
 function viewGen() {
@@ -661,7 +661,7 @@ document.addEventListener('click', ev => {
   else if (a === 'setup-save') {
     const p = readProfile(ui.setup, 's');
     if (p.error) { ui.err.setup = p.error; return render(); }
-    delete ui.err.setup; db.profile = { ...p, trackedZones: [], ...ui.genSaved }; db.program = db.program || neutralProgram(); ui.setup = {}; ui.genSaved = null; ui.progErr = []; ui.progOk = ''; save(); applyProgram(); ui.tab = 'dash'; render();
+    delete ui.err.setup; db.profile = { ...p, trackedZones: [], ...ui.genSaved }; db.program = db.program || neutralProgram(p.sexe); ui.setup = {}; ui.genSaved = null; ui.progErr = []; ui.progOk = ''; save(); applyProgram(); ui.tab = 'dash'; render();
   }
   else if (a === 'prof-save') {
     const p = readProfile(ui.profDraft || db.profile, 'p');
@@ -676,7 +676,9 @@ document.addEventListener('click', ev => {
     ui.progOk = `Programme « ${P.name} » repris · semaine ${week()}.`; ui.progErr = []; render();
   }
   else if (a === 'next-cancel' && confirm('Annuler le nouveau cycle ? Ton programme actuel ne change pas.')) { db.next = null; save(); render(); }
-  else if (a === 'gen-open') { openGen(!!t.dataset.cycle); delete ui.err.gen; showGen(); }
+  // Base homme ou femme : le sexe d'abord (premier lancement)
+  else if (a === 'gen-open' && !db.profile && !ui.setup.sexe) { ui.err.setup = 'Choisis Homme ou Femme avant d\'adapter le programme : la base n\'est pas la même.'; render(); }
+  else if (a === 'gen-open') { delete ui.err.setup; openGen(!!t.dataset.cycle); delete ui.err.gen; showGen(); }
   else if (a === 'gen-close') { ui.gen = null; render(); window.scrollTo(0, 0); }
   else if (a === 'gen-edit') { ui.gen.res = null; showGen(); }
   else if (a === 'gen-preview') {

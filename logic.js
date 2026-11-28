@@ -368,11 +368,12 @@ function morphoTags(answers, M) {
 }
 
 // Applique les règles de morphologie aux séances types. ex : [id, séries, id de base] ; why : règles appliquées
-function morphoSessions(sessions, tags, M) {
+// rules : MORPHO.rules, ou FEMALE.rules pour la base femme. Explication seulement si la règle a changé quelque chose (Femme_valide.xlsx)
+function morphoSessions(sessions, tags, M, rules = M.rules) {
   const has = c => c[0] === '!' ? !tags.includes(c.slice(1)) : tags.includes(c);
   const out = sessions.map(x => ({ ...x, ex: x.ex.map(([id, n]) => [id, n, id]) })), by = Object.fromEntries(out.map(x => [x.id, x.ex])), why = [];
-  for (const rule of M.rules) if (rule.if.every(has)) {
-    why.push({ txt: rule.txt, tags: rule.if.filter(c => c[0] !== '!') });
+  for (const rule of rules) if (rule.if.every(has)) {
+    const before = JSON.stringify(out);
     for (const [op, sid, ...a] of rule.ops) {
       const l = by[sid];
       if (op === 'sub') l.forEach(x => { if (x[0] === a[0]) x[0] = a[1]; });
@@ -381,7 +382,9 @@ function morphoSessions(sessions, tags, M) {
       else if (op === 'drop') l.splice(0, l.length, ...l.filter(x => x[0] !== a[0]));
       else if (op === 'insert') l.splice(a[0], 0, [a[1], a[2], a[1]]);
       else if (op === 'append') l.push([a[0], a[1], a[0]]);
+      else if (op === 'before') { const i = l.findIndex(x => x[0] === a[0]); if (i >= 0 && l.some(x => x[0] === a[1])) { const [x] = l.splice(i, 1); l.splice(l.findIndex(y => y[0] === a[1]), 0, x); } }
     }
+    if (JSON.stringify(out) !== before) why.push({ txt: rule.txt, tags: rule.if.filter(c => c[0] !== '!') });
   }
   return { sessions: out, why };
 }
@@ -402,14 +405,15 @@ function toProgramEx(e, s, blocks, tags = []) {
 // Renvoie { program, low, short, why } : low = muscles sous leur base [{ m, v, base }] ; short = muscles prioritaires sous le haut de leur fourchette [{ m, v, high }] ;
 // why = ce qui change [{ txt, tags }]. program null si aucune séance n'est possible. tags : étiquettes de morphologie et d'antécédents (morphoTags) ;
 // prios : muscles prioritaires, dans l'ordre (2 au plus, règles MORPHO.priority)
-function generateProgram({ equipment, refused = [], start, tags = [], prios = [] }, lib) {
-  const Q = lib.MORPHO.priority;
+// sexe 'f' : base femme (lib.FEMALE) — séances, base de volume, règles de morphologie, ordre, consigne genou, exercices suivis
+function generateProgram({ equipment, refused = [], start, tags = [], prios = [], sexe }, lib) {
+  const Q = lib.MORPHO.priority, F = sexe === 'f' ? lib.FEMALE : null, VB = F ? { ...lib.VOLUME_BASE, ...F.base } : lib.VOLUME_BASE;
   prios = prios.filter(m => Object.hasOwn(Q.high, m)).slice(0, Q.max);
   tags = [...new Set([...tags, ...prios.filter(m => Q.tag[m]).map(m => Q.tag[m])])];
   const byId = Object.fromEntries(lib.CATALOGUE.map(e => [e.id, e]));
   const banned = id => byId[id].incompatibleWith.some(t => tags.includes(t));
   const allowed = id => byId[id].equipment.some(a => a.every(q => equipment.includes(q))) && !refused.includes(id) && !(byId[id].fromWeek > 1) && !banned(id);
-  const { sessions: base, why } = morphoSessions(lib.UPPER_LOWER.sessions, tags, lib.MORPHO), built = [];
+  const { sessions: base, why } = morphoSessions(F ? F.sessions : lib.UPPER_LOWER.sessions, tags, lib.MORPHO, F ? F.rules : lib.MORPHO.rules), built = [];
   for (const s of base) {
     const prev = built.find(b => b.pair === s.pair), other = base.find(o => o.pair === s.pair && o.id !== s.id);
     const twin = new Set(prev ? prev.ex.map(x => x.id) : other.ex.map(([id]) => id).filter(allowed)), used = new Set();
@@ -422,12 +426,12 @@ function generateProgram({ equipment, refused = [], start, tags = [], prios = []
     built.push({ ...s, ex });
   }
   // Muscle sous sa base : +1 série sur un exercice qui le vise en premier (4 par exercice, 22 par séance)
-  for (const [m, base] of Object.entries(lib.VOLUME_BASE)) while ((volumeOf(built, byId)[m] || 0) < base) {
+  for (const [m, base] of Object.entries(VB)) while ((volumeOf(built, byId)[m] || 0) < base) {
     const list = built.filter(s => s.ex.reduce((t, x) => t + x.s, 0) < 22).flatMap(s => s.ex).filter(x => x.id && mainMuscle(byId[x.id]) === m && x.s < 4);
     if (!list.length) break;
     list.reduce((a, x) => x.s < a.s ? x : a).s++;
   }
-  const vol = volumeOf(built, byId), low = Object.entries(lib.VOLUME_BASE).map(([m, base]) => ({ m, v: vol[m] || 0, base })).filter(x => x.v < x.base);
+  const vol = volumeOf(built, byId), low = Object.entries(VB).map(([m, base]) => ({ m, v: vol[m] || 0, base })).filter(x => x.v < x.base);
   // Muscles prioritaires : haut de la fourchette, par +1 série puis un exercice ciblé (remplaçants du catalogue si besoin)
   for (const s of built) s.ex = s.ex.filter(x => x.id);
   const total = s => s.ex.reduce((t, x) => t + x.s, 0), short = [], high = { ...Q.high };
@@ -455,13 +459,17 @@ function generateProgram({ equipment, refused = [], start, tags = [], prios = []
   // Bloc 4 : +1 série sur leurs exercices, tant que la séance reste sous le plafond
   for (const s of built) { let room = Q.maxSession - total(s); for (const x of s.ex) if (prios.includes(mainMuscle(byId[x.id])) && room > 0) { x.extra = true; room--; } }
   // Premier muscle du bas du corps : séances du bas en début de semaine
-  const lowerFirst = prios.length && !Q.upper.includes(prios[0]);
+  // Base femme : bas du corps en premier, sauf muscle du haut en priorité 1
+  const lowerFirst = !F && prios.length && !Q.upper.includes(prios[0]), upperFirst = F && prios.length && Q.upper.includes(prios[0]);
+  const order = F && (upperFirst ? F.upperFirst : F.sessions.map(s => s.id));
   if (lowerFirst) why.push({ txt: 'Séances du bas du corps en 1re et 3e position', tags: ['prio'] });
+  if (upperFirst) why.push({ txt: 'Séances du haut du corps en 1re et 3e position', tags: ['prio'] });
   // Sans jour de la semaine (choix de l'utilisateur) : dow du catalogue ne sert qu'à l'ordre
   const sessions = built.map(({ id, dow, name, focus, ex }) => {
-    const d = lowerFirst ? Q.lowerFirst[id] : dow;
+    const d = F ? order.indexOf(id) : lowerFirst ? Q.lowerFirst[id] : dow;
     return { id, dow: d, name: name.split(' — ').pop(), focus, ex: ex.map(x => {
       const e = toProgramEx(byId[x.id], x.s, lib.BLOCKS, tags), mine = prios.includes(mainMuscle(byId[x.id]));
+      if (F && F.cue.ids.includes(e.id)) e.note = [e.note, F.cue.t].filter(Boolean).join(' · ');
       if (mine && e.iso) e.rest = Math.min(e.rest, Q.isoRest);
       if (x.extra) e.extra = { from: Q.block4.from, to: Q.block4.to, s: Q.block4.s };
       return e;
@@ -470,7 +478,7 @@ function generateProgram({ equipment, refused = [], start, tags = [], prios = []
   for (const s of sessions) delete s.dow;
   if (!sessions.length) return { program: null, low, short, why };
   // Objectifs de charge : l'exercice de base, ou celui qui le remplace ; retiré par la morphologie : plus d'objectif
-  const keyLifts = [...new Set(lib.UPPER_LOWER.keyLifts.map(k => (built.flatMap(s => s.ex).find(x => x.from === k) || {}).id).filter(Boolean))];
+  const keyLifts = [...new Set((F ? F.keyLifts : lib.UPPER_LOWER.keyLifts).map(k => (built.flatMap(s => s.ex).find(x => x.from === k) || {}).id).filter(Boolean))];
   const ids = sessions.map(x => x.id), advice = [{ t: SPACING }, ...lib.MORPHO.advice.filter(a => tags.includes(a.tag)).map(({ t, s: on }) => on ? { t, s: on.filter(x => ids.includes(x)) } : { t }).filter(a => !a.s || a.s.length)];
   const mesos = lib.BLOCKS.flatMap((b, i) => [
     { id: 'B' + (i + 1), name: `Bloc ${i + 1} ${b.name}`, from: 6 * i + 1, to: 6 * i + 5, phase: 'Prise de muscle', bigR: [...b.poly], rirBig: b.rirPoly, rirIso: b.rirIso },
