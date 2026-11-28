@@ -521,6 +521,11 @@ assert.deepStrictEqual([[], ['cage_plate', 'bras_longs', 'epaules_enroulees'], [
 const all = mo(['cage_plate', 'bras_longs', 'clavicules_courtes', 'epaules_enroulees', 'trapezes_dominants', 'dorsaux_courts', 'biceps_courts', 'femurs_longs', 'ischios_retard', 'ant_epaule', 'ant_coude', 'ant_genou', 'ant_lombaire', 'retroversion']);
 assert.deepStrictEqual(list(all), { 'upper-a': 'oiseau2 decline3 pullover2 tractions3 ecartepoulie2 latpoulie3 marteau4', 'lower-a': 'legcurlassis4 legext2 hack3 hipthrust2 mollets2 crunch2', 'upper-b': 'oiseaumachine2 chestpress3 tirage453 tirageneutre2 lathalteres3 triceps3', 'lower-b': 'legcurlallonge3 presse3 molletsassis2 crunch2 banclombaires2' });
 assert.strictEqual(total(all), 62);
+// Antécédent hanche : zone suivie proposée seulement, aucun exercice changé (pas de règle validée)
+assert.deepStrictEqual(tags({ ant: ['hanche'] }), ['ant_hanche']);
+assert.deepStrictEqual(M.zones.ant_hanche, ['Hanche', 'joint:hanches']);
+assert.deepStrictEqual(list(mo(['ant_hanche'])), list(mo([])));
+assert.deepStrictEqual(mo(['ant_hanche']).why, []);
 // Objectifs de charge : l'exercice qui remplace ; soulevé retiré : plus d'objectif
 assert.deepStrictEqual(all.program.keyLifts, ['decline', 'tractions', 'hack']);
 assert.deepStrictEqual(mo(['ant_lombaire', 'retroversion']).program.keyLifts, ['dchalteres', 'tractions', 'hack', 'legcurlallonge']);
