@@ -537,9 +537,10 @@ assert.strictEqual(exOf(neutral, 'dchalteres').note, cat.dchalteres.cue);
 assert.deepStrictEqual(mo(['cage_plate']).why, [{ txt: M.rules[0].txt, tags: ['cage_plate'] }]);
 assert.deepStrictEqual(mo(['ant_lombaire']).why, [{ txt: 'Soulevé de terre jambes tendues remplacé par Leg curl allongé', tags: ['ant_lombaire'] }]);
 assert.deepStrictEqual(neutral.why, []);
-// Conseils écrits : liés à leurs séances, contrôlés à l'import ; aucun sans réponse
-assert.deepStrictEqual(mo(['tibias_courts', 'cage_plate']).program.advice, [{ t: M.advice[0].t }, { t: M.advice[2].t, s: ['lower-a', 'lower-b'] }]);
-assert.ok(!('advice' in neutral.program));
+// Conseils écrits : liés à leurs séances, contrôlés à l'import ; sans réponse : espacement seul (tableau validé des séances)
+const SP = 'Laisse 72 h entre deux séances du même type (Upper ou Lower).';
+assert.deepStrictEqual(mo(['tibias_courts', 'cage_plate']).program.advice, [{ t: SP }, { t: M.advice[0].t }, { t: M.advice[2].t, s: ['lower-a', 'lower-b'] }]);
+assert.deepStrictEqual(neutral.program.advice, [{ t: SP }]);
 assert.deepStrictEqual(L.validateProgram(mo(['tibias_courts']).program), []);
 for (const advice of [[{ t: '' }], [{ t: 'x', s: ['inconnue'] }], 'x', [{ t: 'x'.repeat(201) }]]) assert.strictEqual(L.validateProgram({ ...neutral.program, advice }).length, 1, JSON.stringify(advice));
 // Réponses gardées dans le profil : mots courts seulement
@@ -551,11 +552,20 @@ const volOf = (g, m) => g.program.sessions.flatMap(s => s.ex).reduce((n, e) => n
 const pecs = pr(['pecs']);
 assert.strictEqual(volOf(pecs, 'pecs'), 12);
 assert.deepStrictEqual(list(pecs)['upper-a'], 'dchalteres4 pecfly4 tractions3 rowingmachine2 latpoulie2 oiseau2 curlincline2', 'pecs en premier');
-assert.deepStrictEqual(pecs.program.sessions.map(s => s.id), ['upper-a', 'lower-a', 'upper-b', 'lower-b'], 'haut du corps : jours inchangés');
+assert.deepStrictEqual(pecs.program.sessions.map(s => s.id), ['upper-a', 'lower-a', 'upper-b', 'lower-b'], 'haut du corps : ordre inchangé');
 assert.ok(pecs.why.some(w => w.tags[0] === 'prio' && w.txt.startsWith('Pectoraux : 12 séries')));
-// Premier muscle du bas : Lower le lundi et le jeudi, identifiants inchangés ; leg extension ajouté, jamais à l'échec
+// Premier muscle du bas : Lower en 1re et 3e position, sans jour, identifiants inchangés ; leg extension ajouté, jamais à l'échec
 const quad = pr(['quadriceps']);
-assert.deepStrictEqual(quad.program.sessions.map(s => [s.id, s.dow, s.name]), [['lower-a', 1, 'Lundi — Lower A'], ['upper-a', 2, 'Mardi — Upper A'], ['lower-b', 4, 'Jeudi — Lower B'], ['upper-b', 5, 'Vendredi — Upper B']]);
+assert.deepStrictEqual(quad.program.sessions.map(s => [s.id, s.dow, s.name]), [['lower-a', undefined, 'Lower A'], ['upper-a', undefined, 'Upper A'], ['lower-b', undefined, 'Lower B'], ['upper-b', undefined, 'Upper B']]);
+assert.deepStrictEqual(L.validateProgram(quad.program), []);
+// Programme créé avant le 28/11/2026 (avec jours) : jours retirés à l'ouverture, ordre, identifiants et séances gardés ; programme écrit à la main : inchangé
+const days = { 'lower-a': [1, 'Lundi'], 'upper-a': [2, 'Mardi'], 'lower-b': [4, 'Jeudi'], 'upper-b': [5, 'Vendredi'] };
+const olddays = { ...quad.program, advice: [], sessions: quad.program.sessions.map(s => ({ ...s, dow: days[s.id][0], name: days[s.id][1] + ' — ' + s.name })) };
+const mOld = L.migrate({ v: 2, logs: { '2027-01-04|lower-a': { done: true, ex: {} } }, profile: prof, program: olddays, next: olddays, prev: { program: olddays, start: '2027-01-04' } }, DEF);
+for (const q of [mOld.program, mOld.next, mOld.prev.program]) { assert.deepStrictEqual(q.sessions, quad.program.sessions); assert.deepStrictEqual(q.advice, [{ t: SP }]); }
+assert.ok(mOld.logs['2027-01-04|lower-a'].done);
+assert.deepStrictEqual(L.migrate({ v: 2, logs: {}, profile: prof, program: mOld.program }, DEF).program, mOld.program, 'une seule fois');
+assert.deepStrictEqual(L.migrate({ v: 2, logs: {}, profile: prof, program: { ...olddays, generated: undefined } }, DEF).program.sessions[0].name, 'Lundi — Lower A');
 assert.strictEqual(list(quad)['lower-b'], 'presse4 legext2 sdjt3 molletsassis2 crunch2');
 assert.ok(exOf(quad, 'legext').noFail);
 // Deltoïdes latéraux et postérieurs ensemble : 6 + 6

@@ -456,25 +456,34 @@ function generateProgram({ equipment, refused = [], start, tags = [], prios = []
   for (const s of built) { let room = Q.maxSession - total(s); for (const x of s.ex) if (prios.includes(mainMuscle(byId[x.id])) && room > 0) { x.extra = true; room--; } }
   // Premier muscle du bas du corps : séances du bas en début de semaine
   const lowerFirst = prios.length && !Q.upper.includes(prios[0]);
-  if (lowerFirst) why.push({ txt: 'Séances du bas du corps le lundi et le jeudi', tags: ['prio'] });
-  const DAY = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+  if (lowerFirst) why.push({ txt: 'Séances du bas du corps en 1re et 3e position', tags: ['prio'] });
+  // Sans jour de la semaine (choix de l'utilisateur) : dow du catalogue ne sert qu'à l'ordre
   const sessions = built.map(({ id, dow, name, focus, ex }) => {
     const d = lowerFirst ? Q.lowerFirst[id] : dow;
-    return { id, dow: d, name: `${DAY[d]} — ${name.split(' — ').pop()}`, focus, ex: ex.map(x => {
+    return { id, dow: d, name: name.split(' — ').pop(), focus, ex: ex.map(x => {
       const e = toProgramEx(byId[x.id], x.s, lib.BLOCKS, tags), mine = prios.includes(mainMuscle(byId[x.id]));
       if (mine && e.iso) e.rest = Math.min(e.rest, Q.isoRest);
       if (x.extra) e.extra = { from: Q.block4.from, to: Q.block4.to, s: Q.block4.s };
       return e;
     }) };
   }).filter(s => s.ex.length).sort((a, b) => a.dow - b.dow);
+  for (const s of sessions) delete s.dow;
   if (!sessions.length) return { program: null, low, short, why };
   // Objectifs de charge : l'exercice de base, ou celui qui le remplace ; retiré par la morphologie : plus d'objectif
   const keyLifts = [...new Set(lib.UPPER_LOWER.keyLifts.map(k => (built.flatMap(s => s.ex).find(x => x.from === k) || {}).id).filter(Boolean))];
-  const ids = sessions.map(x => x.id), advice = lib.MORPHO.advice.filter(a => tags.includes(a.tag)).map(({ t, s: on }) => on ? { t, s: on.filter(x => ids.includes(x)) } : { t }).filter(a => !a.s || a.s.length);
+  const ids = sessions.map(x => x.id), advice = [{ t: SPACING }, ...lib.MORPHO.advice.filter(a => tags.includes(a.tag)).map(({ t, s: on }) => on ? { t, s: on.filter(x => ids.includes(x)) } : { t }).filter(a => !a.s || a.s.length)];
   const mesos = lib.BLOCKS.flatMap((b, i) => [
     { id: 'B' + (i + 1), name: `Bloc ${i + 1} ${b.name}`, from: 6 * i + 1, to: 6 * i + 5, phase: 'Prise de muscle', bigR: [...b.poly], rirBig: b.rirPoly, rirIso: b.rirIso },
     { id: 'A' + (i + 1), name: 'Semaine allégée', from: 6 * i + 6, to: 6 * i + 6, deload: true, phase: 'Récupération' }]);
-  return { program: { format: 'suivi-muscu-programme', version: 1, generated: true, name: lib.UPPER_LOWER.name, start, weeks: 6 * lib.BLOCKS.length, rirLight: '3', keyLifts, mesos, sessions, ...(advice.length ? { advice } : {}) }, low, short, why };
+  return { program: { format: 'suivi-muscu-programme', version: 1, generated: true, name: lib.UPPER_LOWER.name, start, weeks: 6 * lib.BLOCKS.length, rirLight: '3', keyLifts, mesos, sessions, advice }, low, short, why };
+}
+// Espacement du tableau validé des séances Upper/Lower (Seances_Upper_Lower_valide.xlsx)
+const SPACING = 'Laisse 72 h entre deux séances du même type (Upper ou Lower).';
+// Programme créé dans l'appli avant le 28/11/2026 : retire les jours (« Lundi — Upper A » → « Upper A »), ordre et identifiants gardés
+function undated(p) {
+  if (!p || !p.generated || !p.sessions.some(s => s.dow !== undefined)) return p;
+  const advice = (p.advice || []).some(a => a.t === SPACING) ? p.advice : [{ t: SPACING }, ...(p.advice || [])];
+  return { ...p, advice, sessions: p.sessions.map(({ dow, ...s }) => ({ ...s, name: s.name.split(' — ').pop() })) };
 }
 
 // Repos après une série W, selon le pourcentage de la charge de travail (barème fourni par l'utilisateur)
@@ -571,7 +580,7 @@ function cleanMorpho(m) {
 // v1 : séances rangées par numéro de semaine ("3|lundi"), mélangées après un décalage. v2 : par lundi ("2026-12-07|lundi").
 function migrate(d, defaultProgram, today) {
   if (!isObj(d) || !isObj(d.logs)) return null;
-  let program = d.program && !validateProgram(d.program).length ? d.program : null;
+  let program = d.program && !validateProgram(d.program).length ? undated(d.program) : null;
   const height = Number(d.height) > 0 ? Number(d.height) : 183;
   let profile = null;
   if (isObj(d.profile)) {
@@ -615,9 +624,9 @@ function migrate(d, defaultProgram, today) {
   }).filter(m => Object.keys(m).length > 1);
   const oldEx = { ...oldExFrom(logs, defaultProgram, program || defaultProgram), ...cleanOldEx(d.oldEx) };
   // Programme remplacé, avec la date de début qui était choisie dans le profil
-  const prev = isObj(d.prev) && !validateProgram(d.prev.program).length ? { program: d.prev.program, start: isDate(d.prev.start) ? d.prev.start : null } : null;
+  const prev = isObj(d.prev) && !validateProgram(d.prev.program).length ? { program: undated(d.prev.program), start: isDate(d.prev.start) ? d.prev.start : null } : null;
   // Programme en attente de sa date de début
-  const next = profile && d.next && !validateProgram(d.next).length ? d.next : null;
+  const next = profile && d.next && !validateProgram(d.next).length ? undated(d.next) : null;
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next };
 }
 

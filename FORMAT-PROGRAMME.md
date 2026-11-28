@@ -64,7 +64,7 @@ Ils doivent couvrir toutes les semaines, de 1 à `weeks`, sans trou ni chevauche
 | Champ | Rôle |
 |---|---|
 | `id` | Identifiant unique : lettres sans accent, chiffres, tirets (40 caractères maximum) (sert à relier tes séances d'une semaine à l'autre : ne le change plus une fois utilisé) |
-| `dow` | Jour de la semaine : 0 dimanche, 1 lundi … 6 samedi (sert à ouvrir la bonne séance le jour J) |
+| `dow` | Facultatif. Jour de la semaine : 0 dimanche, 1 lundi … 6 samedi (sert à ouvrir la bonne séance le jour J). Sans `dow` : l'appli ouvre la première séance non faite de la semaine, et les conseils suivent cette séance |
 | `n` | Nom de l'exercice |
 | `s` | Nombre de séries (1 à 10) |
 | `r` | Fourchette de reps `[min, max]` |

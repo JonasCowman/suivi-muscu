@@ -118,8 +118,9 @@ function viewDash() {
     h += `<h2>Priorité quotidienne</h2><div class="card row"><div><div>${esc(P.daily.n)}</div>${P.daily.detail ? `<div class="mut">${esc(P.daily.detail)}</div>` : ''}</div><button class="check ${done ? 'on' : ''}" data-a="oiseau" aria-label="Fait aujourd'hui">${done ? '✓' : ''}</button></div>`;
   }
   // Conseils écrits du programme, les jours d'une séance concernée
-  const todayS = P.sessions.filter(s => s.dow === new Date().getDay()), tips = (P.advice || []).filter(a => todayS.some(s => !a.s || a.s.includes(s.id)));
-  if (tips.length && !notStarted) h += `<h2>Conseils du jour</h2><div class="card">${tips.map(a => `<div style="padding:4px 0">${esc(a.t)}</div>`).join('')}</div>`;
+  // Programme sans jours : conseils de la prochaine séance à faire
+  const dated = P.sessions.some(s => s.dow !== undefined), todayS = dated ? P.sessions.filter(s => s.dow === new Date().getDay()) : P.sessions.filter(s => s.id === defaultSid()), tips = (P.advice || []).filter(a => todayS.some(s => !a.s || a.s.includes(s.id)));
+  if (tips.length && !notStarted) h += `<h2>${dated ? 'Conseils du jour' : 'Conseils · ' + esc(todayS[0].name)}</h2><div class="card">${tips.map(a => `<div style="padding:4px 0">${esc(a.t)}</div>`).join('')}</div>`;
   h += `<h2>Planning de la semaine</h2>`;
   for (const s of P.sessions) {
     const done = sessionDone(key, s.id);
