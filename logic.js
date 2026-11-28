@@ -532,6 +532,25 @@ function navyBodyFat(sex, waist, neck, height, hips) {
 
 const MESURES = ['poids', 'poitrine', 'taille', 'hanches', 'cuisse', 'bras', 'cou'];
 
+// Poids saisi à l'accueil : vide accepté. 30 à 300 kg : garde-fou contre les fautes de frappe (choix de l'utilisateur, 28/11/2026)
+function checkWeight(v) {
+  if (v === '' || v == null) return { kg: null };
+  const kg = +v;
+  return kg >= 30 && kg <= 300 ? { kg } : { error: 'Indique ton poids en kg (entre 30 et 300), ou laisse vide.' };
+}
+
+// Prénoms autorisés : empreintes SHA-256 du prénom normalisé, jamais les prénoms en clair (dépôt public).
+// shortcut: simple filtre côté téléphone, contournable ; un vrai contrôle demanderait un serveur
+const NAME_HASHES = ['731e6ea6f00420135a8021bf75043ee998dca404c86d4898ec6aa35200319160', '2ede0f23715e8fd593020780b43b4708699078d55c97db93b3a974202b282a58', '06b9a6eacd7a77b9361123fd19776455eb16b9c83426a1abbf514a414792b73f'];
+// Sans accents, sans majuscules, sans espaces autour
+const normName = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').trim().toLowerCase();
+async function nameOk(s, hashes = NAME_HASHES) {
+  const n = normName(s);
+  if (!n) return false;
+  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(n));
+  return hashes.includes([...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join(''));
+}
+
 // RIR réel d'une série (champ "rir", facultatif) : 0 à 5, 5 = « 5 ou plus ». stop: true = série arrêtée exprès (douleur, crampe), sans RIR
 const isRir = v => isInt(v, 0, 5);
 // Garde la série, sans son RIR ou son arrêt s'ils ne sont pas valides
@@ -638,4 +657,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, setProgram, validateProgram, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

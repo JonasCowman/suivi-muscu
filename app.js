@@ -429,6 +429,7 @@ function defaultStart(k) { return k === 's' && progStart() < today() ? nextMonda
 function readProfile(d, k) {
   const taille = +d.taille, start = d.start || null;
   if (!d.sexe) return { error: 'Choisis Homme ou Femme.' };
+  if (!normName(d.prenom)) return { error: 'Indique ton prénom.' };
   if (!(taille >= 120 && taille <= 230)) return { error: 'Indique ta taille en cm (entre 120 et 230).' };
   return { prenom: String(d.prenom || '').trim().slice(0, 40), sexe: d.sexe, taille, start: start || (k === 's' ? defaultStart('s') : null) };
 }
@@ -524,18 +525,33 @@ function keepZones() {
 // Change d'étape : haut de page et focus sur le titre
 function showGen() { render(); window.scrollTo(0, 0); $('#view h1').focus(); }
 
-// Premier lancement : création du profil
+// Premier lancement : création du profil en 5 pages (ui.setup.step), une question par page
+const SETUP_STEPS = 5;
+const field = 'width:100%;min-height:44px;font:inherit;font-size:17px;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px';
 function viewSetup() {
-  const s = ui.setup;
+  const s = ui.setup, n = s.step || 1;
   const lost = localStorage.getItem(KEY + '-secours') ? `<div class="banner high">Des données enregistrées sur ce téléphone n'ont pas pu être lues. Elles sont gardées de côté, rien ne les efface.<button style="width:100%;min-height:44px;margin-top:8px" data-a="secours">Télécharger ces données</button></div>` : '';
-  return `<h1>Bienvenue</h1>${lost}<div class="mut" style="margin-bottom:14px">Crée ton profil. Tes données restent sur ce téléphone.</div>
-  <div class="card">${profileFields(s, 's')}</div>
-  ${viewProgramCard()}
-  ${ui.err.setup ? `<div class="err">${esc(ui.err.setup)}</div>` : ''}
-  <button class="primary" style="width:100%;margin-top:6px" data-a="setup-save">Commencer</button>
-  <button class="ghost" style="width:100%;margin-top:8px" data-a="import-btn">Restaurer une sauvegarde</button><input type="file" accept="application/json" id="importFile" hidden>
-  ${ui.err.imp ? `<div class="err">${esc(ui.err.imp)}</div>` : ''}`;
+  const err = `<div class="err" role="alert">${esc(ui.err.setup || '')}</div>`;
+  const next = `<div class="bottom"><button class="primary" style="flex:1" data-a="setup-next">Suivant</button></div>`;
+  let h = `<div class="gen"><div class="row" style="min-height:44px">${n > 1 ? `<button class="ghost" data-a="setup-back" style="min-height:44px">‹ Retour</button>` : '<span></span>'}<span class="mut">Étape ${n} sur ${SETUP_STEPS}</span></div>
+  <div class="bar" role="progressbar" aria-label="Progression" aria-valuemin="1" aria-valuemax="${SETUP_STEPS}" aria-valuenow="${n}" style="margin:6px 0 18px"><div style="width:${n / SETUP_STEPS * 100}%"></div></div>`;
+  if (n === 1) h += `<h1 tabindex="-1">Faisons connaissance</h1>${lost}<div class="mut" style="margin-bottom:14px">Tes données restent sur ce téléphone.</div>
+    <div class="disp" style="margin-bottom:10px">Tu es un homme ou une femme ?</div>
+    <div class="mut" style="margin-bottom:10px">Sert au corps affiché et au calcul de la masse grasse.</div>
+    <div class="row" role="group" aria-label="Sexe">${[['h', 'Un homme'], ['f', 'Une femme']].map(([v, l]) => `<button style="flex:1;min-height:56px" class="${s.sexe === v ? 'on-sel' : ''}" aria-pressed="${s.sexe === v}" data-a="pick-sex" data-k="s" data-v="${v}">${l}</button>`).join('')}</div>
+    ${err}<button class="ghost" style="width:100%;margin-top:28px" data-a="import-btn">J'ai déjà une sauvegarde</button><input type="file" accept="application/json" id="importFile" hidden>
+    ${ui.err.imp ? `<div class="err">${esc(ui.err.imp)}</div>` : ''}`;
+  else if (n === 2) h += `<h1 tabindex="-1">Comment t'appelles-tu ?</h1><label class="mut" style="display:block">Prénom<input type="text" data-s="prenom" value="${esc(s.prenom || '')}" maxlength="40" autocomplete="given-name" style="${field}"></label>${err}${next}`;
+  else if (n === 3) h += `<h1 tabindex="-1">Ta taille et ton poids</h1><div class="grid2"><label class="mut">Taille (cm)<input type="number" inputmode="numeric" data-s="taille" value="${esc(s.taille || '')}" placeholder="175"></label><label class="mut">Poids (kg), facultatif<input type="number" inputmode="decimal" step="0.1" data-s="poids" value="${esc(s.poids || '')}" placeholder="70"></label></div><div class="mut" style="margin-top:8px">Le poids devient ta première mensuration.</div>${err}${next}`;
+  else if (n === 4) h += `<h1 tabindex="-1">Quand veux-tu commencer ?</h1><label class="mut" style="display:block">Date de début du programme<input type="date" data-s="start" value="${esc(s.start || '')}" style="min-height:44px"></label><div class="mut" style="font-size:12px;margin-top:6px">Les semaines vont du lundi au dimanche.</div>${err}${next}`;
+  else h += `<h1 tabindex="-1">Quel programme ?</h1>${viewProgramCard()}${err}<div class="bottom"><button class="primary" style="flex:1" data-a="setup-save">Commencer</button></div>`;
+  return h + '</div>';
 }
+// Change de page : haut de page, focus sur le titre
+function showSetup(n) { delete ui.err.setup; ui.setup.step = n; if (n === 4) ui.setup.start = ui.setup.start || defaultStart('s'); showGen(); }
+
+// Prénom refusé : animation en boucle, rien d'autre. Recharger l'appli pour réessayer (choix de l'utilisateur)
+function viewBlocked() { return `<div style="min-height:80vh;display:flex;align-items:center;justify-content:center"><img src="icone-doigt.svg" alt="Prénom refusé" style="width:min(80vw,420px);height:auto"></div>`; }
 
 function downloadJson(obj, name) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
@@ -579,17 +595,17 @@ function showErr(id) { $('#err-' + id).textContent = ui.err[id]; }
 
 function render() {
   applyNext();
-  const v = ui.gen ? viewGen() : !db.profile ? viewSetup() : { dash: viewDash, work: viewWork, stats: viewStats, prof: viewProf }[ui.tab]();
+  const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : { dash: viewDash, work: viewWork, stats: viewStats, prof: viewProf }[ui.tab]();
   $('#view').innerHTML = v;
   document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
-  document.body.classList.toggle('focus', !db.profile || (ui.tab === 'work' && !!ui.focus));
+  document.body.classList.toggle('focus', ui.blocked || !db.profile || (ui.tab === 'work' && !!ui.focus));
   tick(); keepAwake();
 }
 
 document.addEventListener('click', ev => {
   const t = ev.target.closest('[data-tab],[data-a]');
   unlockAudio();
-  if (!t) return;
+  if (!t || ui.blocked) return;
   if (t.dataset.tab) { ui.profDraft = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
   if (a === 'oiseau') { const d = db.daily[today()] || (db.daily[today()] = {}); d.oiseau = !d.oiseau; save(); render(); }
@@ -656,17 +672,39 @@ document.addEventListener('click', ev => {
     save(); render();
   }
   else if (a === 'pick-sex') {
-    draft(t.dataset.k).sexe = t.dataset.v; render();
+    draft(t.dataset.k).sexe = t.dataset.v;
+    if (t.dataset.k === 's') showSetup(2); else render();
+  }
+  else if (a === 'setup-back') showSetup(ui.setup.step - 1);
+  else if (a === 'setup-next') {
+    const s = ui.setup, n = s.step || 1;
+    if (n === 2) {
+      if (!normName(s.prenom)) { ui.err.setup = 'Indique ton prénom.'; return render(); }
+      return nameOk(s.prenom).then(ok => { if (ok) showSetup(3); else { ui.blocked = true; render(); } });
+    }
+    if (n === 3) {
+      const e = readProfile(s, 's').error || checkWeight(s.poids).error;
+      if (e) { ui.err.setup = e; return render(); }
+    }
+    showSetup(n + 1);
   }
   else if (a === 'setup-save') {
-    const p = readProfile(ui.setup, 's');
-    if (p.error) { ui.err.setup = p.error; return render(); }
-    delete ui.err.setup; db.profile = { ...p, trackedZones: [], ...ui.genSaved }; db.program = db.program || neutralProgram(p.sexe); ui.setup = {}; ui.genSaved = null; ui.progErr = []; ui.progOk = ''; save(); applyProgram(); ui.tab = 'dash'; render();
+    const p = readProfile(ui.setup, 's'), w = checkWeight(ui.setup.poids);
+    if (p.error || w.error) { ui.err.setup = p.error || w.error; return render(); }
+    nameOk(p.prenom).then(ok => {
+      if (!ok) { ui.blocked = true; return render(); }
+      delete ui.err.setup; db.profile = { ...p, trackedZones: [], ...ui.genSaved }; db.program = db.program || neutralProgram(p.sexe);
+      if (w.kg) db.mesures.push({ date: today(), poids: w.kg });
+      ui.setup = {}; ui.genSaved = null; ui.progErr = []; ui.progOk = ''; save(); applyProgram(); ui.tab = 'dash'; render(); window.scrollTo(0, 0);
+    });
   }
   else if (a === 'prof-save') {
     const p = readProfile(ui.profDraft || db.profile, 'p');
     if (p.error) { ui.err.prof = p.error; return render(); }
-    delete ui.err.prof; db.profile = { ...db.profile, ...p }; ui.profDraft = null; save(); applyProgram(); render();
+    nameOk(p.prenom).then(ok => {
+      if (!ok) { ui.blocked = true; return render(); }
+      delete ui.err.prof; db.profile = { ...db.profile, ...p }; ui.profDraft = null; save(); applyProgram(); render();
+    });
   }
   else if (a === 'prog-export') downloadJson(baseProgram(), 'programme-modele.json');
   else if (a === 'prog-import') $('#progFile').click();
@@ -719,6 +757,11 @@ document.addEventListener('input', ev => {
   else if (i.dataset.s) draft('s')[i.dataset.s] = i.value;
   else if (i.dataset.p) draft('p')[i.dataset.p] = i.value;
   else if (i.dataset.fat === 'pain') $('#painV').textContent = i.value + ' / 10';
+});
+
+// Accueil : Entrée dans un champ = Suivant
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && ev.target.dataset.s && $('[data-a=setup-next]')) { ev.preventDefault(); $('[data-a=setup-next]').click(); }
 });
 
 document.addEventListener('change', ev => {

@@ -624,4 +624,23 @@ assert.deepStrictEqual([volOf(fe([], ['fessiers']), 'fessiers'), exOf(fe([], ['f
 // Haltères et banc : développé couché en dernier recours, quadriceps signalé sous la base
 const fh = fe([], [], ['halteres', 'banc']);
 assert.ok(exOf(fh, 'dchalteres') && fh.low.some(x => x.m === 'quadriceps'));
-console.log('logic ok');
+
+// Poids de l'accueil : vide accepté, 30 à 300 kg
+assert.deepStrictEqual(L.checkWeight(''), { kg: null });
+assert.deepStrictEqual(L.checkWeight('72.5'), { kg: 72.5 });
+assert.deepStrictEqual([L.checkWeight('30').kg, L.checkWeight('300').kg], [30, 300]);
+assert.ok(L.checkWeight('29').error && L.checkWeight('301').error && L.checkWeight('abc').error);
+
+// Prénom : sans accents, majuscules ni espaces autour ; comparé par empreinte (prénoms fictifs, jamais les vrais ici)
+assert.strictEqual(L.normName('  ÉLodie '), 'elodie');
+assert.strictEqual(L.NAME_HASHES.length, 3);
+const sha = s => require('crypto').createHash('sha256').update(s).digest('hex');
+(async () => {
+  const fake = [sha('elodie')];
+  assert.strictEqual(await L.nameOk('Élodie', fake), true);
+  assert.strictEqual(await L.nameOk('  ELODIE ', fake), true);
+  assert.strictEqual(await L.nameOk('Elodi', fake), false);
+  assert.strictEqual(await L.nameOk('   ', fake), false, 'prénom vide refusé');
+  assert.strictEqual(await L.nameOk('Elodie'), false, 'prénom hors liste refusé');
+  console.log('logic ok');
+})().catch(e => { console.error(e); process.exit(1); });
