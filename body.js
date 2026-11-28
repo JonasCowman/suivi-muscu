@@ -17,7 +17,7 @@ function bodySvg(sex, view, fills, sel, w, label) {
     const twin = view === 'front' && p.slug === 'deltoids' ? 'epaules_avant' : m;
     if (!m) { g += `<g fill="${NOT_MUSCLE.has(p.slug) ? '#1b1e22' : '#2b2f35'}">${paths}</g>`; continue; }
     const t = Math.max(fills[m] || 0, fills[twin] || 0);
-    const fill = t > 0 ? `fill="#22d3ee" fill-opacity="${(0.25 + 0.75 * Math.min(1, t)).toFixed(2)}"` : 'fill="#2b2f35"';
+    const fill = t > 0 ? `fill="#ff5a4e" fill-opacity="${(0.25 + 0.75 * Math.min(1, t)).toFixed(2)}"` : 'fill="#2b2f35"';
     const stroke = m === sel || twin === sel ? 'stroke="#ffffff" stroke-width="6"' : '';
     g += `<g data-a="muscle" data-m="${m}" ${fill} ${stroke} style="cursor:pointer">${paths}</g>`;
   }

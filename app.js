@@ -195,7 +195,7 @@ function viewFocus() {
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
   h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}</span><span class="tag c">RIR visé ${rir}</span>${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}<span class="tag">Repos ${mmss(e.rest)}</span></div>`;
-  h += `<div class="mut" style="margin-top:8px;color:var(--cyan)">${esc(hint.text)}</div>`;
+  h += `<div class="mut" style="margin-top:8px;color:var(--acc)">${esc(hint.text)}</div>`;
   const warm = warmupFor(exs, idx), wDone = (log.warm || {})[e.id] || [], wKg = sets[0] && sets[0].kg != null ? sets[0].kg : hint.kg;
   if (warm.length) {
     h += `<table class="sets"><caption class="mut">Échauffement</caption><tr><th>Série</th><th>Reps</th><th>Charge</th><th>Repos</th><th></th></tr>`;
@@ -213,7 +213,7 @@ function viewFocus() {
   h += `</table>${ui.err[e.id] ? `<div class="err">${esc(ui.err[e.id])}</div>` : ''}`;
   const em = exMuscles(e.id);
   h += `<div class="row" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><div style="display:flex;gap:4px">${bodySvg(sex(), 'front', em, null, 46)}${bodySvg(sex(), 'back', em, null, 46)}</div><div style="flex:1"><div class="mut">Muscles travaillés</div>${Object.entries(em).map(([m, k]) => `<div${k < 1 ? ' class="mut"' : ''}>${esc(MUSCLES[m])}${k < 1 ? ' (secondaire)' : ''}</div>`).join('')}</div></div></div>`;
-  h += `<div class="timer"><button data-a="rest-skip">Passer</button><div class="ring"><svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true"><circle cx="90" cy="90" r="80" fill="none" stroke="#1b1e22" stroke-width="10"/><circle id="bigRing" cx="90" cy="90" r="80" fill="none" stroke="#22d3ee" stroke-width="10" stroke-linecap="round" stroke-dasharray="502.7" stroke-dashoffset="0" transform="rotate(-90 90 90)"/></svg><div class="ringtxt"><b id="bigT" data-rest="${e.rest}">${mmss(e.rest)}</b><span class="mut" id="bigL">Temps de repos</span></div></div><button data-a="rest-add">+30 s</button></div>`;
+  h += `<div class="timer"><button data-a="rest-skip">Passer</button><div class="ring"><svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true"><circle cx="90" cy="90" r="80" fill="none" stroke="#1b1e22" stroke-width="10"/><circle id="bigRing" cx="90" cy="90" r="80" fill="none" stroke="#ff5a4e" stroke-width="10" stroke-linecap="round" stroke-dasharray="502.7" stroke-dashoffset="0" transform="rotate(-90 90 90)"/></svg><div class="ringtxt"><b id="bigT" data-rest="${e.rest}">${mmss(e.rest)}</b><span class="mut" id="bigL">Temps de repos</span></div></div><button data-a="rest-add">+30 s</button></div>`;
   const last = idx === exs.length - 1;
   h += `<div class="bottom"><button data-a="next-set" style="flex:1">${cur === -1 ? 'Exercice terminé ✓' : 'Terminer la série'}</button><button class="primary" data-a="next-ex" style="flex:1">${last ? 'Terminer la séance' : 'Suivant'}</button></div>`;
   return h;
@@ -277,7 +277,7 @@ function tick() {
   if (big) {
     big.textContent = ui.rest ? mmss(left) : over ? 'GO' : mmss(+big.dataset.rest);
     $('#bigL').textContent = over ? 'C\'est reparti' : 'Temps de repos';
-    $('#bigRing').setAttribute('stroke', over ? '#34d399' : '#22d3ee');
+    $('#bigRing').setAttribute('stroke', over ? '#34d399' : '#ff5a4e');
     $('#bigRing').setAttribute('stroke-dashoffset', ui.rest ? (502.7 * (1 - left / ui.rest.total)).toFixed(1) : '0');
   }
   // Petit chrono tant que le grand n'est pas visible (écran plus long avec les séries W)
@@ -321,7 +321,7 @@ function chart(exId) {
   const X = k => 20 + (Date.parse(k) - Date.parse(from)) / span * 280, Y = v => 110 - (v - lo) / (hi - lo || 1) * 95;
   let marks = '';
   for (let k = start; k <= end; k = addDays(k, 7)) if (mesoOf(progWeek(k)).deload) marks += `<line x1="${X(k)}" y1="8" x2="${X(k)}" y2="112" stroke="#2a2e33" stroke-dasharray="3 3"/>`;
-  return `<svg viewBox="0 0 320 125" width="100%" role="img" aria-label="Courbe de progression">${marks}<polyline points="${keys.map(k => `${X(k).toFixed(1)},${Y(data[k]).toFixed(1)}`).join(' ')}" fill="none" stroke="#22d3ee" stroke-width="2.5"/>${keys.map(k => `<circle cx="${X(k)}" cy="${Y(data[k])}" r="3" fill="#22d3ee"/>`).join('')}<text x="20" y="123" fill="#8b9bab" font-size="10">${shortDate(from)}</text><text x="300" y="123" fill="#8b9bab" font-size="10" text-anchor="end">${shortDate(to)}</text></svg>`;
+  return `<svg viewBox="0 0 320 125" width="100%" role="img" aria-label="Courbe de progression">${marks}<polyline points="${keys.map(k => `${X(k).toFixed(1)},${Y(data[k]).toFixed(1)}`).join(' ')}" fill="none" stroke="#ff5a4e" stroke-width="2.5"/>${keys.map(k => `<circle cx="${X(k)}" cy="${Y(data[k])}" r="3" fill="#ff5a4e"/>`).join('')}<text x="20" y="123" fill="#8b9bab" font-size="10">${shortDate(from)}</text><text x="300" y="123" fill="#8b9bab" font-size="10" text-anchor="end">${shortDate(to)}</text></svg>`;
 }
 
 // Séries faites par muscle sur la période (en semaines), comparées au volume prévu par le programme
@@ -349,11 +349,11 @@ function viewMuscleMap() {
   if (sel) {
     const per = (st.sets[sel] || 0) / st.n;
     h += `<div class="banner info" style="margin:10px 0 0"><b style="font-size:18px">${esc(MUSCLES[sel])}</b><br>${fmt(st.sets[sel] || 0)} séries sur ${st.n} semaine${st.n > 1 ? 's' : ''} · ${fmt(per)} par semaine (${st.plan[sel] ? `prévu ${fmt(st.plan[sel])}` : 'non prévu'})</div>`;
-  } else h += `<div class="mut" style="text-align:center;margin-top:6px">Touche un muscle pour le détail. Plus c'est cyan, plus tu es proche du volume prévu.</div>`;
+  } else h += `<div class="mut" style="text-align:center;margin-top:6px">Touche un muscle pour le détail. Plus c'est rouge, plus tu es proche du volume prévu.</div>`;
   h += `</div><div class="card">`;
   for (const m of Object.keys(MUSCLES).filter(m => st.plan[m] || st.sets[m]).sort((a, b) => (st.plan[b] || 0) - (st.plan[a] || 0))) {
     const per = (st.sets[m] || 0) / st.n, plan = st.plan[m], pct = plan ? Math.min(100, Math.round(per / plan * 100)) : 0;
-    h += `<div data-a="muscle" data-m="${m}" style="padding:6px 0;cursor:pointer${m === sel ? ';color:var(--cyan)' : ''}"><div class="row"><span>${esc(MUSCLES[m])}</span><span class="mut">${plan ? `${fmt(per)} / ${fmt(plan)} séries par sem.` : `${fmt(per)} séries par sem. · non prévu`}</span></div>${plan ? `<div class="bar" style="margin-top:4px"><div style="width:${pct}%"></div></div>` : ''}</div>`;
+    h += `<div data-a="muscle" data-m="${m}" style="padding:6px 0;cursor:pointer${m === sel ? ';color:var(--acc)' : ''}"><div class="row"><span>${esc(MUSCLES[m])}</span><span class="mut">${plan ? `${fmt(per)} / ${fmt(plan)} séries par sem.` : `${fmt(per)} séries par sem. · non prévu`}</span></div>${plan ? `<div class="bar" style="margin-top:4px"><div style="width:${pct}%"></div></div>` : ''}</div>`;
   }
   return h + `<div class="mut" style="margin-top:6px">Un muscle secondaire compte pour une demi-série (ex. triceps au développé).</div></div>`;
 }
