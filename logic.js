@@ -717,7 +717,9 @@ function parseOffProduct(code, json) {
   const kj = get('energy-kj_100g') ?? (n.energy_unit === 'kcal' ? undefined : get('energy_100g'));
   const kcal = get('energy-kcal_100g') ?? (kj !== undefined ? kj / 4.184 : undefined);
   const name = isText(pr.product_name) ? pr.product_name : 'Produit ' + code;
-  return cleanFood({ name, brand: typeof pr.brands === 'string' ? pr.brands.split(',')[0] : undefined, kcal, p: get('proteins_100g'), c: get('carbohydrates_100g'), f: get('fat_100g'), serving: pr.serving_quantity }, String(code));
+  // Marque : texte « A, B » (API) ou liste « xx:a » (moteur search.openfoodfacts.org) ; la première, sans préfixe de langue
+  const brand = (Array.isArray(pr.brands) ? pr.brands[0] : typeof pr.brands === 'string' ? pr.brands.split(',')[0] : '');
+  return cleanFood({ name, brand: typeof brand === 'string' ? brand.replace(/^[a-z]{2}:/, '') : undefined, kcal, p: get('proteins_100g'), c: get('carbohydrates_100g'), f: get('fat_100g'), serving: pr.serving_quantity }, String(code));
 }
 
 // Cibles caloriques (choix de l'utilisateur, 29/11/2026, sauf Mifflin-St Jeor, formule publiée en 1990)
@@ -760,11 +762,13 @@ function searchFoods(foods, q, max = 8) {
   return Object.values(foods).map(f => [rank(f), f]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0]).slice(0, max).map(([, f]) => f);
 }
 
-// Résultats de la recherche par mots d'Open Food Facts : produits complets seulement (même contrôle que le code-barres), sans doublon
+// Résultats de la recherche par mots d'Open Food Facts : produits complets seulement (même contrôle que le code-barres), sans doublon.
+// products : fr.openfoodfacts.org (cgi/search.pl) ; hits : moteur search.openfoodfacts.org (secours)
 function parseOffSearch(json) {
-  if (!isObj(json) || !Array.isArray(json.products)) return [];
+  const list = isObj(json) ? (Array.isArray(json.products) ? json.products : json.hits) : null;
+  if (!Array.isArray(list)) return [];
   const out = new Map();
-  for (const p of json.products) {
+  for (const p of list) {
     const f = isObj(p) && (typeof p.code === 'string' || typeof p.code === 'number') ? parseOffProduct(String(p.code), { status: 1, product: p }) : null;
     if (f && !out.has(f.id)) out.set(f.id, f);
   }

@@ -812,6 +812,18 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.strictEqual(L.migrate({ v: 2, logs: {} }, DEF).mealSplit, null);
 }
 
+// Moteur de secours search.openfoodfacts.org : résultats dans hits, marques en liste avec préfixe de langue
+{
+  const n = { 'energy-kcal_100g': 142, proteins_100g: 9, carbohydrates_100g: 4, fat_100g: 10 };
+  const res = L.parseOffSearch({ hits: [
+    { code: '3000000000011', product_name: 'Yaourt fictif', brands: ['xx:marque-a', 'xx:b'], serving_quantity: 100, nutriments: n },
+    { code: '3000000000012', product_name: 'Sans valeurs', brands: ['xx:c'], nutriments: { 'energy-kcal_100g': null } },
+  ] });
+  assert.deepStrictEqual(res, [{ id: '3000000000011', name: 'Yaourt fictif', brand: 'marque-a', kcal: 142, p: 9, c: 4, f: 10, serving: 100 }]);
+  assert.strictEqual(L.parseOffProduct('3000000000013', { status: 1, product: { product_name: 'X', brands: 'Marque A, B', nutriments: n } }).brand, 'Marque A', 'format de l\'API inchangé');
+  assert.deepStrictEqual(L.parseOffSearch({ hits: 'x' }), []);
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);
