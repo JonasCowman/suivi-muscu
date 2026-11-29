@@ -5,7 +5,7 @@ const KEY = 'muscu-v1';
 // next : nouveau cycle accepté, appliqué à sa date de début (applyNext)
 // oldEx : exercices déjà faits, sortis du programme : { id: { n, muscles } }
 // logs et fatigue : rangés par lundi de la semaine ("2026-11-23|lundi") ; shifts : lundis où le programme a été décalé
-const blank = () => ({ v: 2, logs: {}, daily: {}, fatigue: {}, mesures: [], shifts: [], profile: null, program: null, oldEx: {}, prev: null, next: null, notes: {}, foods: {}, foodLogs: {}, macroGoal: null });
+const blank = () => ({ v: 2, logs: {}, daily: {}, fatigue: {}, mesures: [], shifts: [], profile: null, program: null, oldEx: {}, prev: null, next: null, notes: {}, foods: {}, foodLogs: {}, macroGoal: null, mealSplit: null });
 const today = () => new Date().toLocaleDateString('sv-SE');
 let db = blank();
 const raw = localStorage.getItem(KEY);
@@ -27,7 +27,7 @@ function neutralProgram(sexe) { return generateProgram({ equipment: Object.keys(
 function baseProgram() { return db.program || (db.profile ? DEFAULT_PROGRAM : neutralProgram(ui.setup.sexe)); }
 const applyProgram = () => setProgram(baseProgram(), db.profile && db.profile.start);
 
-const ui = { tab: 'dash', sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] }, nutri: { day: today(), q: '', food: null, grams: '', meal: null, form: null, goals: false, msg: '', remote: null, searchMsg: '' } };
+const ui = { tab: 'dash', sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] }, nutri: { day: today(), q: '', food: null, grams: '', meal: null, form: null, goals: false, msg: '', remote: null, searchMsg: '', mealView: null, adding: null, from: null } };
 applyProgram();  // après ui : le programme neutre suit le sexe choisi au premier lancement
 const sex = () => (db.profile && db.profile.sexe) || 'h';
 const frDate = d => new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -351,24 +351,61 @@ function nutriDay(date) {
   return { t, base, goal, day, g: dailyTargets(base, { isTraining: day.training, goal, sessions: P.sessions.length, light: day.light }) };
 }
 
+const MEAL_ICONS = {
+  matin: '<path d="M4 9h12v4a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 10h1.5a2.5 2.5 0 0 1 0 5H15M8 3v3M12 3v3"/>',
+  midi: '<path d="M3 11h18a9 9 0 0 1-18 0zM9 7c0-2 2-2 2-4M14 7c0-2 2-2 2-4"/>',
+  soir: '<circle cx="13" cy="12" r="6"/><circle cx="13" cy="12" r="2.5"/><path d="M3 4v5M5 4v5M3 9h2M4 9v11M22 4c-2 1-2 6 0 7v9"/>',
+  collation: '<path d="M12 8c-3-2-8-1-8 5 0 4 3 8 5.5 8 1 0 1.5-.6 2.5-.6s1.5.6 2.5.6C17 21 20 17 20 13c0-6-5-7-8-5zM12 8c0-2 1-4 3-5"/>',
+};
+const mealIcon = m => `<span class="micon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${MEAL_ICONS[m]}</svg></span>`;
+const hbar = (v, goal, col = 'var(--acc)') => `<div class="hbar"><div style="width:${goal ? Math.min(100, Math.round(v / goal * 100)) : 0}%;background:${col}"></div></div>`;
+const entryRow = e => `<div class="row" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><div style="flex:1"><div>${esc(e.name)}</div><div class="mut">${fmt(e.grams)} g · ${e.kcal} kcal · ${macroLine(e)}</div></div><button class="ghost" style="min-width:44px;min-height:44px" data-a="entry-del" data-id="${e.id}" aria-label="Retirer ${esc(e.name)}">×</button></div>`;
+
+// Onglet Nutrition sur deux niveaux : la journée (résumé + 4 repas), puis un repas ; écran d'ajout réglé sur un repas
 function viewNutri() {
-  const n = ui.nutri, entries = db.foodLogs[n.day] || [], { t, base, goal, day, g } = nutriDay(n.day);
-  let h = `<h1>Nutrition</h1><div class="row" style="margin:6px 0 12px"><button class="ghost" style="min-height:44px" data-a="nday" data-d="-1" aria-label="Jour précédent">‹ Hier</button><b style="text-align:center">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</b><button class="ghost" style="min-height:44px" data-a="nday" data-d="1" aria-label="Jour suivant">Demain ›</button></div>`;
+  const n = ui.nutri;
+  if (n.adding) return viewNutriAdd();
+  if (n.mealView) return viewMeal(n.mealView);
+  const { t, base, goal, day, g } = nutriDay(n.day), budgets = mealBudgets(g, db.mealSplit || MEAL_SPLIT);
+  let h = `<h1>Nutrition</h1><div class="row" style="margin:6px 0 10px"><button class="ghost" style="min-height:44px" data-a="nday" data-d="-1" aria-label="Jour précédent">‹ Hier</button><b style="text-align:center">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</b><button class="ghost" style="min-height:44px" data-a="nday" data-d="1" aria-label="Jour suivant">Demain ›</button></div>`;
   if (n.day !== today()) h += `<button class="ghost" style="width:100%;min-height:44px;margin-bottom:10px" data-a="nday" data-d="0">Revenir à aujourd'hui</button>`;
-  // Cyclage : seulement avec un objectif (masse, sèche, maintien) et une cible de calories
-  if (goal && base.kcal) h += `<div class="row" style="margin-bottom:10px"><button class="${day.training && !day.light ? 'on-sel' : ''}" style="min-height:44px" data-a="train-toggle" aria-pressed="${day.training}">${day.training ? 'Jour ON (Entraînement)' : 'Jour OFF (Repos)'}</button><span class="mut" style="text-align:right">${day.light ? 'Semaine allégée : cibles du jour OFF' : `${g.delta > 0 ? '+' : ''}${g.delta} kcal sur les glucides`}${day.manual ? ' · choisi à la main' : ''}</span></div>`;
-  h += `<div class="card"><div class="row"><h2 style="margin:0">Objectifs du jour</h2><button class="ghost" style="min-height:44px" data-a="goal-toggle" aria-expanded="${n.goals}">Objectifs</button></div>${renderMacroRings(t, g)}`;
-  if (n.goals) h += viewNutriCalc() + `<div style="margin-top:12px"><div class="mut">${goal ? 'Tes cibles de base (moyenne de la semaine), modifiables à la main.' : 'Tes cibles par jour, laisse vide pour aucune.'}</div><div class="grid2" style="margin-top:8px">${[['kcal', 'Calories (kcal)'], ['p', 'Protéines (g)'], ['c', 'Glucides (g)'], ['f', 'Lipides (g)']].map(([k, l]) => `<label class="mut">${l}<input type="number" inputmode="numeric" min="0" data-goal="${k}" value="${base[k] ?? ''}"></label>`).join('')}</div><button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="goal-save">Enregistrer les objectifs</button></div>`;
-  h += `</div>`;
-  h += `<div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : viewFoodAdd()}</div>`;
-  for (const [m, label] of Object.entries(MEALS)) {
-    const meal = t.meals[m];
-    if (!meal.entries.length) continue;
-    h += `<div class="card"><div class="row"><div class="disp">${label}</div><b>${meal.kcal} kcal</b></div>${meal.entries.map(e => `<div class="row" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><div style="flex:1"><div>${esc(e.name)}</div><div class="mut">${fmt(e.grams)} g · ${e.kcal} kcal · ${macroLine(e)}</div></div><button class="ghost" style="min-width:44px;min-height:44px" data-a="entry-del" data-id="${e.id}" aria-label="Retirer ${esc(e.name)}">×</button></div>`).join('')}</div>`;
-  }
-  if (!entries.length) h += `<div class="mut" style="margin:8px 0">Rien de noté ce jour-là.</div>`;
+  const cyc = goal && base.kcal;
+  h += `<div class="row" style="margin-bottom:10px">${cyc ? `<button class="${day.training && !day.light ? 'on-sel' : ''}" style="min-height:44px" data-a="train-toggle" aria-pressed="${day.training}">${day.training ? 'Jour ON' : 'Jour OFF'}${day.manual ? ' · à la main' : ''}</button>` : '<span></span>'}<button class="ghost" style="min-height:44px" data-a="goal-toggle" aria-expanded="${n.goals}">Objectifs</button></div>`;
+  if (n.goals) h += `<div class="card">${viewNutriGoals(base, goal)}</div>`;
+  // Résumé : arc des calories restantes, mangées à gauche, séance (cyclage) à droite
+  const left = g.kcal ? g.kcal - t.kcal : null, L = Math.PI * 80, pct = g.kcal ? Math.min(1, t.kcal / g.kcal) : 0;
+  const seance = !cyc ? '—' : day.training && !day.light ? `+${g.delta} kcal` : `Repos · ${g.delta} kcal`;
+  h += `<div class="card"><div class="arcrow"><div class="side"><b>${t.kcal}</b><span>Mangées</span></div><div class="arc"><svg viewBox="0 0 200 110" aria-hidden="true"><path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#2e323c" stroke-width="12" stroke-linecap="round"/><path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="${left !== null && left < 0 ? 'var(--danger)' : 'var(--acc)'}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${L.toFixed(1)}" stroke-dashoffset="${(L * (1 - pct)).toFixed(1)}"/></svg><div class="arcv" role="img" aria-label="${left === null ? `${t.kcal} kcal mangées, pas de cible` : left >= 0 ? `${left} kcal restantes sur ${g.kcal}` : `${-left} kcal de trop sur ${g.kcal}`}"><b${left !== null && left < 0 ? ' style="color:var(--danger)"' : ''}>${left === null ? '—' : Math.abs(left)}</b><span>${left === null ? 'pas de cible' : left >= 0 ? 'Restantes' : 'En trop'}</span></div></div><div class="side"><b style="font-size:15px">${seance}</b><span>Séance</span></div></div>`;
+  h += `<div class="grid3">${[['c', 'Glucides', 'var(--acc)'], ['p', 'Protéines', 'var(--ok)'], ['f', 'Lipides', 'var(--macro-f)']].map(([k, l, col]) => `<div><div class="mut">${l}</div>${hbar(t[k], g[k], col)}<div style="font-size:13px;margin-top:4px">${fmt(t[k])}${g[k] ? ` / ${g[k]}` : ''} g</div></div>`).join('')}</div></div>`;
+  // Alimentation : 4 repas, la ligne ouvre le repas, + ajoute directement à ce repas
+  h += `<h2>Alimentation</h2><div class="card" style="padding:4px 14px">${Object.entries(MEALS).map(([m, l], i) => `<div class="mealrow"${i ? ' style="border-top:1px solid var(--line)"' : ''}>${mealIcon(m)}<button class="ghost mopen" data-a="meal-open" data-m="${m}"><b>${l} →</b><span class="mut">${t.meals[m].kcal}${budgets[m].kcal ? ` / ${budgets[m].kcal}` : ''} kcal</span></button><button class="madd" data-a="meal-add" data-m="${m}" aria-label="Ajouter un aliment : ${l}">+</button></div>`).join('')}</div>`;
   h += `<div class="mut" style="margin:16px 0 8px;font-size:12px">Données nutritionnelles : Open Food Facts (ODbL). Ton journal reste sur ce téléphone ; seuls le code-barres ou les mots que tu cherches partent chez Open Food Facts.</div>`;
   return h;
+}
+
+// Objectifs : calcul depuis le profil, cibles de base, répartition par repas
+function viewNutriGoals(base, goal) {
+  const sp = db.mealSplit || MEAL_SPLIT;
+  let h = viewNutriCalc() + `<div style="margin-top:12px"><div class="mut">${goal ? 'Tes cibles de base (moyenne de la semaine), modifiables à la main.' : 'Tes cibles par jour, laisse vide pour aucune.'}</div><div class="grid2" style="margin-top:8px">${[['kcal', 'Calories (kcal)'], ['p', 'Protéines (g)'], ['c', 'Glucides (g)'], ['f', 'Lipides (g)']].map(([k, l]) => `<label class="mut">${l}<input type="number" inputmode="numeric" min="0" data-goal="${k}" value="${base[k] ?? ''}"></label>`).join('')}</div>`;
+  h += `<div class="mut" style="margin-top:12px">Part de chaque repas (%), total 100. Par défaut 30 / 35 / 25 / 10.</div><div class="grid2" style="margin-top:8px">${Object.entries(MEALS).map(([m, l]) => `<label class="mut">${l}<input type="number" inputmode="numeric" min="0" max="100" data-split="${m}" value="${sp[m]}"></label>`).join('')}</div>`;
+  return h + `<div class="err" id="err-goals" role="alert">${esc(ui.err.goals || '')}</div><button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="goal-save">Enregistrer les objectifs</button></div>`;
+}
+
+// Un repas : totaux, valeurs par rapport à son budget, aliments, bouton d'ajout
+function viewMeal(m) {
+  const n = ui.nutri, { t, g } = nutriDay(n.day), meal = t.meals[m], bud = mealBudgets(g, db.mealSplit || MEAL_SPLIT)[m];
+  let h = `<div class="row" style="justify-content:flex-start;margin-bottom:8px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="nutri-back" aria-label="Retour à la journée">←</button><h1 style="margin:0">${MEALS[m]}</h1></div><div class="mut" style="margin-bottom:10px">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</div>`;
+  h += `<div class="card q4"><div><b>${meal.kcal} kcal</b><span>Calories</span></div><div><b>${fmt(meal.c)} g</b><span>Glucides</span></div><div><b>${fmt(meal.p)} g</b><span>Protéines</span></div><div><b>${fmt(meal.f)} g</b><span>Lipides</span></div></div>`;
+  h += `<h2>Valeurs nutritives</h2><div class="card">${[['kcal', 'Calories', ' kcal', 'var(--acc)'], ['c', 'Glucides', ' g', 'var(--acc)'], ['p', 'Protéines', ' g', 'var(--ok)'], ['f', 'Lipides', ' g', 'var(--macro-f)']].map(([k, l, u, col]) => `<div style="margin-bottom:10px"><div class="row"><span>${l}</span><span class="mut">${fmt(meal[k])}${bud[k] ? ` / ${bud[k]}` : ''}${u}</span></div>${hbar(meal[k], bud[k], col)}</div>`).join('')}${bud.kcal ? '' : '<div class="mut">Fixe une cible dans Objectifs pour voir le budget du repas.</div>'}</div>`;
+  h += `<h2>Aliments</h2><div class="card">${meal.entries.length ? meal.entries.map(entryRow).join('') : '<div class="mut">Rien de noté dans ce repas.</div>'}</div>`;
+  h += `<div class="addbar"><button class="primary" style="width:100%;min-height:48px" data-a="meal-add" data-m="${m}">Ajouter un aliment</button></div>`;
+  return h;
+}
+
+// Écran d'ajout, réglé sur un repas : recherche, scan, aliment manuel, puis fiche
+function viewNutriAdd() {
+  const n = ui.nutri;
+  return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="add-back" aria-label="Retour">←</button><h1 style="margin:0">Ajouter · ${MEALS[n.adding]}</h1></div><div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : viewFoodAdd()}</div>`;
 }
 
 // Jour ON / OFF : séance du jour (ou jour prévu), sauf choix à la main ; semaine allégée
@@ -392,7 +429,7 @@ function viewNutriCalc() {
 
 function viewFoodAdd() {
   const n = ui.nutri;
-  let h = `<div class="disp">Ajouter un aliment</div>`;
+  let h = `<div class="disp">Chercher un aliment</div>`;
   if (n.msg) h += `<div class="banner info" role="status" style="margin:10px 0 0">${esc(n.msg)}</div>`;
   if ('BarcodeDetector' in window) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="scan">Scanner un code-barres</button>`;
   h += `<label class="mut" style="display:block;margin-top:10px" for="nq">Nom d'aliment ou code-barres</label><div class="row" style="margin-top:4px"><input type="search" id="nq" data-nq value="${esc(n.q)}" autocomplete="off" enterkeyhint="search" style="${FIELD};flex:1"><button style="min-height:44px" data-a="food-search">Rechercher</button></div><div id="nres">${nutriResults()}</div>`;
@@ -442,9 +479,9 @@ function viewFoodForm() {
 }
 
 function viewFoodSheet() {
-  const n = ui.nutri, f = n.food, meal = n.meal || ((db.foodLogs[n.day] || []).slice(-1)[0] || {}).meal || 'matin';
+  const n = ui.nutri, f = n.food, meal = n.meal || n.adding || 'matin';
   let h = `<div class="disp">${esc(f.name)}</div>${f.brand ? `<div class="mut">${esc(f.brand)}</div>` : ''}<div class="mut" style="margin-top:4px">Pour 100 g : ${f.kcal} kcal · ${macroLine(f)}</div>`;
-  h += `<div class="seg" role="group" aria-label="Repas">${Object.entries(MEALS).map(([m, l]) => `<button class="${m === meal ? 'on-sel' : ''}" style="flex:1 1 22%;min-height:44px;padding:4px" data-a="meal" data-m="${m}" aria-pressed="${m === meal}">${m === meal ? '✓ ' : ''}${l}</button>`).join('')}</div>`;
+  h += `<div class="seg" role="group" aria-label="Repas">${Object.entries(MEALS).map(([m, l]) => `<button class="${m === meal ? 'on-sel' : ''}" style="flex:1 1 45%;min-height:44px;padding:4px" data-a="meal" data-m="${m}" aria-pressed="${m === meal}">${m === meal ? '✓ ' : ''}${l}</button>`).join('')}</div>`;
   h += `<label class="mut" style="display:block;margin-top:10px">Grammes<input type="number" inputmode="decimal" min="1" max="5000" data-ng value="${esc(n.grams)}"></label>`;
   h += `<div class="seg">${[50, 100, 150, 200].map(g => `<button style="flex:1;min-height:44px;padding:4px" data-a="grams" data-g="${g}">${g} g</button>`).join('')}${f.serving ? `<button style="flex:1;min-height:44px;padding:4px" data-a="grams" data-g="${f.serving}">Portion</button>` : ''}</div>`;
   h += `<div id="npv" class="mut" style="margin-top:10px" aria-live="polite">${foodPreview()}</div>`;
@@ -813,7 +850,7 @@ document.addEventListener('click', ev => {
   const t = ev.target.closest('[data-tab],[data-a]');
   unlockAudio();
   if (!t || ui.blocked) return;
-  if (t.dataset.tab) { stopScan(); ui.profDraft = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
+  if (t.dataset.tab) { stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null }); ui.profDraft = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
   if (a === 'oiseau') { const d = db.daily[today()] || (db.daily[today()] = {}); d.oiseau = !d.oiseau; save(); render(); }
   else if (a === 'open-session' || a === 'pick') { ui.sid = t.dataset.sid; ui.open = null; ui.focus = false; ui.tab = 'work'; window.scrollTo(0, 0); render(); }
@@ -821,8 +858,12 @@ document.addEventListener('click', ev => {
   else if (a === 'back') { ui.focus = false; render(); }
   else if (a === 'chart-pt') { ui.chartWk = t.dataset.wk; render(); }
   else if (a === 'nday') { const d = +t.dataset.d; ui.nutri.day = d ? addDays(ui.nutri.day, d) : today(); ui.nutri.meal = null; render(); }
-  else if (a === 'goal-toggle') { ui.nutri.goals = !ui.nutri.goals; ui.nutri.calc = null; delete ui.err.calc; render(); }
-  else if (a === 'nutri-goals') { stopScan(); ui.tab = 'nutri'; Object.assign(ui.nutri, { goals: true, calc: null }); window.scrollTo(0, 0); render(); }
+  else if (a === 'goal-toggle') { ui.nutri.goals = !ui.nutri.goals; ui.nutri.calc = null; delete ui.err.calc; delete ui.err.goals; render(); }
+  else if (a === 'meal-open') { ui.nutri.mealView = t.dataset.m; window.scrollTo(0, 0); render(); }
+  else if (a === 'nutri-back') { ui.nutri.mealView = null; window.scrollTo(0, 0); render(); }
+  else if (a === 'meal-add') { stopScan(); Object.assign(ui.nutri, { adding: t.dataset.m, meal: null, from: ui.nutri.mealView ? 'meal' : 'day', food: null, form: null, q: '', msg: '', remote: null, searchMsg: '', goals: false }); window.scrollTo(0, 0); render(); }
+  else if (a === 'add-back') { stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null }); window.scrollTo(0, 0); render(); }
+  else if (a === 'nutri-goals') { stopScan(); ui.tab = 'nutri'; Object.assign(ui.nutri, { goals: true, calc: null, mealView: null, adding: null, food: null, form: null }); window.scrollTo(0, 0); render(); }
   else if (a === 'train-toggle') {
     const n = ui.nutri, d = db.daily[n.day] || (db.daily[n.day] = {}), m = dayMode(n.day);
     if (!m.training === m.auto) delete d.trainingOverride; else d.trainingOverride = !m.training;
@@ -842,7 +883,12 @@ document.addEventListener('click', ev => {
   else if (a === 'goal-save') {
     const g = {};
     document.querySelectorAll('[data-goal]').forEach(i => { g[i.dataset.goal] = i.value === '' ? undefined : +i.value; });
-    db.macroGoal = cleanGoal(g); ui.nutri.goals = false; save(); render();
+    const sp = {};
+    document.querySelectorAll('[data-split]').forEach(i => { sp[i.dataset.split] = +i.value; });
+    const split = cleanMealSplit(sp);
+    ui.err.goals = split ? '' : `Parts des repas : des nombres entiers dont le total fait 100 (actuellement ${Object.values(sp).reduce((x, y) => x + y, 0)}).`;
+    if (!split) return showErr('goals');
+    db.macroGoal = cleanGoal(g); db.mealSplit = Object.keys(MEAL_SPLIT).every(m => split[m] === MEAL_SPLIT[m]) ? null : split; ui.nutri.goals = false; save(); render();
   }
   else if (a === 'scan') startScan();
   else if (a === 'scan-stop') stopScan();
@@ -876,7 +922,8 @@ document.addEventListener('click', ev => {
     if (ui.err.grams) return showErr('grams');
     const list = db.foodLogs[n.day] || (db.foodLogs[n.day] = []);
     list.push({ id: 'e' + Date.now().toString(36), foodId: n.food.id, name: n.food.name, grams: g, meal: t.dataset.meal, ...scaleMacros(n.food, g) });
-    n.meal = t.dataset.meal; n.food = null; save(); render();
+    // Retour d'où l'on vient : la journée ou le repas
+    Object.assign(n, { food: null, meal: null, adding: null, mealView: n.from === 'meal' ? t.dataset.meal : null }); save(); render(); window.scrollTo(0, 0);
   }
   else if (a === 'entry-del') {
     const n = ui.nutri, list = db.foodLogs[n.day] || [], e = list.find(x => x.id === t.dataset.id);

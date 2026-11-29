@@ -632,7 +632,27 @@ function cleanNotes(n) {
 // ---------- Nutrition ----------
 // Aliments de base : vide en attendant les valeurs de la table Ciqual (Anses), validées par l'utilisateur. Même format que cleanFood().
 const BASE_FOODS = {};
-const MEALS = { matin: 'Matin', midi: 'Midi', soir: 'Soir', collation: 'Collation' };
+const MEALS = { matin: 'Petit déjeuner', midi: 'Déjeuner', soir: 'Dîner', collation: 'Collation' };
+// Part de la cible du jour par repas, en % : défaut choisi par l'utilisateur (29/11/2026), modifiable dans Objectifs
+const MEAL_SPLIT = { matin: 30, midi: 35, soir: 25, collation: 10 };
+
+// Répartition saisie : 4 entiers de 0 à 100, total 100. null sinon (le défaut s'applique)
+function cleanMealSplit(s) {
+  if (!isObj(s) || !Object.keys(MEALS).every(m => isInt(s[m], 0, 100))) return null;
+  return Object.keys(MEALS).reduce((t, m) => t + s[m], 0) === 100 ? Object.fromEntries(Object.keys(MEALS).map(m => [m, s[m]])) : null;
+}
+
+// Budget de chaque repas : cible du jour x part du repas, arrondi ; le repas le plus gros absorbe l'arrondi (total = cible du jour)
+function mealBudgets(targets, split = MEAL_SPLIT) {
+  const out = Object.fromEntries(Object.keys(MEALS).map(m => [m, {}])), big = Object.keys(MEALS).reduce((a, m) => (split[m] > split[a] ? m : a));
+  for (const k of ['kcal', 'p', 'c', 'f']) {
+    if (!(targets[k] > 0)) continue;
+    let rest = targets[k];
+    for (const m of Object.keys(MEALS)) if (m !== big) { out[m][k] = Math.round(targets[k] * split[m] / 100); rest -= out[m][k]; }
+    out[big][k] = rest;
+  }
+  return out;
+}
 const r1 = v => Math.round(v * 10) / 10;
 const num = v => (typeof v === 'string' && v.trim() !== '' ? Number(v.replace(',', '.')) : v);
 const inRange = (v, a, b) => typeof v === 'number' && Number.isFinite(v) && v >= a && v <= b;
@@ -805,7 +825,7 @@ function migrate(d, defaultProgram, today) {
   const prev = isObj(d.prev) && !validateProgram(d.prev.program).length ? { program: undated(d.prev.program), start: isDate(d.prev.start) ? d.prev.start : null } : null;
   // Programme en attente de sa date de début
   const next = profile && d.next && !validateProgram(d.next).length ? undated(d.next) : null;
-  return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: cleanFoodLogs(d.foodLogs), macroGoal: cleanGoal(d.macroGoal) };
+  return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: cleanFoodLogs(d.foodLogs), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, cleanFood, cleanFoods, cleanFoodLogs, cleanGoal, scaleMacros, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanGoal, scaleMacros, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

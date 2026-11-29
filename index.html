@@ -96,6 +96,21 @@ label.chk:has(input:disabled){opacity:.45}[data-pn]{color:var(--acc);margin-left
 .err{color:var(--danger);font-size:13px;margin-top:6px}
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:12px}
+.hbar{height:4px;border-radius:2px;background:var(--card2);overflow:hidden;margin-top:6px}.hbar>div{height:100%;border-radius:2px}
+.arcrow{display:grid;grid-template-columns:1fr 2fr 1fr;align-items:end;gap:6px}
+.arcrow .side{display:flex;flex-direction:column;align-items:center;padding-bottom:6px;text-align:center}
+.arcrow .side b{font-size:20px;font-weight:700}.arcrow .side span,.arcv span{font-size:12px;color:var(--mut)}
+.arc{position:relative}.arc svg{display:block;width:100%}
+.arcv{position:absolute;left:0;right:0;bottom:4px;display:flex;flex-direction:column;align-items:center;line-height:1.05}
+.arcv b{font-size:32px;font-weight:700}
+.mealrow{display:flex;align-items:center;gap:10px;padding:8px 0}
+.micon{width:42px;height:42px;border-radius:50%;background:var(--card2);color:var(--acc);display:flex;align-items:center;justify-content:center;flex:none}.micon svg{width:22px;height:22px}
+.mopen{flex:1;display:flex;flex-direction:column;align-items:flex-start;text-align:left;border:none;padding:6px 0;min-height:44px}
+.madd{width:44px;height:44px;border-radius:50%;padding:0;font-size:22px;line-height:1;background:rgba(245,158,11,.14);border-color:var(--acc-d);color:var(--acc);flex:none}
+.q4{display:grid;grid-template-columns:1fr 1fr;padding:0;overflow:hidden}
+.q4>div{display:flex;flex-direction:column;padding:14px}.q4>div:nth-child(odd){border-right:1px solid var(--line)}.q4>div:nth-child(-n+2){border-bottom:1px solid var(--line)}
+.q4 b{font-size:20px;font-weight:700}.q4 span{font-size:12px;color:var(--mut)}
+.addbar{position:sticky;bottom:calc(72px + env(safe-area-inset-bottom));padding-top:8px}
 .rings{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:10px}
 .mring{display:flex;flex-direction:column;align-items:center;min-width:0}
 .mring .rw{position:relative;width:100%;max-width:74px;aspect-ratio:1}
@@ -154,11 +169,11 @@ nav svg{width:22px;height:22px}
   <button data-tab="stats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Progrès</button>
   <button data-tab="prof"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Profil</button>
 </nav>
-<script src="logic.js?v=34"></script>
-<script src="programme-defaut.js?v=34"></script>
-<script src="catalogue.js?v=34"></script>
-<script src="body-data.js?v=34"></script>
-<script src="body.js?v=34"></script>
-<script src="app.js?v=34"></script>
+<script src="logic.js?v=35"></script>
+<script src="programme-defaut.js?v=35"></script>
+<script src="catalogue.js?v=35"></script>
+<script src="body-data.js?v=35"></script>
+<script src="body.js?v=35"></script>
+<script src="app.js?v=35"></script>
 </body>
 </html>

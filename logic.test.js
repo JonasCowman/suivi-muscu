@@ -793,6 +793,25 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.deepStrictEqual(L.setStats([]), { volume: 0, best: 0 });
 }
 
+// Budget par repas : 30 / 35 / 25 / 10 % par défaut (choix de l'utilisateur), total toujours égal à la cible du jour
+{
+  const b = L.mealBudgets({ kcal: 2643, p: 160, c: 333, f: 71 });
+  assert.deepStrictEqual(b.matin, { kcal: 793, p: 48, c: 100, f: 21 });
+  assert.deepStrictEqual(b.soir, { kcal: 661, p: 40, c: 83, f: 18 });
+  assert.deepStrictEqual(b.collation, { kcal: 264, p: 16, c: 33, f: 7 });
+  for (const k of ['kcal', 'p', 'c', 'f']) assert.strictEqual(Object.values(b).reduce((t, m) => t + m[k], 0), { kcal: 2643, p: 160, c: 333, f: 71 }[k], `somme des repas = cible (${k})`);
+  assert.deepStrictEqual(L.mealBudgets({ kcal: 2000 }).midi, { kcal: 700 }, 'sans cible de macros : kcal seules');
+  assert.deepStrictEqual(L.mealBudgets({}).matin, {}, 'sans cible : pas de budget');
+  const own = { matin: 25, midi: 25, soir: 40, collation: 10 };
+  assert.strictEqual(L.mealBudgets({ kcal: 2001 }, own).soir.kcal, 2001 - 500 - 500 - 200, 'le plus gros repas absorbe l\'arrondi');
+  assert.deepStrictEqual(L.cleanMealSplit(own), own);
+  assert.strictEqual(L.cleanMealSplit({ ...own, soir: 41 }), null, 'total différent de 100');
+  assert.strictEqual(L.cleanMealSplit({ matin: 50, midi: 50 }), null);
+  assert.strictEqual(L.cleanMealSplit({ ...own, midi: 25.5, soir: 39.5 }), null, 'entiers seulement');
+  assert.deepStrictEqual(L.migrate({ v: 2, logs: {}, mealSplit: own }, DEF).mealSplit, own);
+  assert.strictEqual(L.migrate({ v: 2, logs: {} }, DEF).mealSplit, null);
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);
