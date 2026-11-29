@@ -331,13 +331,16 @@ const FIELD = 'width:100%;min-height:44px;font:inherit;font-size:17px;color:var(
 const macroLine = x => `P ${fmt(x.p)} · G ${fmt(x.c)} · L ${fmt(x.f)}`;
 
 function viewNutri() {
-  const n = ui.nutri, entries = db.foodLogs[n.day] || [], t = dayNutrition(entries), g = db.macroGoal || {};
+  const n = ui.nutri, entries = db.foodLogs[n.day] || [], t = dayNutrition(entries), base = db.macroGoal || {}, goal = db.profile.nutriGoal, day = dayMode(n.day);
+  const g = dailyTargets(base, { isTraining: day.training, goal, sessions: P.sessions.length, light: day.light });
   const bar = (v, goal) => goal ? `<div class="bar" style="margin-top:5px"><div style="width:${Math.min(100, Math.round(v / goal * 100))}%"></div></div>` : '';
   let h = `<h1>Nutrition</h1><div class="row" style="margin:6px 0 12px"><button class="ghost" style="min-height:44px" data-a="nday" data-d="-1" aria-label="Jour précédent">‹ Hier</button><b style="text-align:center">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</b><button class="ghost" style="min-height:44px" data-a="nday" data-d="1" aria-label="Jour suivant">Demain ›</button></div>`;
   if (n.day !== today()) h += `<button class="ghost" style="width:100%;min-height:44px;margin-bottom:10px" data-a="nday" data-d="0">Revenir à aujourd'hui</button>`;
+  // Cyclage : seulement avec un objectif (masse, sèche, maintien) et une cible de calories
+  if (goal && base.kcal) h += `<div class="row" style="margin-bottom:10px"><button class="${day.training && !day.light ? 'on-sel' : ''}" style="min-height:44px" data-a="train-toggle" aria-pressed="${day.training}">${day.training ? 'Jour ON (Entraînement)' : 'Jour OFF (Repos)'}</button><span class="mut" style="text-align:right">${day.light ? 'Semaine allégée : cibles du jour OFF' : `${g.delta > 0 ? '+' : ''}${g.delta} kcal sur les glucides`}${day.manual ? ' · choisi à la main' : ''}</span></div>`;
   h += `<div class="card"><div class="row"><div><span class="disp" style="font-size:40px;font-weight:700">${t.kcal}</span> <span class="mut">kcal${g.kcal ? ` / ${g.kcal}` : ''}</span></div><button class="ghost" style="min-height:44px" data-a="goal-toggle" aria-expanded="${n.goals}">Objectifs</button></div>${bar(t.kcal, g.kcal)}`;
   h += `<div class="grid3">${[['p', 'Protéines'], ['c', 'Glucides'], ['f', 'Lipides']].map(([k, l]) => `<div class="metric"><span class="mut">${l}</span><b>${fmt(t[k])} g</b><span class="mut">${g[k] ? `/ ${g[k]} g` : ''}</span>${bar(t[k], g[k])}</div>`).join('')}</div>`;
-  if (n.goals) h += `<div style="margin-top:12px"><div class="mut">Tes cibles par jour, laisse vide pour aucune. L'appli ne les calcule pas.</div><div class="grid2" style="margin-top:8px">${[['kcal', 'Calories (kcal)'], ['p', 'Protéines (g)'], ['c', 'Glucides (g)'], ['f', 'Lipides (g)']].map(([k, l]) => `<label class="mut">${l}<input type="number" inputmode="numeric" min="0" data-goal="${k}" value="${g[k] ?? ''}"></label>`).join('')}</div><button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="goal-save">Enregistrer les objectifs</button></div>`;
+  if (n.goals) h += viewNutriCalc() + `<div style="margin-top:12px"><div class="mut">${goal ? 'Tes cibles de base (moyenne de la semaine), modifiables à la main.' : 'Tes cibles par jour, laisse vide pour aucune.'}</div><div class="grid2" style="margin-top:8px">${[['kcal', 'Calories (kcal)'], ['p', 'Protéines (g)'], ['c', 'Glucides (g)'], ['f', 'Lipides (g)']].map(([k, l]) => `<label class="mut">${l}<input type="number" inputmode="numeric" min="0" data-goal="${k}" value="${base[k] ?? ''}"></label>`).join('')}</div><button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="goal-save">Enregistrer les objectifs</button></div>`;
   h += `</div>`;
   h += `<div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : viewFoodAdd()}</div>`;
   for (const [m, label] of Object.entries(MEALS)) {
@@ -348,6 +351,25 @@ function viewNutri() {
   if (!entries.length) h += `<div class="mut" style="margin:8px 0">Rien de noté ce jour-là.</div>`;
   h += `<div class="mut" style="margin:16px 0 8px;font-size:12px">Données nutritionnelles : Open Food Facts (ODbL). Ton journal reste sur ce téléphone ; seul le code-barres cherché part chez Open Food Facts.</div>`;
   return h;
+}
+
+// Jour ON / OFF : séance du jour (ou jour prévu), sauf choix à la main ; semaine allégée
+function dayMode(date) {
+  const auto = isTrainingDay(date, db.logs, P.sessions), ov = (db.daily[date] || {}).trainingOverride, manual = typeof ov === 'boolean';
+  return { auto, manual, training: manual ? ov : auto, light: light(mondayOf(date)) };
+}
+
+// Calcul des cibles depuis le profil (chiffres choisis par l'utilisateur, métabolisme de base : Mifflin-St Jeor)
+function viewNutriCalc() {
+  const pr = db.profile, n = ui.nutri, sel = (k, list, v) => `<select data-np="${k}" style="${FIELD}"><option value="">–</option>${Object.entries(list).map(([x, l]) => `<option value="${x}"${x === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  let h = `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="disp">Calculer mes cibles</div><div class="mut">D'après ton sexe, ta taille, ton dernier poids (Analytics › Mensurations) et ton âge.</div>`;
+  h += `<label class="mut" style="display:block;margin-top:8px">Objectif${sel('goal', NUTRI_GOALS, pr.nutriGoal)}</label><div class="grid2" style="margin-top:8px"><label class="mut">Activité hors muscu${sel('activity', ACTIVITY, pr.activity)}</label><label class="mut">Âge<input type="number" inputmode="numeric" min="14" max="100" data-np="age" value="${pr.age ?? ''}"></label></div>`;
+  h += `<div class="err" id="err-calc" role="alert">${esc(ui.err.calc || '')}</div><button style="width:100%;min-height:44px;margin-top:8px" data-a="nutri-calc">Calculer mes cibles</button>`;
+  if (n.calc) {
+    const c = n.calc, d = on => dailyTargets(c, { isTraining: on, goal: pr.nutriGoal, sessions: P.sessions.length }).kcal;
+    h += `<div class="metric" style="margin-top:10px" aria-live="polite"><div class="mut">Métabolisme de base ${c.bmr} kcal · dépense du jour ${c.tdee} kcal</div><div style="margin-top:4px"><b style="display:inline">${c.kcal} kcal</b> · ${macroLine(c)}</div><div class="mut" style="margin-top:4px">Jour ON ${d(true)} kcal · jour OFF ${d(false)} kcal (${P.sessions.length} séances par semaine)</div></div><button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="nutri-apply">Appliquer ces cibles</button>`;
+  }
+  return h + `</div>`;
 }
 
 function viewFoodAdd() {
@@ -709,6 +731,7 @@ function viewProf() {
   ${viewZones()}
   ${viewProgramCard()}
   <h2>Calendrier</h2><div class="card"><div class="row"><span>Décalage</span><b>${shiftCount()} semaine${shiftCount() > 1 ? 's' : ''}</b></div><div class="mut" style="margin:6px 0 10px">Après des séances ratées (fêtes) ou une semaine allégée anticipée, décale d'une semaine : le programme reprend la semaine précédente, tes séances déjà faites ne bougent pas.</div><div class="row"><button data-a="shift" data-d="-1" style="flex:1">Annuler le dernier</button><button data-a="shift" data-d="1" style="flex:1">+ 1 semaine</button></div></div>
+  <h2>Nutrition</h2><div class="card"><button style="width:100%;min-height:44px" data-a="nutri-goals">Objectifs nutrition ›</button></div>
   <h2>Sauvegarde</h2><div class="card"><div class="mut" style="margin-bottom:10px">Tes données restent sur ce téléphone. Exporte-les chaque semaine : si l'appli est supprimée, elles sont perdues.</div><div class="row"><button data-a="export" style="flex:1">Exporter</button><button style="flex:1" data-a="import-btn">Importer</button><input type="file" accept="application/json" id="importFile" hidden></div>${ui.err.imp ? `<div class="err">${esc(ui.err.imp)}</div>` : ''}</div>
   <h2>Réinitialiser</h2><div class="card"><button class="ghost" style="color:var(--danger);width:100%" data-a="reset">Effacer toutes les données</button></div>`;
 }
@@ -757,7 +780,24 @@ document.addEventListener('click', ev => {
   else if (a === 'back') { ui.focus = false; render(); }
   else if (a === 'chart-pt') { ui.chartWk = t.dataset.wk; render(); }
   else if (a === 'nday') { const d = +t.dataset.d; ui.nutri.day = d ? addDays(ui.nutri.day, d) : today(); ui.nutri.meal = null; render(); }
-  else if (a === 'goal-toggle') { ui.nutri.goals = !ui.nutri.goals; render(); }
+  else if (a === 'goal-toggle') { ui.nutri.goals = !ui.nutri.goals; ui.nutri.calc = null; delete ui.err.calc; render(); }
+  else if (a === 'nutri-goals') { stopScan(); ui.tab = 'nutri'; Object.assign(ui.nutri, { goals: true, calc: null }); window.scrollTo(0, 0); render(); }
+  else if (a === 'train-toggle') {
+    const n = ui.nutri, d = db.daily[n.day] || (db.daily[n.day] = {}), m = dayMode(n.day);
+    if (!m.training === m.auto) delete d.trainingOverride; else d.trainingOverride = !m.training;
+    save(); render();
+  }
+  else if (a === 'nutri-calc') {
+    const pr = db.profile, v = k => $(`[data-np=${k}]`).value, age = +v('age'), last = [...db.mesures].reverse().find(m => m.poids);
+    if (Object.hasOwn(NUTRI_GOALS, v('goal'))) pr.nutriGoal = v('goal');
+    if (Object.hasOwn(ACTIVITY, v('activity'))) pr.activity = v('activity');
+    if (isInt(age, 14, 100)) pr.age = age;
+    save();
+    ui.err.calc = !Object.hasOwn(NUTRI_GOALS, v('goal')) ? 'Choisis ton objectif.' : !Object.hasOwn(ACTIVITY, v('activity')) ? 'Choisis ton activité hors muscu.' : !isInt(age, 14, 100) ? 'Indique ton âge (14 à 100 ans).' : !last ? 'Ajoute ton poids dans Analytics › Mensurations.' : '';
+    if (ui.err.calc) { ui.nutri.calc = null; return render(); }
+    ui.nutri.calc = calcBaseNutrition({ sexe: pr.sexe, poids: last.poids, taille: pr.taille, age, activity: pr.activity, goal: pr.nutriGoal }); render();
+  }
+  else if (a === 'nutri-apply') { const c = ui.nutri.calc; db.macroGoal = cleanGoal({ kcal: c.kcal, p: c.p, c: c.c, f: c.f }); ui.nutri.calc = null; save(); render(); }
   else if (a === 'goal-save') {
     const g = {};
     document.querySelectorAll('[data-goal]').forEach(i => { g[i.dataset.goal] = i.value === '' ? undefined : +i.value; });
@@ -979,6 +1019,12 @@ document.addEventListener('change', ev => {
       const d = i.closest('details'), n = d.querySelectorAll('input:checked').length;
       d.querySelector('[data-gn]').textContent = n ? n + ' refusé' + (n > 1 ? 's' : '') : '';
     }
+  }
+  // Objectif et activité gardés dès qu'ils sont choisis (le cyclage en dépend), âge aussi
+  if (i.dataset.np) {
+    const k = i.dataset.np, pr = db.profile, list = { goal: NUTRI_GOALS, activity: ACTIVITY }[k];
+    if (list) { if (Object.hasOwn(list, i.value)) pr[k === 'goal' ? 'nutriGoal' : 'activity'] = i.value; else delete pr[k === 'goal' ? 'nutriGoal' : 'activity']; save(); ui.nutri.calc = null; render(); }
+    else if (isInt(+i.value, 14, 100)) { pr.age = +i.value; save(); }
   }
   if (i.dataset.in === 'chart') { ui.chartEx = i.value; ui.chartWk = null; render(); }
   if (i.id === 'importFile' && i.files[0]) {

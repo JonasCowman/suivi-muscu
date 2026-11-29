@@ -694,6 +694,37 @@ function parseOffProduct(code, json) {
   return cleanFood({ name, brand: typeof pr.brands === 'string' ? pr.brands.split(',')[0] : undefined, kcal, p: get('proteins_100g'), c: get('carbohydrates_100g'), f: get('fat_100g'), serving: pr.serving_quantity }, String(code));
 }
 
+// Cibles caloriques (choix de l'utilisateur, 29/11/2026, sauf Mifflin-St Jeor, formule publiée en 1990)
+const NUTRI_GOALS = { bulk: 'Prise de masse', cut: 'Sèche', maintain: 'Maintien' };
+const ACTIVITY = { '1.35': 'Sédentaire', '1.5': 'Modéré', '1.65': 'Actif' };
+const CYCLE_ON = { maintain: 0.10, bulk: 0.12, cut: 0.15 }; // hausse des kcal un jour d'entraînement
+
+// Métabolisme de base (Mifflin-St Jeor), dépense du jour, cible et macros en grammes. null s'il manque une donnée.
+function calcBaseNutrition({ sexe, poids, taille, age, activity, goal }) {
+  if (!(poids > 0 && taille > 0 && age > 0 && Object.hasOwn(ACTIVITY, String(activity)) && Object.hasOwn(NUTRI_GOALS, goal))) return null;
+  const bmr = 10 * poids + 6.25 * taille - 5 * age + (sexe === 'f' ? -161 : 5), tdee = bmr * Number(activity);
+  const kcal = Math.round(goal === 'bulk' ? tdee + 250 : goal === 'cut' ? Math.max(tdee - 400, bmr * 1.1) : tdee);
+  const p = Math.round((goal === 'cut' ? 2.2 : 2.0) * poids), f = Math.round((goal === 'cut' ? 0.8 : goal === 'bulk' ? 1.0 : 0.9) * poids);
+  return { bmr: Math.round(bmr), tdee: Math.round(tdee), kcal, p, c: Math.max(50, Math.round((kcal - (p * 4 + f * 9)) / 4)), f };
+}
+
+// Jour d'entraînement : séance commencée ce jour-là, ou séance prévue ce jour de la semaine (programme avec dow)
+function isTrainingDay(date, logs, sessions) {
+  const dow = new Date(date + 'T12:00:00').getDay();
+  return Object.values(logs).some(l => l.start > 0 && new Date(l.start).toLocaleDateString('sv-SE') === date) || sessions.some(s => s.dow === dow);
+}
+
+// Cible du jour : jour ON + CYCLE_ON, jour OFF calculé pour que la semaine retombe sur la cible (choix de l'utilisateur),
+// selon le nombre de séances par semaine. Écart porté par les glucides. Semaine allégée : jour OFF tous les jours.
+function dailyTargets(base, { isTraining, goal, sessions, light }) {
+  const on = CYCLE_ON[goal];
+  if (!on || !base.kcal || !(sessions > 0 && sessions < 7)) return { ...base, delta: 0 };
+  const pct = !light && isTraining ? on : -sessions * on / (7 - sessions), delta = Math.round(base.kcal * pct);
+  const out = { ...base, kcal: base.kcal + delta, delta };
+  if (base.c) out.c = Math.max(0, Math.round(base.c + delta / 4));
+  return out;
+}
+
 // Recherche par nom ou marque, sans accents ni majuscules ; code-barres exact aussi
 function searchFoods(foods, q, max = 8) {
   const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
@@ -713,6 +744,9 @@ function migrate(d, defaultProgram, today) {
     profile = { prenom: String(d.profile.prenom || ''), sexe: d.profile.sexe === 'f' ? 'f' : 'h', taille: Number(d.profile.taille) || height, start: isDate(d.profile.start) ? d.profile.start : null, trackedZones: cleanZones(d.profile.trackedZones) };
     for (const k of ['equipment', 'refused']) if (Array.isArray(d.profile[k])) profile[k] = cleanIds(d.profile[k]);
     if (isObj(d.profile.morpho)) profile.morpho = cleanMorpho(d.profile.morpho);
+    if (Object.hasOwn(NUTRI_GOALS, d.profile.nutriGoal)) profile.nutriGoal = d.profile.nutriGoal;
+    if (Object.hasOwn(ACTIVITY, String(d.profile.activity))) profile.activity = String(d.profile.activity);
+    if (isInt(d.profile.age, 14, 100)) profile.age = d.profile.age;
   } else if (d.height || Object.keys(d.logs).length) profile = { prenom: '', sexe: 'h', taille: height, start: null, trackedZones: [] };
   // Profil sans programme enregistré : copie figée, pour qu'un futur programme par défaut ne remplace jamais le sien
   if (profile && !d.program) program = JSON.parse(JSON.stringify(defaultProgram));
@@ -756,4 +790,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: cleanFoodLogs(d.foodLogs), macroGoal: cleanGoal(d.macroGoal) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, cleanFood, cleanFoods, cleanFoodLogs, cleanGoal, scaleMacros, dayNutrition, parseOffProduct, searchFoods, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, cleanFood, cleanFoods, cleanFoodLogs, cleanGoal, scaleMacros, dayNutrition, parseOffProduct, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

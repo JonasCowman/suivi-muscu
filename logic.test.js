@@ -719,6 +719,51 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   }
 }
 
+// ---------- Cibles caloriques (chiffres choisis par l'utilisateur le 29/11/2026, profils fictifs) ----------
+{
+  const h = { sexe: 'h', poids: 80, taille: 180, age: 30, activity: '1.5' };
+  // Mifflin-St Jeor : 10 x 80 + 6,25 x 180 - 5 x 30 + 5 = 1780 ; x 1,5 = 2670
+  assert.deepStrictEqual(L.calcBaseNutrition({ ...h, goal: 'maintain' }), { bmr: 1780, tdee: 2670, kcal: 2670, p: 160, c: 346, f: 72 }, 'maintien : 2,0 g/kg de protéines, 0,9 de lipides, glucides = le reste');
+  assert.deepStrictEqual(L.calcBaseNutrition({ ...h, goal: 'bulk' }), { bmr: 1780, tdee: 2670, kcal: 2920, p: 160, c: 390, f: 80 }, 'prise de masse : +250 kcal, lipides 1,0 g/kg');
+  assert.deepStrictEqual(L.calcBaseNutrition({ ...h, goal: 'cut' }), { bmr: 1780, tdee: 2670, kcal: 2270, p: 176, c: 248, f: 64 }, 'sèche : -400 kcal, protéines 2,2 g/kg, lipides 0,8');
+  // Femme : -161 ; sèche limitée à métabolisme de base x 1,1
+  assert.strictEqual(L.calcBaseNutrition({ sexe: 'f', poids: 60, taille: 165, age: 40, activity: '1.35', goal: 'cut' }).kcal, 1397, 'plancher de la sèche');
+  assert.strictEqual(L.calcBaseNutrition({ sexe: 'f', poids: 150, taille: 150, age: 80, activity: '1.35', goal: 'cut' }).c, 50, 'glucides jamais sous 50 g');
+  assert.strictEqual(L.calcBaseNutrition({ ...h, age: undefined, goal: 'cut' }), null, 'âge obligatoire, pas de valeur par défaut');
+  assert.strictEqual(L.calcBaseNutrition({ ...h, poids: undefined, goal: 'cut' }), null, 'poids obligatoire');
+  assert.strictEqual(L.calcBaseNutrition({ ...h, activity: '2', goal: 'cut' }), null);
+
+  // Cyclage équilibré sur la semaine : jour ON +10 % en maintien, jour OFF calculé, écart sur les glucides
+  const base = { kcal: 2670, p: 160, c: 346, f: 72 };
+  const on = L.dailyTargets(base, { isTraining: true, goal: 'maintain', sessions: 4 }), off = L.dailyTargets(base, { isTraining: false, goal: 'maintain', sessions: 4 });
+  assert.deepStrictEqual([on.kcal, on.c, on.p, on.f], [2937, 413, 160, 72]);
+  assert.deepStrictEqual([off.kcal, off.c], [2314, 257]);
+  assert.strictEqual(4 * on.kcal + 3 * off.kcal, 7 * base.kcal, 'semaine iso-calorique');
+  for (const [goal, n] of [['bulk', 3], ['cut', 5], ['maintain', 2]]) {
+    const a = L.dailyTargets(base, { isTraining: true, goal, sessions: n }).kcal, b = L.dailyTargets(base, { isTraining: false, goal, sessions: n }).kcal;
+    assert.ok(Math.abs(n * a + (7 - n) * b - 7 * base.kcal) <= 7, `${goal}, ${n} séances : moyenne de la semaine sur la cible`);
+  }
+  assert.strictEqual(L.dailyTargets(base, { isTraining: true, goal: 'bulk', sessions: 4 }).kcal, 2670 + 320, 'prise de masse +12 %');
+  assert.strictEqual(L.dailyTargets(base, { isTraining: true, goal: 'cut', sessions: 4 }).kcal, 2670 + 401, 'sèche +15 %');
+  assert.strictEqual(L.dailyTargets(base, { isTraining: true, goal: 'maintain', sessions: 4, light: true }).kcal, 2314, 'semaine allégée : jour OFF');
+  assert.deepStrictEqual(L.dailyTargets(base, { isTraining: true, goal: undefined, sessions: 4 }), { ...base, delta: 0 }, 'sans objectif : pas de cyclage');
+  assert.strictEqual(L.dailyTargets(base, { isTraining: true, goal: 'maintain', sessions: 0 }).kcal, 2670);
+  assert.strictEqual(L.dailyTargets({ kcal: 2000 }, { isTraining: true, goal: 'maintain', sessions: 4 }).c, undefined, 'sans cible de glucides : kcal seules');
+
+  // Jour d'entraînement : séance commencée ce jour-là, ou jour prévu par le programme
+  const logs = { '2026-11-30|lundi': { ex: {}, start: new Date('2026-12-02T10:00:00').getTime() } };
+  assert.strictEqual(L.isTrainingDay('2026-12-02', logs, []), true, 'séance commencée ce jour');
+  assert.strictEqual(L.isTrainingDay('2026-12-03', logs, []), false);
+  assert.strictEqual(L.isTrainingDay('2026-11-30', {}, [{ dow: 1 }]), true, 'lundi prévu');
+  assert.strictEqual(L.isTrainingDay('2026-12-01', {}, [{ dow: 1 }, {}]), false, 'séance sans jour : pas prévue');
+
+  // Profil : objectif, activité et âge gardés par migrate(), valeurs fausses retirées
+  const pr = L.migrate({ v: 2, logs: {}, profile: { prenom: 'Test', nutriGoal: 'cut', activity: 1.5, age: 30 } }, DEF).profile;
+  assert.deepStrictEqual([pr.nutriGoal, pr.activity, pr.age], ['cut', '1.5', 30]);
+  const bad = L.migrate({ v: 2, logs: {}, profile: { prenom: 'Test', nutriGoal: 'x', activity: 3, age: 7 } }, DEF).profile;
+  assert.deepStrictEqual([bad.nutriGoal, bad.activity, bad.age], [undefined, undefined, undefined]);
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);
