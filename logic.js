@@ -701,6 +701,13 @@ function cleanGoal(g) {
   return Object.keys(out).length ? out : null;
 }
 
+// Aliment d'une entrée du journal, pour la modifier : l'aliment connu, sinon ses valeurs pour 100 g déduites de l'entrée
+function entryFood(entry, foods) {
+  if (foods[entry.foodId]) return foods[entry.foodId];
+  const k = 100 / entry.grams;
+  return { id: entry.foodId, name: entry.name, kcal: entry.kcal * k, p: entry.p * k, c: entry.c * k, f: entry.f * k };
+}
+
 // Total du jour et entrées rangées par repas
 function dayNutrition(entries) {
   const sum = list => { const t = { kcal: 0, p: 0, c: 0, f: 0 }; for (const e of list) for (const k in t) t[k] += e[k]; return { kcal: Math.round(t.kcal), p: r1(t.p), c: r1(t.c), f: r1(t.f) }; };
@@ -832,4 +839,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: cleanFoodLogs(d.foodLogs), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanGoal, scaleMacros, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanGoal, scaleMacros, entryFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

@@ -824,6 +824,14 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.deepStrictEqual(L.parseOffSearch({ hits: 'x' }), []);
 }
 
+// Modifier une entrée du journal : aliment connu, sinon valeurs pour 100 g déduites de l'entrée (aliment fictif)
+{
+  const food = { id: 'm1', name: 'Aliment test', kcal: 350, p: 12.5, c: 60, f: 5 };
+  const e = { id: 'e1', foodId: 'm1', name: 'Aliment test', grams: 150, meal: 'midi', kcal: 525, p: 18.8, c: 90, f: 7.5 };
+  assert.strictEqual(L.entryFood(e, { m1: food }), food);
+  assert.deepStrictEqual(L.scaleMacros(L.entryFood(e, {}), 300), { kcal: 1050, p: 37.6, c: 180, f: 15 }, 'aliment inconnu : proportion de l\'entrée');
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);
