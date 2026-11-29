@@ -652,6 +652,61 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.deepStrictEqual(L.migrate({ v: 2, logs: {} }, DEF).notes, {}, 'ancienne sauvegarde sans notes');
 }
 
+// ---------- Nutrition (aliments fictifs) ----------
+{
+  const food = { id: 'm1', name: 'Aliment test', kcal: 350, p: 12.5, c: 60, f: 5 };
+  assert.deepStrictEqual(L.cleanFood(food), food);
+  assert.deepStrictEqual(L.scaleMacros(food, 150), { kcal: 525, p: 18.8, c: 90, f: 7.5 }, 'kcal à l\'entier, macros à 0,1');
+  assert.deepStrictEqual(L.scaleMacros(food, 33), { kcal: 116, p: 4.1, c: 19.8, f: 1.7 });
+  assert.strictEqual(L.cleanFood({ ...food, kcal: 1001 }), null, 'kcal au-delà de 1000 refusées');
+  assert.strictEqual(L.cleanFood({ ...food, p: 101 }), null, 'macro au-delà de 100 g refusée');
+  assert.strictEqual(L.cleanFood({ ...food, f: -1 }), null);
+  assert.strictEqual(L.cleanFood({ ...food, name: '  ' }), null, 'nom obligatoire');
+  assert.strictEqual(L.cleanFood({ ...food, id: '<b>' }), null);
+  assert.strictEqual(L.cleanFood({ ...food, name: 'x'.repeat(100), brand: 'y'.repeat(100) }).brand.length, 80, 'textes coupés à 80');
+  assert.strictEqual(L.cleanFood({ ...food, kcal: '350,4' }).kcal, 350, 'nombre en texte avec virgule accepté');
+  assert.deepStrictEqual(L.cleanFoods({ m1: food, bad: { name: 'x' }, '<b>': food }), { m1: food });
+
+  // Journal : total, repas, sous-totaux
+  const e = (meal, kcal, p) => ({ id: 'e' + kcal, foodId: 'm1', name: 'Aliment test', grams: 100, meal, kcal, p, c: 1, f: 1 });
+  const day = L.dayNutrition([e('matin', 300, 10.05), e('matin', 200, 5), e('soir', 450, 30)]);
+  assert.strictEqual(day.kcal, 950);
+  assert.strictEqual(day.p, 45.1);
+  assert.strictEqual(day.meals.matin.kcal, 500);
+  assert.strictEqual(day.meals.matin.entries.length, 2);
+  assert.strictEqual(day.meals.midi.kcal, 0);
+  assert.deepStrictEqual(L.dayNutrition(undefined).kcal, 0, 'jour sans entrée');
+
+  // Open Food Facts : produit trouvé, kJ seuls convertis, produit introuvable ou incomplet refusé
+  const off = (n, extra = {}) => ({ status: 1, product: { product_name: 'Produit fictif', brands: 'Marque A, Marque B', serving_quantity: '30', nutriments: n, ...extra } });
+  assert.deepStrictEqual(L.parseOffProduct('3000000000001', off({ 'energy-kcal_100g': 389, proteins_100g: 13.5, carbohydrates_100g: '58.7', fat_100g: 7 })),
+    { id: '3000000000001', name: 'Produit fictif', brand: 'Marque A', kcal: 389, p: 13.5, c: 58.7, f: 7, serving: 30 });
+  assert.strictEqual(L.parseOffProduct('3000000000001', off({ 'energy-kj_100g': 1000, proteins_100g: 1, carbohydrates_100g: 1, fat_100g: 1 })).kcal, 239, 'kJ ÷ 4,184');
+  assert.strictEqual(L.parseOffProduct('3000000000001', off({ energy_100g: 1000, proteins_100g: 1, carbohydrates_100g: 1, fat_100g: 1 })).kcal, 239, 'energy_100g est en kJ');
+  assert.strictEqual(L.parseOffProduct('1', { status: 0 }), null, 'produit introuvable');
+  assert.strictEqual(L.parseOffProduct('1', off({ 'energy-kcal_100g': 100, proteins_100g: 1 })), null, 'macros manquantes : refusé');
+  assert.strictEqual(L.parseOffProduct('1', 'pas un objet'), null);
+  assert.strictEqual(L.parseOffProduct('3000000000001', off({ 'energy-kcal_100g': 50, proteins_100g: 1, carbohydrates_100g: 1, fat_100g: 1 }, { product_name: '' })).name, 'Produit 3000000000001', 'sans nom : code affiché');
+
+  // Recherche sans accents, par marque ou par code
+  const foods = { m1: { ...food, name: 'Crème dessert', brand: 'Marque' }, '3000000000001': { ...food, id: '3000000000001', name: 'Autre' } };
+  assert.deepStrictEqual(L.searchFoods(foods, 'creme').map(f => f.id), ['m1']);
+  assert.deepStrictEqual(L.searchFoods(foods, 'MARQUE').map(f => f.id), ['m1']);
+  assert.deepStrictEqual(L.searchFoods(foods, '3000000000001').map(f => f.id), ['3000000000001']);
+  assert.deepStrictEqual(L.searchFoods(foods, '  '), []);
+
+  // migrate() : aliments, journal et objectifs gardés et nettoyés ; ancienne sauvegarde sans nutrition lisible
+  const m = L.migrate({ v: 2, logs: {}, foods: { m1: food, x: { name: 'x', kcal: 5000 } }, foodLogs: { '2026-11-29': [e('midi', 400, 20), { id: 'z', meal: 'brunch' }], 'pas-une-date': [e('midi', 1, 1)], '2026-11-28': [] }, macroGoal: { kcal: '2500', p: 160, c: -5 } }, DEF);
+  assert.deepStrictEqual(Object.keys(m.foods), ['m1']);
+  assert.deepStrictEqual(Object.keys(m.foodLogs), ['2026-11-29']);
+  assert.strictEqual(m.foodLogs['2026-11-29'].length, 1, 'entrée au repas inconnu retirée');
+  assert.deepStrictEqual(m.macroGoal, { kcal: 2500, p: 160 }, 'objectif négatif retiré');
+  assert.deepStrictEqual(L.migrate(clone(m), DEF), m, 'migration rejouable');
+  const old2 = L.migrate({ v: 2, logs: {} }, DEF);
+  assert.deepStrictEqual([old2.foods, old2.foodLogs, old2.macroGoal], [{}, {}, null]);
+  assert.strictEqual(L.cleanGoal({}), null);
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);

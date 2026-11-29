@@ -5,7 +5,7 @@ const KEY = 'muscu-v1';
 // next : nouveau cycle accepté, appliqué à sa date de début (applyNext)
 // oldEx : exercices déjà faits, sortis du programme : { id: { n, muscles } }
 // logs et fatigue : rangés par lundi de la semaine ("2026-11-23|lundi") ; shifts : lundis où le programme a été décalé
-const blank = () => ({ v: 2, logs: {}, daily: {}, fatigue: {}, mesures: [], shifts: [], profile: null, program: null, oldEx: {}, prev: null, next: null, notes: {} });
+const blank = () => ({ v: 2, logs: {}, daily: {}, fatigue: {}, mesures: [], shifts: [], profile: null, program: null, oldEx: {}, prev: null, next: null, notes: {}, foods: {}, foodLogs: {}, macroGoal: null });
 const today = () => new Date().toLocaleDateString('sv-SE');
 let db = blank();
 const raw = localStorage.getItem(KEY);
@@ -27,7 +27,7 @@ function neutralProgram(sexe) { return generateProgram({ equipment: Object.keys(
 function baseProgram() { return db.program || (db.profile ? DEFAULT_PROGRAM : neutralProgram(ui.setup.sexe)); }
 const applyProgram = () => setProgram(baseProgram(), db.profile && db.profile.start);
 
-const ui = { tab: 'dash', sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] } };
+const ui = { tab: 'dash', sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] }, nutri: { day: today(), q: '', food: null, grams: '', meal: null, form: null, goals: false, msg: '' } };
 applyProgram();  // après ui : le programme neutre suit le sexe choisi au premier lancement
 const sex = () => (db.profile && db.profile.sexe) || 'h';
 const frDate = d => new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -321,8 +321,131 @@ async function keepAwake() {
     if (now !== want) keepAwake();
   }
 }
-document.addEventListener('visibilitychange', () => { tick(); keepAwake(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); tick(); keepAwake(); });
 setInterval(tick, 500);
+
+// ---------- Nutrition ----------
+// Journal alimentaire, rangé par date. Aliments : base intégrée + aliments du téléphone (scannés ou créés à la main).
+const allFoods = () => ({ ...BASE_FOODS, ...db.foods });
+const FIELD = 'width:100%;min-height:44px;font:inherit;font-size:17px;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px';
+const macroLine = x => `P ${fmt(x.p)} · G ${fmt(x.c)} · L ${fmt(x.f)}`;
+
+function viewNutri() {
+  const n = ui.nutri, entries = db.foodLogs[n.day] || [], t = dayNutrition(entries), g = db.macroGoal || {};
+  const bar = (v, goal) => goal ? `<div class="bar" style="margin-top:5px"><div style="width:${Math.min(100, Math.round(v / goal * 100))}%"></div></div>` : '';
+  let h = `<h1>Nutrition</h1><div class="row" style="margin:6px 0 12px"><button class="ghost" style="min-height:44px" data-a="nday" data-d="-1" aria-label="Jour précédent">‹ Hier</button><b style="text-align:center">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</b><button class="ghost" style="min-height:44px" data-a="nday" data-d="1" aria-label="Jour suivant">Demain ›</button></div>`;
+  if (n.day !== today()) h += `<button class="ghost" style="width:100%;min-height:44px;margin-bottom:10px" data-a="nday" data-d="0">Revenir à aujourd'hui</button>`;
+  h += `<div class="card"><div class="row"><div><span class="disp" style="font-size:40px;font-weight:700">${t.kcal}</span> <span class="mut">kcal${g.kcal ? ` / ${g.kcal}` : ''}</span></div><button class="ghost" style="min-height:44px" data-a="goal-toggle" aria-expanded="${n.goals}">Objectifs</button></div>${bar(t.kcal, g.kcal)}`;
+  h += `<div class="grid3">${[['p', 'Protéines'], ['c', 'Glucides'], ['f', 'Lipides']].map(([k, l]) => `<div class="metric"><span class="mut">${l}</span><b>${fmt(t[k])} g</b><span class="mut">${g[k] ? `/ ${g[k]} g` : ''}</span>${bar(t[k], g[k])}</div>`).join('')}</div>`;
+  if (n.goals) h += `<div style="margin-top:12px"><div class="mut">Tes cibles par jour, laisse vide pour aucune. L'appli ne les calcule pas.</div><div class="grid2" style="margin-top:8px">${[['kcal', 'Calories (kcal)'], ['p', 'Protéines (g)'], ['c', 'Glucides (g)'], ['f', 'Lipides (g)']].map(([k, l]) => `<label class="mut">${l}<input type="number" inputmode="numeric" min="0" data-goal="${k}" value="${g[k] ?? ''}"></label>`).join('')}</div><button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="goal-save">Enregistrer les objectifs</button></div>`;
+  h += `</div>`;
+  h += `<div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : viewFoodAdd()}</div>`;
+  for (const [m, label] of Object.entries(MEALS)) {
+    const meal = t.meals[m];
+    if (!meal.entries.length) continue;
+    h += `<div class="card"><div class="row"><div class="disp">${label}</div><b>${meal.kcal} kcal</b></div>${meal.entries.map(e => `<div class="row" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><div style="flex:1"><div>${esc(e.name)}</div><div class="mut">${fmt(e.grams)} g · ${e.kcal} kcal · ${macroLine(e)}</div></div><button class="ghost" style="min-width:44px;min-height:44px" data-a="entry-del" data-id="${e.id}" aria-label="Retirer ${esc(e.name)}">×</button></div>`).join('')}</div>`;
+  }
+  if (!entries.length) h += `<div class="mut" style="margin:8px 0">Rien de noté ce jour-là.</div>`;
+  h += `<div class="mut" style="margin:16px 0 8px;font-size:12px">Données nutritionnelles : Open Food Facts (ODbL). Ton journal reste sur ce téléphone ; seul le code-barres cherché part chez Open Food Facts.</div>`;
+  return h;
+}
+
+function viewFoodAdd() {
+  const n = ui.nutri;
+  let h = `<div class="disp">Ajouter un aliment</div>`;
+  if (n.msg) h += `<div class="banner info" role="status" style="margin:10px 0 0">${esc(n.msg)}</div>`;
+  if ('BarcodeDetector' in window) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="scan">Scanner un code-barres</button>`;
+  h += `<label class="mut" style="display:block;margin-top:10px">Nom d'aliment ou code-barres<input type="search" data-nq value="${esc(n.q)}" autocomplete="off" style="${FIELD}"></label><div id="nres">${nutriResults()}</div>`;
+  h += `<button style="width:100%;min-height:44px;margin-top:10px" data-a="food-new">+ Aliment manuel</button>`;
+  return h;
+}
+
+// Résultats de recherche, redessinés seuls pendant la saisie (le champ garde le clavier)
+function nutriResults() {
+  const q = ui.nutri.q.trim(), list = searchFoods(allFoods(), q);
+  let h = list.map(f => `<button style="width:100%;min-height:44px;margin-top:6px;text-align:left" data-a="food-pick" data-id="${f.id}">${esc(f.name)}${f.brand ? ` <span class="mut">${esc(f.brand)}</span>` : ''}<br><span class="mut">${f.kcal} kcal / 100 g</span></button>`).join('');
+  if (/^\d{8,14}$/.test(q) && !allFoods()[q]) h += `<button style="width:100%;min-height:44px;margin-top:6px" data-a="food-lookup">Chercher ce code sur Open Food Facts</button>`;
+  else if (q && !list.length) h += `<div class="mut" style="margin-top:6px">Aucun aliment connu. Crée-le avec « + Aliment manuel ».</div>`;
+  return h;
+}
+
+function viewFoodForm() {
+  const n = ui.nutri, f = n.form;
+  let h = `<div class="disp">Nouvel aliment</div><div class="mut">Valeurs pour 100 g, lues sur l'emballage.${f.code ? ` Code-barres ${esc(f.code)}.` : ''}</div>`;
+  h += `<label class="mut" style="display:block;margin-top:8px">Nom<input type="text" maxlength="80" data-ff="name" style="${FIELD}"></label><label class="mut" style="display:block;margin-top:8px">Marque (facultatif)<input type="text" maxlength="80" data-ff="brand" style="${FIELD}"></label>`;
+  h += `<div class="grid2" style="margin-top:8px">${[['kcal', 'Calories (kcal)'], ['p', 'Protéines (g)'], ['c', 'Glucides (g)'], ['f', 'Lipides (g)'], ['serving', 'Portion (g, facultatif)']].map(([k, l]) => `<label class="mut">${l}<input type="number" inputmode="decimal" min="0" step="0.1" data-ff="${k}"></label>`).join('')}</div>`;
+  h += `<div class="err" id="err-food" role="alert">${esc(ui.err.food || '')}</div><div class="row" style="margin-top:10px"><button class="ghost" style="flex:1;min-height:44px" data-a="food-cancel">Annuler</button><button class="primary" style="flex:1;min-height:44px" data-a="food-save">Enregistrer</button></div>`;
+  return h;
+}
+
+function viewFoodSheet() {
+  const n = ui.nutri, f = n.food, meal = n.meal || ((db.foodLogs[n.day] || []).slice(-1)[0] || {}).meal || 'matin';
+  let h = `<div class="disp">${esc(f.name)}</div>${f.brand ? `<div class="mut">${esc(f.brand)}</div>` : ''}<div class="mut" style="margin-top:4px">Pour 100 g : ${f.kcal} kcal · ${macroLine(f)}</div>`;
+  h += `<div class="seg" role="group" aria-label="Repas">${Object.entries(MEALS).map(([m, l]) => `<button class="${m === meal ? 'on-sel' : ''}" style="flex:1 1 22%;min-height:44px;padding:4px" data-a="meal" data-m="${m}" aria-pressed="${m === meal}">${m === meal ? '✓ ' : ''}${l}</button>`).join('')}</div>`;
+  h += `<label class="mut" style="display:block;margin-top:10px">Grammes<input type="number" inputmode="decimal" min="1" max="5000" data-ng value="${esc(n.grams)}"></label>`;
+  h += `<div class="seg">${[50, 100, 150, 200].map(g => `<button style="flex:1;min-height:44px;padding:4px" data-a="grams" data-g="${g}">${g} g</button>`).join('')}${f.serving ? `<button style="flex:1;min-height:44px;padding:4px" data-a="grams" data-g="${f.serving}">Portion</button>` : ''}</div>`;
+  h += `<div id="npv" class="mut" style="margin-top:10px" aria-live="polite">${foodPreview()}</div>`;
+  h += `<div class="err" id="err-grams" role="alert">${esc(ui.err.grams || '')}</div><div class="row" style="margin-top:10px"><button class="ghost" style="flex:1;min-height:44px" data-a="food-close">Annuler</button><button class="primary" style="flex:1;min-height:44px" data-a="food-add" data-meal="${meal}">Ajouter au journal</button></div>`;
+  return h;
+}
+
+const gramsOk = g => g >= 1 && g <= 5000;
+function foodPreview() {
+  const g = +ui.nutri.grams;
+  if (!gramsOk(g)) return 'Indique un poids entre 1 et 5000 g.';
+  const x = scaleMacros(ui.nutri.food, g);
+  return `<b style="color:var(--txt)">${x.kcal} kcal</b> · ${macroLine(x)}`;
+}
+
+function openFood(f) { Object.assign(ui.nutri, { food: f, grams: f.serving || 100, form: null, q: '', msg: '' }); delete ui.err.grams; render(); }
+
+// Code-barres : aliment du téléphone d'abord (hors ligne), sinon Open Food Facts (seul appel réseau de l'appli), gardé ensuite
+async function lookupBarcode(code) {
+  const n = ui.nutri, known = allFoods()[code];
+  if (known) return openFood(known);
+  n.msg = 'Recherche du produit…'; render();
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 5000);
+  try {
+    const r = await fetch(`https://world.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=product_name,brands,nutriments,serving_quantity`, { signal: ctl.signal });
+    const food = r.ok || r.status === 404 ? parseOffProduct(code, await r.json()) : null;
+    if (food) { db.foods[code] = food; save(); return openFood(food); }
+    Object.assign(n, { msg: 'Produit introuvable ou sans valeurs nutritionnelles : crée-le à la main, il sera reconnu au prochain scan.', form: { code } });
+  } catch {
+    n.msg = 'Pas de réponse d\'Open Food Facts (connexion ?). Réessaie, ou crée l\'aliment à la main.';
+  } finally { clearTimeout(timer); }
+  render();
+}
+
+// Scanner : lecteur intégré au navigateur (Chrome Android). Absent (iPhone) : le bouton n'est pas affiché, code à taper
+let scan = null;
+async function startScan() {
+  try {
+    const det = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e'] });
+    const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+    const box = document.createElement('div');
+    box.id = 'scanner';
+    box.innerHTML = `<video playsinline muted aria-label="Image de la caméra"></video><div>Vise le code-barres.</div><button data-a="scan-stop">Annuler</button>`;
+    document.body.append(box);
+    scan = { stream, box, timer: null };
+    const v = box.querySelector('video');
+    v.srcObject = stream; await v.play();
+    const loop = async () => {
+      if (!scan) return;
+      try {
+        const code = ((await det.detect(v))[0] || {}).rawValue;
+        if (/^\d{8,14}$/.test(code || '')) { beep(); stopScan(); return lookupBarcode(code); }
+      } catch {}
+      if (scan) scan.timer = setTimeout(loop, 250);
+    };
+    loop();
+  } catch {
+    stopScan(); ui.nutri.msg = 'Caméra indisponible ou refusée : tape le code-barres.'; render();
+  }
+}
+function stopScan() {
+  if (!scan) return;
+  clearTimeout(scan.timer); scan.stream.getTracks().forEach(t => t.stop()); scan.box.remove(); scan = null;
+}
 
 // ---------- Analytics ----------
 // Détail d'une semaine de la courbe : séries faites cette semaine-là, toutes séances
@@ -615,7 +738,7 @@ function showErr(id) { $('#err-' + id).textContent = ui.err[id]; }
 
 function render() {
   applyNext();
-  const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : { dash: viewDash, work: viewWork, stats: viewStats, prof: viewProf }[ui.tab]();
+  const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : { dash: viewDash, work: viewWork, nutri: viewNutri, stats: viewStats, prof: viewProf }[ui.tab]();
   $('#view').innerHTML = v;
   document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.body.classList.toggle('focus', ui.blocked || !db.profile || (ui.tab === 'work' && !!ui.focus));
@@ -626,13 +749,52 @@ document.addEventListener('click', ev => {
   const t = ev.target.closest('[data-tab],[data-a]');
   unlockAudio();
   if (!t || ui.blocked) return;
-  if (t.dataset.tab) { ui.profDraft = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
+  if (t.dataset.tab) { stopScan(); ui.profDraft = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
   if (a === 'oiseau') { const d = db.daily[today()] || (db.daily[today()] = {}); d.oiseau = !d.oiseau; save(); render(); }
   else if (a === 'open-session' || a === 'pick') { ui.sid = t.dataset.sid; ui.open = null; ui.focus = false; ui.tab = 'work'; window.scrollTo(0, 0); render(); }
   else if (a === 'focus-ex' || a === 'start') { if (t.dataset.ex) ui.open = t.dataset.ex; ui.focus = true; window.scrollTo(0, 0); render(); }
   else if (a === 'back') { ui.focus = false; render(); }
   else if (a === 'chart-pt') { ui.chartWk = t.dataset.wk; render(); }
+  else if (a === 'nday') { const d = +t.dataset.d; ui.nutri.day = d ? addDays(ui.nutri.day, d) : today(); ui.nutri.meal = null; render(); }
+  else if (a === 'goal-toggle') { ui.nutri.goals = !ui.nutri.goals; render(); }
+  else if (a === 'goal-save') {
+    const g = {};
+    document.querySelectorAll('[data-goal]').forEach(i => { g[i.dataset.goal] = i.value === '' ? undefined : +i.value; });
+    db.macroGoal = cleanGoal(g); ui.nutri.goals = false; save(); render();
+  }
+  else if (a === 'scan') startScan();
+  else if (a === 'scan-stop') stopScan();
+  else if (a === 'food-lookup') lookupBarcode(ui.nutri.q.trim());
+  else if (a === 'food-pick') openFood(allFoods()[t.dataset.id]);
+  else if (a === 'food-new') { Object.assign(ui.nutri, { form: {}, msg: '' }); delete ui.err.food; render(); }
+  else if (a === 'food-cancel') { ui.nutri.form = null; ui.nutri.msg = ''; render(); }
+  else if (a === 'food-save') {
+    const f = {};
+    document.querySelectorAll('[data-ff]').forEach(i => { if (i.value !== '') f[i.dataset.ff] = i.type === 'number' ? +i.value : i.value; });
+    const food = cleanFood(f, ui.nutri.form.code || 'm' + Date.now().toString(36));
+    ui.err.food = !food ? 'Indique le nom, les calories (0 à 1000) et les trois macros (0 à 100 g) pour 100 g.' : '';
+    if (!food) return showErr('food');
+    db.foods[food.id] = food; save(); openFood(food);
+  }
+  else if (a === 'meal') { ui.nutri.meal = t.dataset.m; render(); }
+  else if (a === 'grams') { ui.nutri.grams = +t.dataset.g; delete ui.err.grams; render(); }
+  else if (a === 'food-close') { ui.nutri.food = null; render(); }
+  else if (a === 'food-add') {
+    const n = ui.nutri, g = +n.grams;
+    ui.err.grams = gramsOk(g) ? '' : 'Indique un poids entre 1 et 5000 g.';
+    if (ui.err.grams) return showErr('grams');
+    const list = db.foodLogs[n.day] || (db.foodLogs[n.day] = []);
+    list.push({ id: 'e' + Date.now().toString(36), foodId: n.food.id, name: n.food.name, grams: g, meal: t.dataset.meal, ...scaleMacros(n.food, g) });
+    n.meal = t.dataset.meal; n.food = null; save(); render();
+  }
+  else if (a === 'entry-del') {
+    const n = ui.nutri, list = db.foodLogs[n.day] || [], e = list.find(x => x.id === t.dataset.id);
+    if (!e || !confirm(`Retirer « ${e.name} » du journal ?`)) return;
+    db.foodLogs[n.day] = list.filter(x => x !== e);
+    if (!db.foodLogs[n.day].length) delete db.foodLogs[n.day];
+    save(); render();
+  }
   else if (a === 'muscle') { ui.muscle = ui.muscle === t.dataset.m ? null : t.dataset.m; render(); }
   else if (a === 'period') { ui.period = t.dataset.p === 'all' ? 'all' : +t.dataset.p; render(); }
   else if (a === 'next-set') {
@@ -780,7 +942,9 @@ document.addEventListener('input', ev => {
   } else if (i.dataset.note) {
     if (i.value.trim()) db.notes[i.dataset.note] = i.value.slice(0, 300); else delete db.notes[i.dataset.note];
     save();
-  } else if ('zl' in i.dataset) ui.zone.label = i.value;
+  } else if ('nq' in i.dataset) { ui.nutri.q = i.value; $('#nres').innerHTML = nutriResults(); }
+  else if ('ng' in i.dataset) { ui.nutri.grams = i.value; $('#npv').innerHTML = foodPreview(); }
+  else if ('zl' in i.dataset) ui.zone.label = i.value;
   else if (i.dataset.s) draft('s')[i.dataset.s] = i.value;
   else if (i.dataset.p) draft('p')[i.dataset.p] = i.value;
   else if (i.dataset.fat === 'pain') $('#painV').textContent = i.value + ' / 10';
