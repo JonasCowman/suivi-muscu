@@ -707,6 +707,18 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.strictEqual(L.cleanGoal({}), null);
 }
 
+// Après une publication, une page neuve avec un ancien app.js du cache cassait l'onglet Nutrition (29/11/2026) :
+// chaque script de index.html porte ?v=<numéro de VERSION de sw.js> et figure dans FILES
+{
+  const fs = require('fs'), html = fs.readFileSync(__dirname + '/index.html', 'utf8'), sw = fs.readFileSync(__dirname + '/sw.js', 'utf8');
+  const v = /VERSION = 'muscu-(\d+)'/.exec(sw)[1], scripts = [...html.matchAll(/<script src="([^"]+)"/g)].map(m => m[1]);
+  assert.ok(scripts.length >= 6, 'scripts trouvés dans index.html');
+  for (const src of scripts) {
+    assert.strictEqual(src.split('?v=')[1], v, `${src} : ?v=${v} attendu (même numéro que VERSION de sw.js)`);
+    assert.ok(sw.includes(`'${src.split('?')[0]}' + V`), `${src} absent de FILES dans sw.js`);
+  }
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);
