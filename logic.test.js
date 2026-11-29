@@ -832,6 +832,41 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.deepStrictEqual(L.scaleMacros(L.entryFood(e, {}), 300), { kcal: 1050, p: 37.6, c: 180, f: 15 }, 'aliment inconnu : proportion de l\'entrée');
 }
 
+// Recettes et correction d'un aliment (aliments fictifs)
+{
+  const a = { id: 'ma', name: 'Riz fictif', kcal: 350, p: 7, c: 78, f: 1 }, b = { id: 'mb', name: 'Huile fictive', kcal: 900, p: 0, c: 0, f: 100 };
+  const items = [{ foodId: 'ma', name: a.name, grams: 200, ...L.scaleMacros(a, 200) }, { foodId: 'mb', name: b.name, grams: 10, ...L.scaleMacros(b, 10) }];
+  // Cru : 700 + 90 = 790 kcal pour 210 g ; cuit 500 g en 2 portions : 158 kcal / 100 g, portion 250 g
+  assert.deepStrictEqual(L.recipeFood('r1', 'Riz à l\'huile', { items }), { id: 'r1', name: 'Riz à l\'huile', kcal: 376, p: 6.7, c: 74.3, f: 5.7, recipe: { items } });
+  const cooked = L.recipeFood('r1', 'Riz à l\'huile', { items, weight: 500, portions: 2 });
+  assert.deepStrictEqual([cooked.kcal, cooked.p, cooked.c, cooked.f, cooked.serving], [158, 2.8, 31.2, 2.4, 250], 'poids cuit et portions');
+  assert.strictEqual(L.recipeFood('r1', ' ', { items }), null, 'nom obligatoire');
+  assert.strictEqual(L.recipeFood('r1', 'Vide', { items: [] }), null, 'au moins un ingrédient');
+  assert.strictEqual(L.recipeFood('r1', 'Trop concentré', { items, weight: 10 }), null, 'plus de 1000 kcal pour 100 g : refusé');
+  assert.deepStrictEqual(L.cleanFood(cooked), cooked, 'recette gardée par cleanFood (et donc migrate)');
+  assert.deepStrictEqual(L.cleanFoods({ r1: { ...cooked, recipe: { items: 'x' } } }).r1.recipe, undefined, 'recette illisible retirée, aliment gardé');
+
+  // Correction : aliment, recette qui l'utilise, et entrées du journal des deux ; les autres entrées ne bougent pas
+  const banane = { id: 'mc', name: 'Banane fausse', kcal: 361, p: 4, c: 88, f: 1 };
+  const rec = L.recipeFood('r2', 'Porridge', { items: [{ foodId: 'mc', name: banane.name, grams: 100, ...L.scaleMacros(banane, 100) }, items[0]] });
+  const logs = { '2026-11-29': [
+    { id: 'e1', foodId: 'mc', name: 'Banane fausse', grams: 120, meal: 'matin', ...L.scaleMacros(banane, 120) },
+    { id: 'e2', foodId: 'r2', name: 'Porridge', grams: 300, meal: 'matin', ...L.scaleMacros(rec, 300) },
+    { id: 'e3', foodId: 'ma', name: 'Riz fictif', grams: 100, meal: 'midi', ...L.scaleMacros(a, 100) },
+  ] };
+  const fixed = { ...banane, name: 'Banane', kcal: 90, c: 20 };
+  const res = L.correctFood({ ma: a, mc: banane, r2: rec }, logs, fixed);
+  assert.strictEqual(res.count, 2, 'deux entrées recalculées');
+  assert.deepStrictEqual(res.foods.mc, fixed);
+  assert.strictEqual(res.foods.r2.recipe.items[0].kcal, 90, 'ingrédient corrigé dans la recette');
+  assert.strictEqual(res.foods.r2.kcal, Math.round((90 + 700) * 100 / 300));
+  const [e1, e2, e3] = res.foodLogs['2026-11-29'];
+  assert.deepStrictEqual([e1.name, e1.grams, e1.kcal, e1.meal], ['Banane', 120, 108, 'matin']);
+  assert.strictEqual(e2.kcal, Math.round(res.foods.r2.kcal * 3));
+  assert.strictEqual(e3, logs['2026-11-29'][2], 'entrée sans lien inchangée');
+  assert.strictEqual(logs['2026-11-29'][0].kcal, 433, 'journal d\'origine non modifié');
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);
