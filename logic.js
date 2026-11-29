@@ -725,12 +725,24 @@ function dailyTargets(base, { isTraining, goal, sessions, light }) {
   return out;
 }
 
-// Recherche par nom ou marque, sans accents ni majuscules ; code-barres exact aussi
+// Recherche par nom ou marque, sans accents ni majuscules ; code-barres exact aussi.
+// Ordre : code exact, début du texte, début d'un mot, puis le reste.
 function searchFoods(foods, q, max = 8) {
-  const norm = t => String(t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-  const w = norm(q).trim();
+  const w = normName(q);
   if (!w) return [];
-  return Object.values(foods).filter(f => f.id === q.trim() || norm(f.name + ' ' + (f.brand || '')).includes(w)).slice(0, max);
+  const rank = f => { const t = normName(f.name + ' ' + (f.brand || '')); return f.id === q.trim() ? 0 : t.startsWith(w) ? 1 : (' ' + t).includes(' ' + w) ? 2 : t.includes(w) ? 3 : 9; };
+  return Object.values(foods).map(f => [rank(f), f]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0]).slice(0, max).map(([, f]) => f);
+}
+
+// Résultats de la recherche par mots d'Open Food Facts : produits complets seulement (même contrôle que le code-barres), sans doublon
+function parseOffSearch(json) {
+  if (!isObj(json) || !Array.isArray(json.products)) return [];
+  const out = new Map();
+  for (const p of json.products) {
+    const f = isObj(p) && (typeof p.code === 'string' || typeof p.code === 'number') ? parseOffProduct(String(p.code), { status: 1, product: p }) : null;
+    if (f && !out.has(f.id)) out.set(f.id, f);
+  }
+  return [...out.values()];
 }
 
 // Met des données enregistrées (ou une sauvegarde) au format actuel sans perdre de séance. null si ce n'est pas une sauvegarde.
@@ -790,4 +802,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: cleanFoodLogs(d.foodLogs), macroGoal: cleanGoal(d.macroGoal) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, cleanFood, cleanFoods, cleanFoodLogs, cleanGoal, scaleMacros, dayNutrition, parseOffProduct, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, cleanFood, cleanFoods, cleanFoodLogs, cleanGoal, scaleMacros, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

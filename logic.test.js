@@ -764,6 +764,27 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.deepStrictEqual([bad.nutriGoal, bad.activity, bad.age], [undefined, undefined, undefined]);
 }
 
+// Recherche par mots : pertinence, et résultats d'Open Food Facts (produits fictifs)
+{
+  const f = (id, name, brand) => ({ id, name, brand, kcal: 100, p: 1, c: 1, f: 1 });
+  const foods = { a: f('a', 'Lait de coco'), b: f('b', 'Coco râpée'), c: f('c', 'Biscuit', 'Cocorico'), d: f('d', 'Chocolat') };
+  assert.deepStrictEqual(L.searchFoods(foods, 'coco').map(x => x.id), ['b', 'a', 'c'], 'début du nom, puis début de mot, marque comprise');
+  assert.deepStrictEqual(L.searchFoods(foods, 'COCÓ').map(x => x.id), ['b', 'a', 'c'], 'sans accents ni majuscules');
+  const n = (kcal = 50) => ({ 'energy-kcal_100g': kcal, proteins_100g: 1, carbohydrates_100g: 1, fat_100g: 1 });
+  const res = L.parseOffSearch({ products: [
+    { code: '3000000000001', product_name: 'Yaourt fictif', brands: 'Marque', nutriments: n() },
+    { code: '3000000000001', product_name: 'Doublon', nutriments: n() },
+    { code: '3000000000002', product_name: 'Sans macros', nutriments: { 'energy-kcal_100g': 50 } },
+    { code: 3000000000003, product_name: 'Code en nombre', nutriments: n(80) },
+    { code: '<b>', product_name: 'Code invalide', nutriments: n() },
+    'pas un objet', { product_name: 'Sans code', nutriments: n() },
+  ] });
+  assert.deepStrictEqual(res.map(x => x.id), ['3000000000001', '3000000000003'], 'produits complets, sans doublon');
+  assert.strictEqual(res[0].brand, 'Marque');
+  assert.deepStrictEqual(L.parseOffSearch({ products: 'x' }), []);
+  assert.deepStrictEqual(L.parseOffSearch(null), []);
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);

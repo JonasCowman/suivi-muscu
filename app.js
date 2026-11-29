@@ -27,7 +27,7 @@ function neutralProgram(sexe) { return generateProgram({ equipment: Object.keys(
 function baseProgram() { return db.program || (db.profile ? DEFAULT_PROGRAM : neutralProgram(ui.setup.sexe)); }
 const applyProgram = () => setProgram(baseProgram(), db.profile && db.profile.start);
 
-const ui = { tab: 'dash', sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] }, nutri: { day: today(), q: '', food: null, grams: '', meal: null, form: null, goals: false, msg: '' } };
+const ui = { tab: 'dash', sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] }, nutri: { day: today(), q: '', food: null, grams: '', meal: null, form: null, goals: false, msg: '', remote: null, searchMsg: '' } };
 applyProgram();  // après ui : le programme neutre suit le sexe choisi au premier lancement
 const sex = () => (db.profile && db.profile.sexe) || 'h';
 const frDate = d => new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -349,7 +349,7 @@ function viewNutri() {
     h += `<div class="card"><div class="row"><div class="disp">${label}</div><b>${meal.kcal} kcal</b></div>${meal.entries.map(e => `<div class="row" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><div style="flex:1"><div>${esc(e.name)}</div><div class="mut">${fmt(e.grams)} g · ${e.kcal} kcal · ${macroLine(e)}</div></div><button class="ghost" style="min-width:44px;min-height:44px" data-a="entry-del" data-id="${e.id}" aria-label="Retirer ${esc(e.name)}">×</button></div>`).join('')}</div>`;
   }
   if (!entries.length) h += `<div class="mut" style="margin:8px 0">Rien de noté ce jour-là.</div>`;
-  h += `<div class="mut" style="margin:16px 0 8px;font-size:12px">Données nutritionnelles : Open Food Facts (ODbL). Ton journal reste sur ce téléphone ; seul le code-barres cherché part chez Open Food Facts.</div>`;
+  h += `<div class="mut" style="margin:16px 0 8px;font-size:12px">Données nutritionnelles : Open Food Facts (ODbL). Ton journal reste sur ce téléphone ; seuls le code-barres ou les mots que tu cherches partent chez Open Food Facts.</div>`;
   return h;
 }
 
@@ -377,18 +377,41 @@ function viewFoodAdd() {
   let h = `<div class="disp">Ajouter un aliment</div>`;
   if (n.msg) h += `<div class="banner info" role="status" style="margin:10px 0 0">${esc(n.msg)}</div>`;
   if ('BarcodeDetector' in window) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="scan">Scanner un code-barres</button>`;
-  h += `<label class="mut" style="display:block;margin-top:10px">Nom d'aliment ou code-barres<input type="search" data-nq value="${esc(n.q)}" autocomplete="off" style="${FIELD}"></label><div id="nres">${nutriResults()}</div>`;
+  h += `<label class="mut" style="display:block;margin-top:10px" for="nq">Nom d'aliment ou code-barres</label><div class="row" style="margin-top:4px"><input type="search" id="nq" data-nq value="${esc(n.q)}" autocomplete="off" enterkeyhint="search" style="${FIELD};flex:1"><button style="min-height:44px" data-a="food-search">Rechercher</button></div><div id="nres">${nutriResults()}</div>`;
   h += `<button style="width:100%;min-height:44px;margin-top:10px" data-a="food-new">+ Aliment manuel</button>`;
   return h;
 }
 
 // Résultats de recherche, redessinés seuls pendant la saisie (le champ garde le clavier)
+// Aliments du téléphone pendant la frappe ; Open Food Facts seulement sur « Rechercher » ou Entrée (10 recherches par minute au plus)
 function nutriResults() {
-  const q = ui.nutri.q.trim(), list = searchFoods(allFoods(), q);
-  let h = list.map(f => `<button style="width:100%;min-height:44px;margin-top:6px;text-align:left" data-a="food-pick" data-id="${f.id}">${esc(f.name)}${f.brand ? ` <span class="mut">${esc(f.brand)}</span>` : ''}<br><span class="mut">${f.kcal} kcal / 100 g</span></button>`).join('');
-  if (/^\d{8,14}$/.test(q) && !allFoods()[q]) h += `<button style="width:100%;min-height:44px;margin-top:6px" data-a="food-lookup">Chercher ce code sur Open Food Facts</button>`;
-  else if (q && !list.length) h += `<div class="mut" style="margin-top:6px">Aucun aliment connu. Crée-le avec « + Aliment manuel ».</div>`;
+  const n = ui.nutri, q = n.q.trim(), list = searchFoods(allFoods(), q);
+  const item = (f, attrs, badge) => `<button style="width:100%;min-height:44px;margin-top:6px;text-align:left" ${attrs}>${esc(f.name)}${f.brand ? ` <span class="mut">${esc(f.brand)}</span>` : ''}<br><span class="mut">${f.kcal} kcal / 100 g</span> ${badge}</button>`;
+  let h = list.map(f => item(f, `data-a="food-pick" data-id="${f.id}"`, '<span class="tag ok">En mémoire</span>')).join('');
+  if (n.remote) h += n.remote.filter(f => !allFoods()[f.id]).map(f => item(f, `data-a="food-pick-off" data-id="${f.id}"`, '<span class="tag">Open Food Facts</span>')).join('');
+  if (n.searchMsg) h += `<div class="mut" role="status" style="margin-top:6px">${esc(n.searchMsg)}</div>`;
+  else if (q && !list.length && !n.remote) h += `<div class="mut" style="margin-top:6px">Rien en mémoire. Touche « Rechercher » pour Open Food Facts, ou « + Aliment manuel ».</div>`;
   return h;
+}
+
+// Recherche par mots : la précédente encore en cours est annulée ; rien n'est gardé avant que tu choisisses un produit
+let searchAbort = null;
+async function searchOpenFoodFacts(q) {
+  const n = ui.nutri, show = () => { const el = $('#nres'); if (el) el.innerHTML = nutriResults(); };
+  if (searchAbort) searchAbort.abort();
+  const ctl = searchAbort = new AbortController(), timer = setTimeout(() => ctl.abort(), 6000);
+  Object.assign(n, { remote: null, searchMsg: 'Recherche en cours…' }); show();
+  try {
+    const r = await fetch(`https://fr.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=15&fields=code,product_name,brands,nutriments,serving_quantity`, { signal: ctl.signal });
+    if (!r.ok) throw new Error(r.status);
+    const list = parseOffSearch(await r.json());
+    if (ctl !== searchAbort) return;
+    Object.assign(n, { remote: list, searchMsg: list.length ? '' : 'Aucun produit trouvé avec ses valeurs nutritionnelles. Essaie d\'autres mots, ou crée l\'aliment à la main.' });
+  } catch {
+    if (ctl !== searchAbort) return;
+    n.searchMsg = 'Pas de réponse d\'Open Food Facts (connexion ?). Réessaie dans un moment.';
+  } finally { clearTimeout(timer); }
+  searchAbort = null; show();
 }
 
 function viewFoodForm() {
@@ -419,7 +442,7 @@ function foodPreview() {
   return `<b style="color:var(--txt)">${x.kcal} kcal</b> · ${macroLine(x)}`;
 }
 
-function openFood(f) { Object.assign(ui.nutri, { food: f, grams: f.serving || 100, form: null, q: '', msg: '' }); delete ui.err.grams; render(); }
+function openFood(f) { if (searchAbort) { searchAbort.abort(); searchAbort = null; } Object.assign(ui.nutri, { food: f, grams: f.serving || 100, form: null, q: '', msg: '', remote: null, searchMsg: '' }); delete ui.err.grams; render(); }
 
 // Code-barres : aliment du téléphone d'abord (hors ligne), sinon Open Food Facts (seul appel réseau de l'appli), gardé ensuite
 async function lookupBarcode(code) {
@@ -805,7 +828,16 @@ document.addEventListener('click', ev => {
   }
   else if (a === 'scan') startScan();
   else if (a === 'scan-stop') stopScan();
-  else if (a === 'food-lookup') lookupBarcode(ui.nutri.q.trim());
+  else if (a === 'food-search') {
+    const q = ui.nutri.q.trim();
+    if (/^\d{8,14}$/.test(q)) lookupBarcode(q);
+    else if (q.length < 3) { ui.nutri.searchMsg = 'Tape au moins 3 lettres.'; $('#nres').innerHTML = nutriResults(); }
+    else searchOpenFoodFacts(q);
+  }
+  else if (a === 'food-pick-off') {
+    const f = (ui.nutri.remote || []).find(x => x.id === t.dataset.id);
+    if (f) { db.foods[f.id] = f; save(); openFood(f); }
+  }
   else if (a === 'food-pick') openFood(allFoods()[t.dataset.id]);
   else if (a === 'food-new') { Object.assign(ui.nutri, { form: {}, msg: '' }); delete ui.err.food; render(); }
   else if (a === 'food-cancel') { ui.nutri.form = null; ui.nutri.msg = ''; render(); }
@@ -982,7 +1014,7 @@ document.addEventListener('input', ev => {
   } else if (i.dataset.note) {
     if (i.value.trim()) db.notes[i.dataset.note] = i.value.slice(0, 300); else delete db.notes[i.dataset.note];
     save();
-  } else if ('nq' in i.dataset) { ui.nutri.q = i.value; $('#nres').innerHTML = nutriResults(); }
+  } else if ('nq' in i.dataset) { Object.assign(ui.nutri, { q: i.value, remote: null, searchMsg: '' }); $('#nres').innerHTML = nutriResults(); }
   else if ('ng' in i.dataset) { ui.nutri.grams = i.value; $('#npv').innerHTML = foodPreview(); }
   else if ('zl' in i.dataset) ui.zone.label = i.value;
   else if (i.dataset.s) draft('s')[i.dataset.s] = i.value;
@@ -992,6 +1024,7 @@ document.addEventListener('input', ev => {
 
 // Accueil : Entrée dans un champ = Suivant
 document.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && ev.target.dataset && 'nq' in ev.target.dataset) { ev.preventDefault(); $('[data-a=food-search]').click(); }
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ev.target.dataset.a === 'chart-pt') { ev.preventDefault(); ev.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
   if (ev.key === 'Enter' && ev.target.dataset.s && $('[data-a=setup-next]')) { ev.preventDefault(); $('[data-a=setup-next]').click(); }
 });
