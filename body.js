@@ -15,12 +15,12 @@ function bodySvg(sex, view, fills, sel, w, label) {
     const m = zoneMuscle([map[p.slug]].flat(), plan);
     // De face, une seule forme pour les deltoïdes latéral et antérieur : couleur du plus avancé
     const twin = view === 'front' && p.slug === 'deltoids' ? 'epaules_avant' : m;
-    if (!m) { g += `<g fill="${NOT_MUSCLE.has(p.slug) ? '#1b1e22' : '#2b2f35'}">${paths}</g>`; continue; }
+    if (!m) { g += `<g fill="${NOT_MUSCLE.has(p.slug) ? '#242730' : '#343843'}">${paths}</g>`; continue; }
     const t = Math.max(fills[m] || 0, fills[twin] || 0);
-    const fill = t > 0 ? `fill="#ff5a4e" fill-opacity="${(0.25 + 0.75 * Math.min(1, t)).toFixed(2)}"` : 'fill="#2b2f35"';
+    const fill = t > 0 ? `fill="#f59e0b" fill-opacity="${(0.25 + 0.75 * Math.min(1, t)).toFixed(2)}"` : 'fill="#343843"';
     const stroke = m === sel || twin === sel ? 'stroke="#ffffff" stroke-width="6"' : '';
     g += `<g data-a="muscle" data-m="${m}" ${fill} ${stroke} style="cursor:pointer">${paths}</g>`;
   }
-  const outline = `<path d="${data.outline}" fill="none" stroke="#3a3f45" stroke-width="3"/>`;
+  const outline = `<path d="${data.outline}" fill="none" stroke="#464b57" stroke-width="3"/>`;
   return `<svg viewBox="${data.viewBox}" width="${w}" role="img" aria-label="${label || (view === 'front' ? 'Muscles, vue de face' : 'Muscles, vue de dos')}">${outline}${g}</svg>`;
 }

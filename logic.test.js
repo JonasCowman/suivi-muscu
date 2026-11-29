@@ -785,6 +785,14 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.deepStrictEqual(L.parseOffSearch(null), []);
 }
 
+// Bas de la carte exercice : volume et meilleur e1RM des séries faites seulement
+{
+  const st = L.setStats([{ kg: 50, reps: 10, done: true }, { kg: 60, reps: 6, done: true }, { kg: 100, reps: 10 }, null, { kg: 0, reps: 12, done: true }]);
+  assert.strictEqual(st.volume, 50 * 10 + 60 * 6, 'série non validée exclue');
+  assert.strictEqual(st.best, Math.max(L.e1rm(50, 10), L.e1rm(60, 6)));
+  assert.deepStrictEqual(L.setStats([]), { volume: 0, best: 0 });
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);

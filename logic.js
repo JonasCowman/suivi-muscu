@@ -519,6 +519,12 @@ function warmKg(kg, pct, inc) {
 
 function e1rm(kg, reps) { return kg * (1 + reps / 30); }
 
+// Bas de la carte exercice : volume (kg x reps) et meilleur e1RM des séries faites
+function setStats(sets) {
+  const ok = doneSets(sets).filter(s => s.kg >= 0 && s.reps > 0);
+  return { volume: ok.reduce((t, s) => t + s.kg * s.reps, 0), best: ok.length ? Math.max(...ok.map(s => e1rm(s.kg, s.reps))) : 0 };
+}
+
 // Méthode US Navy. Femme : la formule utilise aussi le tour de hanches.
 function navyBodyFat(sex, waist, neck, height, hips) {
   if (!height || !(waist > 0) || !(neck > 0)) return null;
@@ -802,4 +808,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: cleanFoodLogs(d.foodLogs), macroGoal: cleanGoal(d.macroGoal) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, cleanFood, cleanFoods, cleanFoodLogs, cleanGoal, scaleMacros, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, cleanFood, cleanFoods, cleanFoodLogs, cleanGoal, scaleMacros, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

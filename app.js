@@ -81,7 +81,7 @@ function viewNextWeek() {
   const back = `<button class="ghost" style="width:100%;min-height:44px" data-a="peek" data-v="0">‹ Semaine en cours</button>`;
   const key = addDays(wk(), 7), from = key < mondayOf(P.start) ? mondayOf(P.start) : key;
   if (db.next && db.next.start <= addDays(key, 6)) return `${back}<h1>Semaine prochaine</h1><div class="banner info">Ton nouveau cycle « ${esc(db.next.name)} » commence le ${esc(frDate(db.next.start))}, en semaine 1.</div>`;
-  if (cycleState(from, db.shifts) === 'over') return `${back}<h1>Semaine prochaine</h1><div class="banner info">Le programme sera terminé. ${P.generated ? 'Prépare un nouveau cycle depuis le Dashboard.' : ''}</div>`;
+  if (cycleState(from, db.shifts) === 'over') return `${back}<h1>Semaine prochaine</h1><div class="banner info">Le programme sera terminé. ${P.generated ? 'Prépare un nouveau cycle depuis l\'Accueil.' : ''}</div>`;
   const w = progWeek(from), m = mesoOf(w), f = prevFatigue(from);
   let h = `${back}<h1>Semaine ${w} · ${esc(m.name)}</h1><div class="mut" style="margin-bottom:12px">Du ${esc(frDate(from))} au ${esc(frDate(addDays(from, 6)))}. Aperçu : rien ne s'enregistre ici.</div>`;
   if (m.deload) h += `<div class="banner info">Semaine allégée : moitié des séries, mêmes charges, RIR ${esc(P.rirLight || '3-4')}.</div>`;
@@ -107,6 +107,7 @@ function viewDash() {
   let h = `<div class="row"><div><div class="mut">${hello}${esc(m.phase || '')}${m.kcal ? ' · ' + esc(m.kcal) : ''}</div><h1>${esc(m.name)} · Semaine ${w}</h1></div><span class="pill">RIR ${esc(rirFor(w, { big: true }, f))}</span></div>`;
   if (notStarted) h += `<div class="banner info">Le programme démarre le ${esc(frDate(P.start))}.</div>`;
   h += `<div class="mut" style="margin-bottom:14px">Semaine ${w} sur ${P.weeks}${shiftCount() ? ` · calendrier décalé de ${shiftCount()} sem.` : ''}</div>`;
+  { const nd = nutriDay(t); h += `<div class="card"><div class="row"><h2 style="margin:0">Nutrition du jour${nd.goal && nd.base.kcal ? ` · ${nd.day.training && !nd.day.light ? 'jour ON' : 'jour OFF'}` : ''}</h2><button class="ghost" style="min-height:44px" data-tab="nutri">Ouvrir ›</button></div>${renderMacroRings(nd.t, nd.g)}</div>`; }
   if (m.deload) h += `<div class="banner info">Semaine allégée : moitié des séries, mêmes charges, RIR ${esc(P.rirLight || '3-4')}.</div>`;
   const end = P.generated ? cycleState(t, db.shifts) : null;
   if (db.next) h += `<div class="banner info">Nouveau cycle prêt : début le ${esc(frDate(db.next.start))}.<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="next-cancel">Annuler ce nouveau cycle</button></div>`;
@@ -190,7 +191,7 @@ function viewFocus() {
   const n = plannedSets(key, e), r = rangeFor(w, e), sets = log.ex[e.id] || [], rir = esc(rirFor(w, e, f));
   const hint = hintFor(e, sid);
   const cur = [...Array(n).keys()].find(i => !(sets[i] || {}).done) ?? -1;
-  let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="back" aria-label="Retour à la séance" style="padding:4px 10px;font-size:22px">‹</button><div class="disp" style="flex:1;text-transform:uppercase;font-weight:700;font-size:21px">${esc(s.name)}</div><span class="mut">${idx + 1} / ${exs.length}</span></div>`;
+  let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="back" aria-label="Retour à la séance" style="padding:4px 10px;font-size:22px">‹</button><div class="disp" style="flex:1;font-weight:700;font-size:21px">${esc(s.name)}</div><span class="mut">${idx + 1} / ${exs.length}</span></div>`;
   h += `<div class="mut" id="elapsed">${log.start ? '' : 'Pas commencée'}</div><div class="bar" style="margin:6px 0 14px"><div style="width:${pct}%"></div></div>`;
   h += `<div class="card"><div class="disp">${esc(e.n)}</div>`;
   if (e.note) h += `<div class="warnchip">⚠ ${esc(e.note)}</div>`;
@@ -198,7 +199,7 @@ function viewFocus() {
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
   h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}</span><span class="tag c">RIR visé ${rir}</span>${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}<span class="tag">Repos ${mmss(e.rest)}</span></div>`;
-  h += `<div class="mut" style="margin-top:8px;color:var(--acc)">${esc(hint.text)}</div>`;
+  h += `<div class="goalpill">${esc(hint.text)}</div>`;
   const note = db.notes[e.id] || '';
   h += `<details class="more"${note ? ' open' : ''}><summary>Note perso (réglages, banc, poulie)</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
   const lastTimes = pastTimes(db.logs, e, sid, key, Date.now()).slice(-3).reverse();
@@ -211,20 +212,25 @@ function viewFocus() {
     });
     h += `</table>`;
   }
-  h += `<table class="sets"><tr><th>Série</th><th>Reps</th><th>Charge (kg)</th><th>RIR réel</th><th></th></tr>`;
+  h += `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span></span></div>`;
   for (let i = 0; i < n; i++) {
     const x = sets[i] || {};
     const kg = x.kg ?? sets.slice(0, i).reverse().find(p => p && p.kg != null)?.kg ?? hint.kg ?? '';
-    h += `<tr class="${i === cur ? 'cur' : ''}"><td>${i + 1}</td><td><input type="number" inputmode="numeric" min="0" placeholder="${hint.target ? hint.target[i] : r[0] + '-' + r[1]}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}"></td><td><input type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, série ${i + 1}"></td><td><select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR réel, série ${i + 1}">${['', 0, 1, 2, 3, 4, 5, 'stop'].map(v => `<option value="${v}"${v === (x.stop ? 'stop' : x.rir ?? '') ? ' selected' : ''}>${v === '' ? '–' : v === 5 ? '5+' : v === 'stop' ? 'Arrêt' : v}</option>`).join('')}</select></td><td><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-label="Valider la série ${i + 1}">${x.done ? '✓' : ''}</button></td></tr>`;
+    h += `<div class="set-row ${i === cur ? 'cur' : ''}"><div class="sr-top"><span class="sr-n">Série ${i + 1}</span><input type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, série ${i + 1}"><span class="x" aria-hidden="true">×</span><input type="number" inputmode="numeric" min="0" placeholder="${hint.target ? hint.target[i] : r[0] + '-' + r[1]}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}"><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}">${x.done ? '✓' : ''}</button></div>`;
+    h += `<div class="sr-bot"><label>RIR <select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR réel, série ${i + 1}">${['', 0, 1, 2, 3, 4, 5, 'stop'].map(v => `<option value="${v}"${v === (x.stop ? 'stop' : x.rir ?? '') ? ' selected' : ''}>${v === '' ? '–' : v === 5 ? '5+' : v === 'stop' ? 'Arrêt' : v}</option>`).join('')}</select></label><span data-e1="${i}">${e1Text(kg, x.reps)}</span></div></div>`;
   }
-  h += `</table>${ui.err[e.id] ? `<div class="err">${esc(ui.err[e.id])}</div>` : ''}`;
+  const st = setStats(sets.slice(0, n));
+  h += `${ui.err[e.id] ? `<div class="err">${esc(ui.err[e.id])}</div>` : ''}<div class="exsum">Volume total : <b>${fmt(st.volume)} kg</b> · e1RM max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`;
   const em = exMuscles(e.id);
   h += `<div class="row" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><div style="display:flex;gap:4px">${bodySvg(sex(), 'front', em, null, 46)}${bodySvg(sex(), 'back', em, null, 46)}</div><div style="flex:1"><div class="mut">Muscles travaillés</div>${Object.entries(em).map(([m, k]) => `<div${k < 1 ? ' class="mut"' : ''}>${esc(MUSCLES[m])}${k < 1 ? ' (secondaire)' : ''}</div>`).join('')}</div></div></div>`;
-  h += `<div class="timer"><button data-a="rest-skip">Passer</button><div class="ring"><svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true"><circle cx="90" cy="90" r="80" fill="none" stroke="#1b1e22" stroke-width="10"/><circle id="bigRing" cx="90" cy="90" r="80" fill="none" stroke="#ff5a4e" stroke-width="10" stroke-linecap="round" stroke-dasharray="502.7" stroke-dashoffset="0" transform="rotate(-90 90 90)"/></svg><div class="ringtxt"><b id="bigT" data-rest="${e.rest}">${mmss(e.rest)}</b><span class="mut" id="bigL">Temps de repos</span></div></div><button data-a="rest-add">+30 s</button></div>`;
+  h += `<div class="timer"><button data-a="rest-skip">Passer</button><div class="ring"><svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true"><circle cx="90" cy="90" r="80" fill="none" stroke="#242730" stroke-width="10"/><circle id="bigRing" cx="90" cy="90" r="80" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" stroke-dasharray="502.7" stroke-dashoffset="0" transform="rotate(-90 90 90)"/></svg><div class="ringtxt"><b id="bigT" data-rest="${e.rest}">${mmss(e.rest)}</b><span class="mut" id="bigL">Temps de repos</span></div></div><button data-a="rest-add">+30 s</button></div>`;
   const last = idx === exs.length - 1;
   h += `<div class="bottom"><button data-a="next-set" style="flex:1">${cur === -1 ? 'Exercice terminé ✓' : 'Terminer la série'}</button><button class="primary" data-a="next-ex" style="flex:1">${last ? 'Terminer la séance' : 'Suivant'}</button></div>`;
   return h;
 }
+
+// e1RM d'une série en cours de saisie (charge et reps connues)
+const e1Text = (kg, reps) => +kg >= 0 && +reps > 0 && kg !== '' ? `e1RM ${fmt(e1rm(+kg, +reps))} kg` : 'e1RM —';
 
 // Charge d'une série W : kg et pourcentage, ou pourcentage seul si la charge n'est pas connue
 function warmLoad(e, kg, pct) {
@@ -287,7 +293,7 @@ function tick() {
   if (big) {
     big.textContent = ui.rest ? mmss(left) : over ? 'GO' : mmss(+big.dataset.rest);
     $('#bigL').textContent = over ? 'C\'est reparti' : 'Temps de repos';
-    $('#bigRing').setAttribute('stroke', over ? '#34d399' : '#ff5a4e');
+    $('#bigRing').setAttribute('stroke', over ? '#10b981' : '#f59e0b');
     $('#bigRing').setAttribute('stroke-dashoffset', ui.rest ? (502.7 * (1 - left / ui.rest.total)).toFixed(1) : '0');
   }
   // Petit chrono tant que le grand n'est pas visible (écran plus long avec les séries W)
@@ -327,19 +333,31 @@ setInterval(tick, 500);
 // ---------- Nutrition ----------
 // Journal alimentaire, rangé par date. Aliments : base intégrée + aliments du téléphone (scannés ou créés à la main).
 const allFoods = () => ({ ...BASE_FOODS, ...db.foods });
-const FIELD = 'width:100%;min-height:44px;font:inherit;font-size:17px;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px';
+const FIELD = 'width:100%;min-height:44px;font:inherit;font-size:17px;color:var(--txt);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:8px';
 const macroLine = x => `P ${fmt(x.p)} · G ${fmt(x.c)} · L ${fmt(x.f)}`;
 
+// Quatre anneaux : calories, protéines, glucides, lipides, par rapport à la cible du jour (sans cible : valeur seule)
+function renderMacroRings(t, g) {
+  const C = 2 * Math.PI * 32;
+  return `<div class="rings">${[['kcal', 'Calories', '#f59e0b', ''], ['p', 'Protéines', '#10b981', ' g'], ['c', 'Glucides', '#f59e0b', ' g'], ['f', 'Lipides', '#2dd4bf', ' g']].map(([k, l, col, u]) => {
+    const v = t[k], goal = g[k], off = goal ? C * (1 - Math.min(1, v / goal)) : C;
+    return `<div class="mring" role="img" aria-label="${l} : ${fmt(v)}${u}${goal ? ` sur ${goal}${u}` : ''}${k === 'kcal' ? ' kcal' : ''}"><div class="rw"><svg viewBox="0 0 74 74" aria-hidden="true"><circle cx="37" cy="37" r="32" fill="none" stroke="#2e323c" stroke-width="6"/><circle cx="37" cy="37" r="32" fill="none" stroke="${col}" stroke-width="6" stroke-linecap="round" stroke-dasharray="${C.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" transform="rotate(-90 37 37)"/></svg><div class="rv"><b>${k === 'kcal' ? v : fmt(v) + 'g'}</b>${goal ? `<span>/ ${goal}${u}</span>` : ''}</div></div><div class="rl">${l}</div></div>`;
+  }).join('')}</div>`;
+}
+
+// Totaux et cible du jour (cyclage ON / OFF compris)
+function nutriDay(date) {
+  const t = dayNutrition(db.foodLogs[date] || []), base = db.macroGoal || {}, goal = db.profile.nutriGoal, day = dayMode(date);
+  return { t, base, goal, day, g: dailyTargets(base, { isTraining: day.training, goal, sessions: P.sessions.length, light: day.light }) };
+}
+
 function viewNutri() {
-  const n = ui.nutri, entries = db.foodLogs[n.day] || [], t = dayNutrition(entries), base = db.macroGoal || {}, goal = db.profile.nutriGoal, day = dayMode(n.day);
-  const g = dailyTargets(base, { isTraining: day.training, goal, sessions: P.sessions.length, light: day.light });
-  const bar = (v, goal) => goal ? `<div class="bar" style="margin-top:5px"><div style="width:${Math.min(100, Math.round(v / goal * 100))}%"></div></div>` : '';
+  const n = ui.nutri, entries = db.foodLogs[n.day] || [], { t, base, goal, day, g } = nutriDay(n.day);
   let h = `<h1>Nutrition</h1><div class="row" style="margin:6px 0 12px"><button class="ghost" style="min-height:44px" data-a="nday" data-d="-1" aria-label="Jour précédent">‹ Hier</button><b style="text-align:center">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</b><button class="ghost" style="min-height:44px" data-a="nday" data-d="1" aria-label="Jour suivant">Demain ›</button></div>`;
   if (n.day !== today()) h += `<button class="ghost" style="width:100%;min-height:44px;margin-bottom:10px" data-a="nday" data-d="0">Revenir à aujourd'hui</button>`;
   // Cyclage : seulement avec un objectif (masse, sèche, maintien) et une cible de calories
   if (goal && base.kcal) h += `<div class="row" style="margin-bottom:10px"><button class="${day.training && !day.light ? 'on-sel' : ''}" style="min-height:44px" data-a="train-toggle" aria-pressed="${day.training}">${day.training ? 'Jour ON (Entraînement)' : 'Jour OFF (Repos)'}</button><span class="mut" style="text-align:right">${day.light ? 'Semaine allégée : cibles du jour OFF' : `${g.delta > 0 ? '+' : ''}${g.delta} kcal sur les glucides`}${day.manual ? ' · choisi à la main' : ''}</span></div>`;
-  h += `<div class="card"><div class="row"><div><span class="disp" style="font-size:40px;font-weight:700">${t.kcal}</span> <span class="mut">kcal${g.kcal ? ` / ${g.kcal}` : ''}</span></div><button class="ghost" style="min-height:44px" data-a="goal-toggle" aria-expanded="${n.goals}">Objectifs</button></div>${bar(t.kcal, g.kcal)}`;
-  h += `<div class="grid3">${[['p', 'Protéines'], ['c', 'Glucides'], ['f', 'Lipides']].map(([k, l]) => `<div class="metric"><span class="mut">${l}</span><b>${fmt(t[k])} g</b><span class="mut">${g[k] ? `/ ${g[k]} g` : ''}</span>${bar(t[k], g[k])}</div>`).join('')}</div>`;
+  h += `<div class="card"><div class="row"><h2 style="margin:0">Objectifs du jour</h2><button class="ghost" style="min-height:44px" data-a="goal-toggle" aria-expanded="${n.goals}">Objectifs</button></div>${renderMacroRings(t, g)}`;
   if (n.goals) h += viewNutriCalc() + `<div style="margin-top:12px"><div class="mut">${goal ? 'Tes cibles de base (moyenne de la semaine), modifiables à la main.' : 'Tes cibles par jour, laisse vide pour aucune.'}</div><div class="grid2" style="margin-top:8px">${[['kcal', 'Calories (kcal)'], ['p', 'Protéines (g)'], ['c', 'Glucides (g)'], ['f', 'Lipides (g)']].map(([k, l]) => `<label class="mut">${l}<input type="number" inputmode="numeric" min="0" data-goal="${k}" value="${base[k] ?? ''}"></label>`).join('')}</div><button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="goal-save">Enregistrer les objectifs</button></div>`;
   h += `</div>`;
   h += `<div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : viewFoodAdd()}</div>`;
@@ -362,7 +380,7 @@ function dayMode(date) {
 // Calcul des cibles depuis le profil (chiffres choisis par l'utilisateur, métabolisme de base : Mifflin-St Jeor)
 function viewNutriCalc() {
   const pr = db.profile, n = ui.nutri, sel = (k, list, v) => `<select data-np="${k}" style="${FIELD}"><option value="">–</option>${Object.entries(list).map(([x, l]) => `<option value="${x}"${x === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
-  let h = `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="disp">Calculer mes cibles</div><div class="mut">D'après ton sexe, ta taille, ton dernier poids (Analytics › Mensurations) et ton âge.</div>`;
+  let h = `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="disp">Calculer mes cibles</div><div class="mut">D'après ton sexe, ta taille, ton dernier poids (Progrès › Mensurations) et ton âge.</div>`;
   h += `<label class="mut" style="display:block;margin-top:8px">Objectif${sel('goal', NUTRI_GOALS, pr.nutriGoal)}</label><div class="grid2" style="margin-top:8px"><label class="mut">Activité hors muscu${sel('activity', ACTIVITY, pr.activity)}</label><label class="mut">Âge<input type="number" inputmode="numeric" min="14" max="100" data-np="age" value="${pr.age ?? ''}"></label></div>`;
   h += `<div class="err" id="err-calc" role="alert">${esc(ui.err.calc || '')}</div><button style="width:100%;min-height:44px;margin-top:8px" data-a="nutri-calc">Calculer mes cibles</button>`;
   if (n.calc) {
@@ -508,8 +526,8 @@ function chart(exId) {
   const vals = keys.map(k => data[k]), lo = Math.min(...vals) * 0.95, hi = Math.max(...vals) * 1.05;
   const X = k => 20 + (Date.parse(k) - Date.parse(from)) / span * 280, Y = v => 110 - (v - lo) / (hi - lo || 1) * 95;
   let marks = '';
-  for (let k = start; k <= end; k = addDays(k, 7)) if (mesoOf(progWeek(k)).deload) marks += `<line x1="${X(k)}" y1="8" x2="${X(k)}" y2="112" stroke="#2a2e33" stroke-dasharray="3 3"/>`;
-  return `<svg viewBox="0 0 320 125" width="100%" role="img" aria-label="Courbe de progression">${marks}<polyline points="${keys.map(k => `${X(k).toFixed(1)},${Y(data[k]).toFixed(1)}`).join(' ')}" fill="none" stroke="#ff5a4e" stroke-width="2.5"/>${keys.map(k => `<circle cx="${X(k)}" cy="${Y(data[k])}" r="${k === sel ? 5 : 3}" fill="#ff5a4e"/>`).join('')}${keys.map(k => `<circle cx="${X(k)}" cy="${Y(data[k])}" r="10" fill="transparent" data-a="chart-pt" data-wk="${k}" tabindex="0" role="button" aria-label="Semaine du ${shortDate(k)}, ${fmt(data[k])} kg"/>`).join('')}<text x="20" y="123" fill="#8b9bab" font-size="10">${shortDate(from)}</text><text x="300" y="123" fill="#8b9bab" font-size="10" text-anchor="end">${shortDate(to)}</text></svg>${chartDetail(exId, sel, data[sel])}`;
+  for (let k = start; k <= end; k = addDays(k, 7)) if (mesoOf(progWeek(k)).deload) marks += `<line x1="${X(k)}" y1="8" x2="${X(k)}" y2="112" stroke="#2e323c" stroke-dasharray="3 3"/>`;
+  return `<svg viewBox="0 0 320 125" width="100%" role="img" aria-label="Courbe de progression">${marks}<polyline points="${keys.map(k => `${X(k).toFixed(1)},${Y(data[k]).toFixed(1)}`).join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2.5"/>${keys.map(k => `<circle cx="${X(k)}" cy="${Y(data[k])}" r="${k === sel ? 5 : 3}" fill="#f59e0b"/>`).join('')}${keys.map(k => `<circle cx="${X(k)}" cy="${Y(data[k])}" r="10" fill="transparent" data-a="chart-pt" data-wk="${k}" tabindex="0" role="button" aria-label="Semaine du ${shortDate(k)}, ${fmt(data[k])} kg"/>`).join('')}<text x="20" y="123" fill="#9ca3af" font-size="10">${shortDate(from)}</text><text x="300" y="123" fill="#9ca3af" font-size="10" text-anchor="end">${shortDate(to)}</text></svg>${chartDetail(exId, sel, data[sel])}`;
 }
 
 // Séries faites par muscle sur la période (en semaines), comparées au volume prévu par le programme
@@ -554,7 +572,7 @@ function viewStats() {
   const option = e => `<option value="${e.id}" ${e.id === ui.chartEx ? 'selected' : ''}>${esc(e.n)}</option>`;
   if (![...opts, ...olds].some(e => e.id === ui.chartEx)) ui.chartEx = ((P.keyLifts || []).find(exById)) || opts[0].id;
   const data = bestByWeek(ui.chartEx), ws = Object.keys(data).sort();
-  let h = `<h1>Analytics</h1>${viewMuscleMap()}<h2>Progression</h2><div class="card"><select data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${opts.map(option).join('')}${olds.length ? `<optgroup label="Anciens exercices">${olds.map(option).join('')}</optgroup>` : ''}</select>`;
+  let h = `<h1>Progrès</h1>${viewMuscleMap()}<h2>Progression</h2><div class="card"><select data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${opts.map(option).join('')}${olds.length ? `<optgroup label="Anciens exercices">${olds.map(option).join('')}</optgroup>` : ''}</select>`;
   h += `<div class="row" style="margin:10px 0 4px"><span class="mut">Charge estimée sur 1 rep</span><b>${ws.length ? fmt(data[ws[ws.length - 1]]) + ' kg' : '—'}</b></div>${chart(ui.chartEx)}<div class="mut">Les pointillés marquent les semaines allégées.</div></div>`;
 
   if ((P.keyLifts || []).length) h += `<h2>Objectifs de charge (+7 à 10 %)</h2><div class="card">`;
@@ -749,7 +767,7 @@ function downloadJson(obj, name) {
 function viewProf() {
   const nLogs = Object.values(db.logs).filter(l => l.done).length;
   const pr = db.profile;
-  return `<h1>Profile</h1><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div>
+  return `<h1>Profil</h1><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div>
   <h2>Mon profil</h2><div class="card">${profileFields(ui.profDraft || pr, 'p')}${ui.err.prof ? `<div class="err">${esc(ui.err.prof)}</div>` : ''}<button class="primary" style="width:100%;margin-top:10px" data-a="prof-save">Enregistrer le profil</button></div>
   ${viewZones()}
   ${viewProgramCard()}
@@ -816,7 +834,7 @@ document.addEventListener('click', ev => {
     if (Object.hasOwn(ACTIVITY, v('activity'))) pr.activity = v('activity');
     if (isInt(age, 14, 100)) pr.age = age;
     save();
-    ui.err.calc = !Object.hasOwn(NUTRI_GOALS, v('goal')) ? 'Choisis ton objectif.' : !Object.hasOwn(ACTIVITY, v('activity')) ? 'Choisis ton activité hors muscu.' : !isInt(age, 14, 100) ? 'Indique ton âge (14 à 100 ans).' : !last ? 'Ajoute ton poids dans Analytics › Mensurations.' : '';
+    ui.err.calc = !Object.hasOwn(NUTRI_GOALS, v('goal')) ? 'Choisis ton objectif.' : !Object.hasOwn(ACTIVITY, v('activity')) ? 'Choisis ton activité hors muscu.' : !isInt(age, 14, 100) ? 'Indique ton âge (14 à 100 ans).' : !last ? 'Ajoute ton poids dans Progrès › Mensurations.' : '';
     if (ui.err.calc) { ui.nutri.calc = null; return render(); }
     ui.nutri.calc = calcBaseNutrition({ sexe: pr.sexe, poids: last.poids, taille: pr.taille, age, activity: pr.activity, goal: pr.nutriGoal }); render();
   }
@@ -1007,6 +1025,8 @@ document.addEventListener('input', ev => {
   if (['kg', 'reps', 'rir'].includes(i.dataset.in)) {
     const log = logFor(wk(), ui.sid), x = setAt(log.ex[i.dataset.ex] || (log.ex[i.dataset.ex] = []), +i.dataset.i);
     setField(x, i); save();
+    const row = i.closest('.set-row'), e1 = row && row.querySelector('[data-e1]');
+    if (e1) e1.textContent = e1Text(row.querySelector('[data-in=kg]').value, row.querySelector('[data-in=reps]').value);
     if (i.dataset.in === 'kg' && i.dataset.i === '0') {
       const e = sessionState().exs.find(v => v.id === i.dataset.ex), kg = x.kg ?? hintFor(e, ui.sid).kg;
       document.querySelectorAll('[data-wpct]').forEach(c => { c.innerHTML = warmLoad(e, kg, +c.dataset.wpct); });
