@@ -5,7 +5,7 @@ const KEY = 'muscu-v1';
 // next : nouveau cycle accepté, appliqué à sa date de début (applyNext)
 // oldEx : exercices déjà faits, sortis du programme : { id: { n, muscles } }
 // logs et fatigue : rangés par lundi de la semaine ("2026-11-23|lundi") ; shifts : lundis où le programme a été décalé
-const blank = () => ({ v: 2, logs: {}, daily: {}, fatigue: {}, mesures: [], shifts: [], profile: null, program: null, oldEx: {}, prev: null, next: null });
+const blank = () => ({ v: 2, logs: {}, daily: {}, fatigue: {}, mesures: [], shifts: [], profile: null, program: null, oldEx: {}, prev: null, next: null, notes: {} });
 const today = () => new Date().toLocaleDateString('sv-SE');
 let db = blank();
 const raw = localStorage.getItem(KEY);
@@ -34,7 +34,7 @@ const frDate = d => new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { week
 const shiftCount = () => db.shifts.filter(s => s >= mondayOf(P.start)).length;
 function nextMonday() { const d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7)); return d.toLocaleDateString('sv-SE'); }
 const $ = s => document.querySelector(s);
-const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const wk = () => mondayOf(today());
 const progWeek = key => weekOf(key, db.shifts);
 const week = () => progWeek(wk());
@@ -134,7 +134,7 @@ function viewDash() {
 // ---------- Workout ----------
 function defaultSid() {
   const dow = new Date().getDay();
-  return (P.sessions.find(s => s.dow === dow) || P.sessions.find(s => !sessionDone(wk(), s.id)) || P.sessions[0]).id;
+  return (P.sessions.find(s => s.dow === dow) || P.sessions.find(s => !sessionDone(wk(), s.id)) || P.sessions[0])?.id ?? null;
 }
 
 function sessionState() {
@@ -145,7 +145,7 @@ function sessionState() {
   const exs = s.ex.filter(e => plannedSets(key, e) > 0);
   let total = 0, done = 0;
   for (const e of exs) { const n = plannedSets(key, e); total += n; done += doneSets((log.ex[e.id] || []).slice(0, n)).length; }
-  if (!ui.open || !exs.some(e => e.id === ui.open)) ui.open = (exs.find(e => doneSets(log.ex[e.id]).length < plannedSets(key, e)) || exs[0]).id;
+  if (!ui.open || !exs.some(e => e.id === ui.open)) ui.open = (exs.find(e => doneSets(log.ex[e.id]).length < plannedSets(key, e)) || exs[0])?.id ?? null;
   return { key, w, f: prevFatigue(key), sid, s, log, exs, pct: total ? Math.round(done / total * 100) : 0 };
 }
 
@@ -168,6 +168,7 @@ function viewWork() {
   h += `<h1>${esc(s.name)}</h1><div class="row mut" style="margin:4px 0 6px"><span>Semaine ${w} · ${esc(mesoOf(w).name)}</span><span id="elapsed">${log.start ? '' : 'Pas commencée'}</span></div>`;
   h += `<div class="bar" style="margin-bottom:14px"><div style="width:${pct}%"></div></div>`;
   h += viewJoints(log);
+  if (!exs.length) h += `<div class="banner info">Aucun exercice prévu sur cette séance cette semaine.</div>`;
   if (f === 2 && !mesoOf(w).deload) h += `<div class="banner mid">Séries bonus retirées et RIR 2 cette semaine (bilan fatigue : 2 signaux).</div>`;
   if (f >= 3 && !mesoOf(w).deload) h += `<div class="banner high">Semaine allégée anticipée, RIR ${esc(P.rirLight || '3-4')} (bilan fatigue : ${f} signaux).</div>`;
   if (!log.done) h += `<button class="primary" style="width:100%;margin-bottom:12px" data-a="start">${log.start ? 'Reprendre la séance' : 'Démarrer la séance'}</button>`;
@@ -184,6 +185,8 @@ function viewWork() {
 function viewFocus() {
   const { key, w, f, sid, s, log, exs, pct } = sessionState();
   const idx = exs.findIndex(e => e.id === ui.open), e = exs[idx];
+  // Séance vide (exercices à 0 série cette semaine) : rien à afficher
+  if (!e) return `<div class="banner info">Aucun exercice prévu sur cette séance cette semaine.</div><button class="ghost" style="width:100%;min-height:44px" data-a="back">‹ Retour à la séance</button>`;
   const n = plannedSets(key, e), r = rangeFor(w, e), sets = log.ex[e.id] || [], rir = esc(rirFor(w, e, f));
   const hint = hintFor(e, sid);
   const cur = [...Array(n).keys()].find(i => !(sets[i] || {}).done) ?? -1;
@@ -196,6 +199,10 @@ function viewFocus() {
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
   h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}</span><span class="tag c">RIR visé ${rir}</span>${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}<span class="tag">Repos ${mmss(e.rest)}</span></div>`;
   h += `<div class="mut" style="margin-top:8px;color:var(--acc)">${esc(hint.text)}</div>`;
+  const note = db.notes[e.id] || '';
+  h += `<details class="more"${note ? ' open' : ''}><summary>Note perso (réglages, banc, poulie)</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
+  const lastTimes = pastTimes(db.logs, e, sid, key, Date.now()).slice(-3).reverse();
+  if (lastTimes.length) h += `<details class="more"><summary>Dernières séances</summary>${lastTimes.map(t => `<div style="padding:4px 0"><span class="mut">Sem. du ${shortDate(t.key)} :</span> ${t.sets.map(x => `${fmt(x.kg)} kg × ${x.reps}${x.stop ? ' (arrêt)' : isRir(x.rir) ? ` RIR ${x.rir === 5 ? '5+' : x.rir}` : ''}`).join(' · ')}</div>`).join('')}</details>`;
   const warm = warmupFor(exs, idx), wDone = (log.warm || {})[e.id] || [], wKg = sets[0] && sets[0].kg != null ? sets[0].kg : hint.kg;
   if (warm.length) {
     h += `<table class="sets"><caption class="mut">Échauffement</caption><tr><th>Série</th><th>Reps</th><th>Charge</th><th>Repos</th><th></th></tr>`;
@@ -251,6 +258,9 @@ function toggleSet(exId, i) {
   const row = document.querySelectorAll(`[data-ex="${exId}"][data-i="${i}"]`);
   const x = setAt(sets, i);
   row.forEach(inp => { if (inp.dataset.in) setField(x, inp); });
+  // Reps vides : l'objectif affiché (placeholder entier) est pris comme reps faites
+  const repsIn = [...row].find(inp => inp.dataset.in === 'reps');
+  if (!x.done && x.reps == null && repsIn && /^\d+$/.test(repsIn.placeholder)) x.reps = +repsIn.placeholder;
   if (!x.done && !(x.kg >= 0 && x.reps > 0)) { ui.err[exId] = 'Saisis la charge et les reps avant de valider.'; return render(); }
   delete ui.err[exId];
   x.done = !x.done;
@@ -304,16 +314,26 @@ async function keepAwake() {
   try {
     if (want) { lock = await navigator.wakeLock.request('screen'); lock.addEventListener('release', () => { lock = null; }); }
     else await lock.release();
-  } catch {}
-  lockBusy = false;
+  } catch {} finally {
+    lockBusy = false;
+    // État changé pendant la demande (onglet caché puis revenu) : on rejoue
+    const now = document.body.classList.contains('focus') && !!db.profile && document.visibilityState === 'visible';
+    if (now !== want) keepAwake();
+  }
 }
 document.addEventListener('visibilitychange', () => { tick(); keepAwake(); });
 setInterval(tick, 500);
 
 // ---------- Analytics ----------
+// Détail d'une semaine de la courbe : séries faites cette semaine-là, toutes séances
+function chartDetail(exId, key, best) {
+  const sets = Object.entries(db.logs).filter(([k]) => k.startsWith(key + '|')).flatMap(([, l]) => doneSets(l.ex[exId])).filter(s => s.kg > 0 && s.reps > 0);
+  return `<div class="card" aria-live="polite" style="margin:8px 0 0;background:var(--bg)"><b>Semaine du ${shortDate(key)}</b> · 1RM estimé ${fmt(best)} kg<div class="mut">${sets.map(s => `${fmt(s.kg)} × ${s.reps}`).join(' · ')}</div></div>`;
+}
 function chart(exId) {
   const data = bestByWeek(exId), keys = Object.keys(data).sort();
   if (!keys.length) return `<div class="mut">Pas encore de données pour cet exercice.</div>`;
+  const sel = keys.includes(ui.chartWk) ? ui.chartWk : keys[keys.length - 1];
   const start = mondayOf(P.start), end = addDays(start, 7 * (P.weeks - 1 + shiftCount()));
   const from = keys[0] < start ? keys[0] : start, to = keys[keys.length - 1] > end ? keys[keys.length - 1] : end;
   const span = (Date.parse(to) - Date.parse(from)) || 1;
@@ -321,7 +341,7 @@ function chart(exId) {
   const X = k => 20 + (Date.parse(k) - Date.parse(from)) / span * 280, Y = v => 110 - (v - lo) / (hi - lo || 1) * 95;
   let marks = '';
   for (let k = start; k <= end; k = addDays(k, 7)) if (mesoOf(progWeek(k)).deload) marks += `<line x1="${X(k)}" y1="8" x2="${X(k)}" y2="112" stroke="#2a2e33" stroke-dasharray="3 3"/>`;
-  return `<svg viewBox="0 0 320 125" width="100%" role="img" aria-label="Courbe de progression">${marks}<polyline points="${keys.map(k => `${X(k).toFixed(1)},${Y(data[k]).toFixed(1)}`).join(' ')}" fill="none" stroke="#ff5a4e" stroke-width="2.5"/>${keys.map(k => `<circle cx="${X(k)}" cy="${Y(data[k])}" r="3" fill="#ff5a4e"/>`).join('')}<text x="20" y="123" fill="#8b9bab" font-size="10">${shortDate(from)}</text><text x="300" y="123" fill="#8b9bab" font-size="10" text-anchor="end">${shortDate(to)}</text></svg>`;
+  return `<svg viewBox="0 0 320 125" width="100%" role="img" aria-label="Courbe de progression">${marks}<polyline points="${keys.map(k => `${X(k).toFixed(1)},${Y(data[k]).toFixed(1)}`).join(' ')}" fill="none" stroke="#ff5a4e" stroke-width="2.5"/>${keys.map(k => `<circle cx="${X(k)}" cy="${Y(data[k])}" r="${k === sel ? 5 : 3}" fill="#ff5a4e"/>`).join('')}${keys.map(k => `<circle cx="${X(k)}" cy="${Y(data[k])}" r="10" fill="transparent" data-a="chart-pt" data-wk="${k}" tabindex="0" role="button" aria-label="Semaine du ${shortDate(k)}, ${fmt(data[k])} kg"/>`).join('')}<text x="20" y="123" fill="#8b9bab" font-size="10">${shortDate(from)}</text><text x="300" y="123" fill="#8b9bab" font-size="10" text-anchor="end">${shortDate(to)}</text></svg>${chartDetail(exId, sel, data[sel])}`;
 }
 
 // Séries faites par muscle sur la période (en semaines), comparées au volume prévu par le programme
@@ -597,7 +617,7 @@ function render() {
   applyNext();
   const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : { dash: viewDash, work: viewWork, stats: viewStats, prof: viewProf }[ui.tab]();
   $('#view').innerHTML = v;
-  document.querySelectorAll('nav button').forEach(b => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.body.classList.toggle('focus', ui.blocked || !db.profile || (ui.tab === 'work' && !!ui.focus));
   tick(); keepAwake();
 }
@@ -612,6 +632,7 @@ document.addEventListener('click', ev => {
   else if (a === 'open-session' || a === 'pick') { ui.sid = t.dataset.sid; ui.open = null; ui.focus = false; ui.tab = 'work'; window.scrollTo(0, 0); render(); }
   else if (a === 'focus-ex' || a === 'start') { if (t.dataset.ex) ui.open = t.dataset.ex; ui.focus = true; window.scrollTo(0, 0); render(); }
   else if (a === 'back') { ui.focus = false; render(); }
+  else if (a === 'chart-pt') { ui.chartWk = t.dataset.wk; render(); }
   else if (a === 'muscle') { ui.muscle = ui.muscle === t.dataset.m ? null : t.dataset.m; render(); }
   else if (a === 'period') { ui.period = t.dataset.p === 'all' ? 'all' : +t.dataset.p; render(); }
   else if (a === 'next-set') {
@@ -651,7 +672,10 @@ document.addEventListener('click', ev => {
   }
   else if (a === 'zone-tag') {
     const f = ui.zone, tag = t.dataset.tag;
-    f.tags = f.tags.includes(tag) ? f.tags.filter(x => x !== tag) : [...f.tags, tag]; render();
+    f.tags = f.tags.includes(tag) ? f.tags.filter(x => x !== tag) : [...f.tags, tag];
+    // Sans redessiner la page : le défilement reste en place
+    const on = f.tags.includes(tag);
+    t.classList.toggle('on-sel', on); t.setAttribute('aria-pressed', on); t.textContent = (on ? '✓ ' : '') + TAGS[tag];
   }
   else if (a === 'zone-add') {
     const f = ui.zone;
@@ -753,6 +777,9 @@ document.addEventListener('input', ev => {
       const e = sessionState().exs.find(v => v.id === i.dataset.ex), kg = x.kg ?? hintFor(e, ui.sid).kg;
       document.querySelectorAll('[data-wpct]').forEach(c => { c.innerHTML = warmLoad(e, kg, +c.dataset.wpct); });
     }
+  } else if (i.dataset.note) {
+    if (i.value.trim()) db.notes[i.dataset.note] = i.value.slice(0, 300); else delete db.notes[i.dataset.note];
+    save();
   } else if ('zl' in i.dataset) ui.zone.label = i.value;
   else if (i.dataset.s) draft('s')[i.dataset.s] = i.value;
   else if (i.dataset.p) draft('p')[i.dataset.p] = i.value;
@@ -761,6 +788,7 @@ document.addEventListener('input', ev => {
 
 // Accueil : Entrée dans un champ = Suivant
 document.addEventListener('keydown', ev => {
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ev.target.dataset.a === 'chart-pt') { ev.preventDefault(); ev.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
   if (ev.key === 'Enter' && ev.target.dataset.s && $('[data-a=setup-next]')) { ev.preventDefault(); $('[data-a=setup-next]').click(); }
 });
 
@@ -788,7 +816,7 @@ document.addEventListener('change', ev => {
       d.querySelector('[data-gn]').textContent = n ? n + ' refusé' + (n > 1 ? 's' : '') : '';
     }
   }
-  if (i.dataset.in === 'chart') { ui.chartEx = i.value; render(); }
+  if (i.dataset.in === 'chart') { ui.chartEx = i.value; ui.chartWk = null; render(); }
   if (i.id === 'importFile' && i.files[0]) {
     i.files[0].text().then(txt => {
       const d = migrate(JSON.parse(txt), DEFAULT_PROGRAM, today());
@@ -803,6 +831,7 @@ document.addEventListener('change', ev => {
       let p;
       try { p = JSON.parse(txt); } catch { ui.progErr = ['Le fichier n\'est pas un JSON valide (virgule ou guillemet manquant ?).']; return render(); }
       const errs = validateProgram(p);
+      if (!errs.length) errs.push(...programTooLong(p));
       if (errs.length) { ui.progErr = errs; return render(); }
       if (Object.keys(db.logs).length && !confirm('Remplacer le programme ? Tes séances déjà enregistrées sont conservées, mais elles peuvent ne plus correspondre aux nouvelles séances.')) return;
       useProgram(p);

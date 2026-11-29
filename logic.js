@@ -603,6 +603,26 @@ function cleanMorpho(m) {
   return out;
 }
 
+// Programme importé (fichier) : textes trop longs refusés. Jamais dans migrate() : un programme déjà enregistré resterait illisible.
+// À appeler sur un programme déjà validé par validateProgram().
+function programTooLong(p) {
+  const err = [], max = (o, k, n, w) => { if (typeof o[k] === 'string' && o[k].length > n) err.push(`${w} : "${k}" fait plus de ${n} caractères.`); };
+  max(p, 'name', 80, 'Programme');
+  p.sessions.forEach((s, i) => {
+    const where = `Séance ${i + 1}`;
+    max(s, 'name', 80, where); max(s, 'focus', 120, where);
+    s.ex.forEach((e, j) => { const w = `${where}, exercice ${j + 1}`; max(e, 'n', 80, w); max(e, 'note', 1000, w); max(e, 'tempo', 20, w); });
+  });
+  return err;
+}
+
+// Notes perso par exercice : { id: texte }, 300 caractères au plus, notes vides retirées
+function cleanNotes(n) {
+  const out = {};
+  for (const [id, t] of Object.entries(isObj(n) ? n : {})) if (isId(id) && typeof t === 'string' && t.trim()) out[id] = t.slice(0, 300);
+  return out;
+}
+
 // Met des données enregistrées (ou une sauvegarde) au format actuel sans perdre de séance. null si ce n'est pas une sauvegarde.
 // v1 : séances rangées par numéro de semaine ("3|lundi"), mélangées après un décalage. v2 : par lundi ("2026-12-07|lundi").
 function migrate(d, defaultProgram, today) {
@@ -654,7 +674,7 @@ function migrate(d, defaultProgram, today) {
   const prev = isObj(d.prev) && !validateProgram(d.prev.program).length ? { program: undated(d.prev.program), start: isDate(d.prev.start) ? d.prev.start : null } : null;
   // Programme en attente de sa date de début
   const next = profile && d.next && !validateProgram(d.next).length ? undated(d.next) : null;
-  return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next };
+  return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

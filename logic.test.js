@@ -635,6 +635,23 @@ assert.ok(L.checkWeight('29').error && L.checkWeight('301').error && L.checkWeig
 assert.strictEqual(L.normName('  ÉLodie '), 'elodie');
 assert.strictEqual(L.NAME_HASHES.length, 3);
 const sha = s => require('crypto').createHash('sha256').update(s).digest('hex');
+// Séance vide : un exercice dont toutes les séries sont « bonus » tombe à 0 en fatigue 2 (l'écran Workout doit le supporter)
+assert.strictEqual(L.setsFor(3, { s: 2, bonus: 2 }, 2), 0, 'bonus = s : 0 série en fatigue 2');
+// Programme importé : textes trop longs refusés, programme par défaut accepté
+assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans les longueurs');
+{
+  const long = clone(DEF); long.name = 'x'.repeat(81); long.sessions[0].ex[0].note = 'y'.repeat(1001); long.sessions[0].ex[0].tempo = 'z'.repeat(21);
+  assert.strictEqual(L.programTooLong(long).length, 3, 'nom, note et tempo trop longs signalés');
+  assert.deepStrictEqual(L.validateProgram(long), [], 'migrate() garde un programme enregistré trop long');
+}
+// Notes perso : gardées par migrate(), coupées à 300 caractères, clés invalides et notes vides retirées
+{
+  const m = L.migrate({ v: 2, logs: {}, notes: { decline: 'Banc cran 3', hack: 'a'.repeat(400), '<b>': 'x', vide: '  ', n: 5 } }, DEF);
+  assert.deepStrictEqual(Object.keys(m.notes), ['decline', 'hack']);
+  assert.strictEqual(m.notes.hack.length, 300);
+  assert.deepStrictEqual(L.migrate({ v: 2, logs: {} }, DEF).notes, {}, 'ancienne sauvegarde sans notes');
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);
