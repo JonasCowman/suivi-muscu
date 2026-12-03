@@ -808,11 +808,11 @@ function dailyTargets(base, { isTraining, goal, sessions, light }) {
 }
 
 // Recherche par nom ou marque, sans accents ni majuscules ; code-barres exact aussi.
-// Ordre : code exact, début du texte, début d'un mot, puis le reste.
-function searchFoods(foods, q, max = 8) {
-  const w = normName(q);
+// Ordre : code exact, début du texte, début d'un mot, texte entier ailleurs, puis chaque mot tapé présent (« riz cuit » → « Riz blanc, cuit »).
+function searchFoods(foods, q, max = 20) {
+  const w = normName(q), words = w.split(/\s+/);
   if (!w) return [];
-  const rank = f => { const t = normName(f.name + ' ' + (f.brand || '')); return f.id === q.trim() ? 0 : t.startsWith(w) ? 1 : (' ' + t).includes(' ' + w) ? 2 : t.includes(w) ? 3 : 9; };
+  const rank = f => { const t = normName(f.name + ' ' + (f.brand || '')); return f.id === q.trim() ? 0 : t.startsWith(w) ? 1 : (' ' + t).includes(' ' + w) ? 2 : t.includes(w) ? 3 : words.every(x => t.includes(x)) ? 4 : 9; };
   return Object.values(foods).map(f => [rank(f), f]).filter(([r]) => r < 9).sort((a, b) => a[0] - b[0]).slice(0, max).map(([, f]) => f);
 }
 

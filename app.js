@@ -471,7 +471,7 @@ function viewFoodAdd() {
   h += `<button style="width:100%;min-height:44px;margin-top:10px" data-a="food-new">+ Aliment manuel</button>`;
   if (n.adding && !n.recipe) h += `<button style="width:100%;min-height:44px;margin-top:8px" data-a="recipe-new">+ Nouvelle recette</button>`;
   // Mention exigée par la licence CC-BY de la table
-  h += `<div class="mut" style="margin-top:10px">Aliments « Ciqual » : table Ciqual 2025 de l'Anses, licence CC-BY 4.0.</div>`;
+  h += `<div class="mut" style="margin-top:10px">Aliments « Ciqual » : table Ciqual 2025 de l'Anses, licence CC-BY 4.0. Adaptée : valeurs arrondies, traces comptées 0, aliments incomplets retirés.</div>`;
   return h;
 }
 
