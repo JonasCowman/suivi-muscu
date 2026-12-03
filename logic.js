@@ -630,8 +630,10 @@ function cleanNotes(n) {
 }
 
 // ---------- Nutrition ----------
-// Aliments de base : vide en attendant les valeurs de la table Ciqual (Anses), validées par l'utilisateur. Même format que cleanFood().
-const BASE_FOODS = {};
+// Aliments de base : table Ciqual 2025 (Anses, CC-BY 4.0) de ciqual.js, chargé avant ce fichier. Même format que cleanFood().
+// Identifiant ciqual_<code Ciqual>, jamais changé : le journal et les recettes s'y réfèrent.
+const ciqualFoods = rows => Object.fromEntries(rows.map(([code, name, kcal, p, c, f]) => ['ciqual_' + code, { id: 'ciqual_' + code, name, kcal, p, c, f }]));
+const BASE_FOODS = ciqualFoods(typeof CIQUAL !== 'undefined' ? CIQUAL : require('./ciqual.js'));
 const MEALS = { matin: 'Petit déjeuner', midi: 'Déjeuner', soir: 'Dîner', collation: 'Collation' };
 // Part de la cible du jour par repas, en % : défaut choisi par l'utilisateur (29/11/2026), modifiable dans Objectifs
 const MEAL_SPLIT = { matin: 30, midi: 35, soir: 25, collation: 10 };

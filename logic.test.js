@@ -667,6 +667,18 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.strictEqual(L.cleanFood({ ...food, kcal: '350,4' }).kcal, 350, 'nombre en texte avec virgule accepté');
   assert.deepStrictEqual(L.cleanFoods({ m1: food, bad: { name: 'x' }, '<b>': food }), { m1: food });
 
+  // Table Ciqual 2025 (règles de l'utilisateur, 03/12/2026) : chaque aliment passe cleanFood() tel quel (bornes, arrondis, nom ≤ 80),
+  // clé = id = ciqual_<code> ; 161 aliments avec une valeur « - » laissés de côté
+  const base = Object.entries(L.BASE_FOODS);
+  assert.strictEqual(base.length, 3323, 'aliments Ciqual gardés');
+  for (const [k, f] of base) {
+    assert.ok(k === f.id && /^ciqual_\d+$/.test(k), k + ' : identifiant ciqual_<code>');
+    assert.deepStrictEqual(L.cleanFood(f), f, k + ' modifié par cleanFood()');
+  }
+  // Ligne recopiée du fichier source : kcal UE 1169/2011, protéines N x 6,25 ; « traces » de glucides → 0
+  assert.deepStrictEqual(L.BASE_FOODS.ciqual_17270, { id: 'ciqual_17270', name: "Huile d'olive vierge extra", kcal: 899, p: 0.3, c: 0, f: 99.9 });
+  assert.strictEqual(L.searchFoods({ m9: { ...food, id: 'm9', name: 'Riz maison' }, ...L.BASE_FOODS }, 'riz')[0].id, 'm9', 'aliment du téléphone avant la table');
+
   // Journal : total, repas, sous-totaux
   const e = (meal, kcal, p) => ({ id: 'e' + kcal, foodId: 'm1', name: 'Aliment test', grams: 100, meal, kcal, p, c: 1, f: 1 });
   const day = L.dayNutrition([e('matin', 300, 10.05), e('matin', 200, 5), e('soir', 450, 30)]);

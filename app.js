@@ -332,7 +332,8 @@ setInterval(tick, 500);
 
 // ---------- Nutrition ----------
 // Journal alimentaire, rangé par date. Aliments : base intégrée + aliments du téléphone (scannés ou créés à la main).
-const allFoods = () => ({ ...BASE_FOODS, ...db.foods });
+// Aliments du téléphone en premier (ordre de la recherche à égalité), leur version gagne sur la table
+const allFoods = () => ({ ...db.foods, ...BASE_FOODS, ...db.foods });
 const FIELD = 'width:100%;min-height:44px;font:inherit;font-size:17px;color:var(--txt);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:8px';
 const macroLine = x => `P ${fmt(x.p)} · G ${fmt(x.c)} · L ${fmt(x.f)}`;
 
@@ -469,6 +470,8 @@ function viewFoodAdd() {
   h += `<label class="mut" style="display:block;margin-top:10px" for="nq">Nom d'aliment ou code-barres</label><div class="row" style="margin-top:4px"><input type="search" id="nq" data-nq value="${esc(n.q)}" autocomplete="off" enterkeyhint="search" style="${FIELD};flex:1"><button style="min-height:44px" data-a="food-search">Rechercher</button></div><div id="nres">${nutriResults()}</div>`;
   h += `<button style="width:100%;min-height:44px;margin-top:10px" data-a="food-new">+ Aliment manuel</button>`;
   if (n.adding && !n.recipe) h += `<button style="width:100%;min-height:44px;margin-top:8px" data-a="recipe-new">+ Nouvelle recette</button>`;
+  // Mention exigée par la licence CC-BY de la table
+  h += `<div class="mut" style="margin-top:10px">Aliments « Ciqual » : table Ciqual 2025 de l'Anses, licence CC-BY 4.0.</div>`;
   return h;
 }
 
@@ -477,7 +480,7 @@ function viewFoodAdd() {
 function nutriResults() {
   const n = ui.nutri, q = n.q.trim(), list = searchFoods(allFoods(), q);
   const item = (f, attrs, badge) => `<button style="width:100%;min-height:44px;margin-top:6px;text-align:left" ${attrs}>${esc(f.name)}${f.brand ? ` <span class="mut">${esc(f.brand)}</span>` : ''}<br><span class="mut">${f.kcal} kcal / 100 g</span> ${badge}</button>`;
-  let h = list.map(f => item(f, `data-a="food-pick" data-id="${f.id}"`, f.recipe ? '<span class="tag c">Recette</span>' : '<span class="tag ok">En mémoire</span>')).join('');
+  let h = list.map(f => item(f, `data-a="food-pick" data-id="${f.id}"`, f.recipe ? '<span class="tag c">Recette</span>' : db.foods[f.id] ? '<span class="tag ok">En mémoire</span>' : '<span class="tag">Ciqual</span>')).join('');
   if (n.remote) h += n.remote.filter(f => !allFoods()[f.id]).map(f => item(f, `data-a="food-pick-off" data-id="${f.id}"`, '<span class="tag">Open Food Facts</span>')).join('');
   if (n.searchMsg) h += `<div class="mut" role="status" style="margin-top:6px">${esc(n.searchMsg)}</div>`;
   if (n.seed && n.seed.name) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:6px" data-a="food-new">Créer « ${esc(n.seed.name)} » manuellement</button>`;
