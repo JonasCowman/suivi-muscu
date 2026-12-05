@@ -378,11 +378,11 @@ function viewNutri() {
   const left = g.kcal ? g.kcal - t.kcal : null, L = Math.PI * 80, pct = g.kcal ? Math.min(1, t.kcal / g.kcal) : 0;
   const seance = !cyc ? '—' : day.training && !day.light ? `+${g.delta} kcal` : `Repos · ${g.delta} kcal`;
   h += `<div class="card"><div class="arcrow"><div class="side"><b>${t.kcal}</b><span>Mangées</span></div><div class="arc"><svg viewBox="0 0 200 110" aria-hidden="true"><path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#2e323c" stroke-width="12" stroke-linecap="round"/><path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="${left !== null && left < 0 ? 'var(--danger)' : 'var(--acc)'}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${L.toFixed(1)}" stroke-dashoffset="${(L * (1 - pct)).toFixed(1)}"/></svg><div class="arcv" role="img" aria-label="${left === null ? `${t.kcal} kcal mangées, pas de cible` : left >= 0 ? `${left} kcal restantes sur ${g.kcal}` : `${-left} kcal de trop sur ${g.kcal}`}"><b${left !== null && left < 0 ? ' style="color:var(--danger)"' : ''}>${left === null ? '—' : Math.abs(left)}</b><span>${left === null ? 'pas de cible' : left >= 0 ? 'Restantes' : 'En trop'}</span></div></div><div class="side"><b style="font-size:15px">${seance}</b><span>Séance</span></div></div>`;
-  h += `<div class="grid3">${[['c', 'Glucides', 'var(--acc)'], ['p', 'Protéines', 'var(--ok)'], ['f', 'Lipides', 'var(--macro-f)']].map(([k, l, col]) => `<div><div class="mut">${l}</div>${hbar(t[k], g[k], col)}<div style="font-size:13px;margin-top:4px">${fmt(t[k])}${g[k] ? ` / ${g[k]}` : ''} g</div></div>`).join('')}</div></div>`;
+  h += `<div class="grid3">${[['c', 'Glucides', 'var(--acc)'], ['p', 'Protéines', 'var(--ok)'], ['f', 'Lipides', 'var(--macro-f)']].map(([k, l, col]) => `<div><div class="mut">${l}</div>${hbar(t[k], g[k], col)}<div style="font-size:14px;margin-top:4px">${fmt(t[k])}${g[k] ? ` / ${g[k]}` : ''} g</div></div>`).join('')}</div></div>`;
   // Alimentation : 4 repas, la ligne ouvre le repas, + ajoute directement à ce repas
   h += `<h2>Alimentation</h2><div class="card" style="padding:4px 14px">${Object.entries(MEALS).map(([m, l], i) => `<div class="mealrow"${i ? ' style="border-top:1px solid var(--line)"' : ''}>${mealIcon(m)}<button class="ghost mopen" data-a="meal-open" data-m="${m}"><b>${l} →</b><span class="mut">${t.meals[m].kcal}${budgets[m].kcal ? ` / ${budgets[m].kcal}` : ''} kcal</span></button><button class="madd" data-a="meal-add" data-m="${m}" aria-label="Ajouter un aliment : ${l}">+</button></div>`).join('')}</div>`;
   h += `<button style="width:100%;min-height:44px;margin-top:4px" data-a="lib-open">Mes aliments et recettes ›</button>`;
-  h += `<div class="mut" style="margin:16px 0 8px;font-size:12px">Données nutritionnelles : Open Food Facts (ODbL). Ton journal reste sur ce téléphone ; seuls le code-barres ou les mots que tu cherches partent chez Open Food Facts.</div>`;
+  h += `<div class="mut" style="margin:16px 0 8px;font-size:13px">Données nutritionnelles : Open Food Facts (ODbL). Ton journal reste sur ce téléphone ; seuls le code-barres ou les mots que tu cherches partent chez Open Food Facts.</div>`;
   return h;
 }
 
@@ -701,7 +701,7 @@ function profileFields(pr, k) {
   <div class="mut" style="margin-top:10px">Sexe (corps affiché et calcul de la masse grasse)</div>
   <div class="row" style="margin-top:6px"><button style="flex:1" class="${sx === 'h' ? 'on-sel' : ''}" data-a="pick-sex" data-k="${k}" data-v="h">Homme</button><button style="flex:1" class="${sx === 'f' ? 'on-sel' : ''}" data-a="pick-sex" data-k="${k}" data-v="f">Femme</button></div>
   <label class="mut" style="display:block;margin-top:10px">Date de début du programme<input type="date" data-${k}="start" value="${esc(pr.start || '')}"></label>
-  <div class="mut" style="font-size:12px">Les semaines vont du lundi au dimanche. Vide = ${esc(frDate(defaultStart(k)))}.</div>`;
+  <div class="mut" style="font-size:13px">Les semaines vont du lundi au dimanche. Vide = ${esc(frDate(defaultStart(k)))}.</div>`;
 }
 
 // Zones suivies au check-in (Profile). Enregistrées aussitôt, sans passer par le brouillon du profil
@@ -735,7 +735,7 @@ function viewProgramCard() {
   if (db.profile && db.prev) h += `<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="prog-prev">Revenir au programme précédent : ${esc(db.prev.program.name)}</button>`;
   if (ui.progOk) h += `<div class="banner info" style="margin:10px 0 0">${esc(ui.progOk)}</div>`;
   if (ui.progErr.length) h += `<div class="err">Programme refusé :<ul style="margin:4px 0;padding-left:18px">${ui.progErr.slice(0, 8).map(e => `<li>${esc(e)}</li>`).join('')}</ul>${ui.progErr.length > 8 ? `et ${ui.progErr.length - 8} autre(s) erreur(s).` : ''}</div>`;
-  return h + `<div class="mut" style="margin-top:8px;font-size:12px">Pour un programme écrit à la main : télécharge le modèle, modifie-le (voir FORMAT-PROGRAMME.md), puis importe-le.</div></div>`;
+  return h + `<div class="mut" style="margin-top:8px;font-size:13px">Pour un programme écrit à la main : télécharge le modèle, modifie-le (voir FORMAT-PROGRAMME.md), puis importe-le.</div></div>`;
 }
 
 // ---------- Créer un programme ----------
@@ -836,7 +836,7 @@ function viewSetup() {
     ${ui.err.imp ? `<div class="err">${esc(ui.err.imp)}</div>` : ''}`;
   else if (n === 2) h += `<h1 tabindex="-1">Comment t'appelles-tu ?</h1><label class="mut" style="display:block">Prénom<input type="text" data-s="prenom" value="${esc(s.prenom || '')}" maxlength="40" autocomplete="given-name" style="${field}"></label>${err}${next}`;
   else if (n === 3) h += `<h1 tabindex="-1">Ta taille et ton poids</h1><div class="grid2"><label class="mut">Taille (cm)<input type="number" inputmode="numeric" data-s="taille" value="${esc(s.taille || '')}" placeholder="175"></label><label class="mut">Poids (kg), facultatif<input type="number" inputmode="decimal" step="0.1" data-s="poids" value="${esc(s.poids || '')}" placeholder="70"></label></div><div class="mut" style="margin-top:8px">Le poids devient ta première mensuration.</div>${err}${next}`;
-  else if (n === 4) h += `<h1 tabindex="-1">Quand veux-tu commencer ?</h1><label class="mut" style="display:block">Date de début du programme<input type="date" data-s="start" value="${esc(s.start || '')}" style="min-height:44px"></label><div class="mut" style="font-size:12px;margin-top:6px">Les semaines vont du lundi au dimanche.</div>${err}${next}`;
+  else if (n === 4) h += `<h1 tabindex="-1">Quand veux-tu commencer ?</h1><label class="mut" style="display:block">Date de début du programme<input type="date" data-s="start" value="${esc(s.start || '')}" style="min-height:44px"></label><div class="mut" style="font-size:13px;margin-top:6px">Les semaines vont du lundi au dimanche.</div>${err}${next}`;
   else h += `<h1 tabindex="-1">Quel programme ?</h1>${viewProgramCard()}${err}<div class="bottom"><button class="primary" style="flex:1" data-a="setup-save">Commencer</button></div>`;
   return h + '</div>';
 }
