@@ -358,7 +358,7 @@ const MEAL_ICONS = {
 };
 const mealIcon = m => `<span class="micon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${MEAL_ICONS[m]}</svg></span>`;
 const hbar = (v, goal, col = 'var(--acc)') => `<div class="hbar"><div style="width:${goal ? Math.min(100, Math.round(v / goal * 100)) : 0}%;background:${col}"></div></div>`;
-const entryRow = e => `<div class="row" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><button class="ghost" style="flex:1;text-align:left;border:none;padding:6px 0;min-height:44px" data-a="entry-edit" data-id="${e.id}" aria-label="Modifier ${esc(e.name)}, ${fmt(e.grams)} g"><span style="display:block">${esc(e.name)}</span><span class="mut" style="display:block">${fmt(e.grams)} g · ${e.kcal} kcal · ${macroLine(e)} ›</span></button><button class="ghost" style="min-width:44px;min-height:44px" data-a="entry-del" data-id="${e.id}" aria-label="Retirer ${esc(e.name)}">×</button></div>`;
+const entryRow = e => `<div class="row" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><button class="ghost" style="flex:1;text-align:left;border:none;padding:6px 0;min-height:44px" data-a="entry-edit" data-id="${e.id}" aria-label="Modifier ${esc(e.name)}, ${e.quick ? 'ajout rapide' : fmt(e.grams) + ' g'}"><span style="display:block">${esc(e.name)}${e.quick ? ' <span class="tag">rapide</span>' : ''}</span><span class="mut" style="display:block">${e.quick ? '' : fmt(e.grams) + ' g · '}${e.kcal} kcal · ${macroLine(e)} ›</span></button><button class="ghost" style="min-width:44px;min-height:44px" data-a="entry-del" data-id="${e.id}" aria-label="Retirer ${esc(e.name)}">×</button></div>`;
 
 // Onglet Nutrition sur deux niveaux : la journée (résumé + 4 repas), puis un repas ; écran d'ajout réglé sur un repas
 function viewNutri() {
@@ -366,7 +366,7 @@ function viewNutri() {
   if (n.recipe) return n.recipePick ? `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="ing-back" aria-label="Retour">←</button><h1 style="margin:0">Ajouter un ingrédient</h1></div><div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : viewFoodAdd()}</div>` : viewRecipe();
   if (n.lib) return n.form ? `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="food-cancel" aria-label="Retour">←</button><h1 style="margin:0">Corriger l\'aliment</h1></div><div class="card">${viewFoodForm()}</div>` : viewLib();
   if (n.adding) return viewNutriAdd();
-  if (n.edit) return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="edit-cancel" aria-label="Retour">←</button><h1 style="margin:0">Modifier</h1></div><div class="card">${viewFoodSheet()}</div>`;
+  if (n.edit) return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="edit-cancel" aria-label="Retour">←</button><h1 style="margin:0">Modifier</h1></div><div class="card">${n.edit.quick ? viewQuick() : viewFoodSheet()}</div>`;
   if (n.mealView) return viewMeal(n.mealView);
   const { t, base, goal, day, g } = nutriDay(n.day), budgets = mealBudgets(g, db.mealSplit || MEAL_SPLIT);
   let h = `<h1>Nutrition</h1><div class="row" style="margin:6px 0 10px"><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="-1" aria-label="Jour précédent">‹</button><b style="text-align:center">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</b><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="1" aria-label="Jour suivant">›</button></div>`;
@@ -380,7 +380,7 @@ function viewNutri() {
   h += `<div class="card"><div class="arcrow"><div class="side"><b>${t.kcal}</b><span>Mangées</span></div><div class="arc"><svg viewBox="0 0 200 110" aria-hidden="true"><path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#2e323c" stroke-width="12" stroke-linecap="round"/><path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="${left !== null && left < 0 ? 'var(--danger)' : 'var(--acc)'}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${L.toFixed(1)}" stroke-dashoffset="${(L * (1 - pct)).toFixed(1)}"/></svg><div class="arcv" role="img" aria-label="${left === null ? `${t.kcal} kcal mangées, pas de cible` : left >= 0 ? `${left} kcal restantes sur ${g.kcal}` : `${-left} kcal de trop sur ${g.kcal}`}"><b${left !== null && left < 0 ? ' style="color:var(--danger)"' : ''}>${left === null ? '—' : Math.abs(left)}</b><span>${left === null ? 'pas de cible' : left >= 0 ? 'Restantes' : 'En trop'}</span></div></div><div class="side"><b style="font-size:15px">${seance}</b><span>Séance</span></div></div>`;
   h += `<div class="grid3">${[['c', 'Glucides', 'var(--acc)'], ['p', 'Protéines', 'var(--ok)'], ['f', 'Lipides', 'var(--macro-f)']].map(([k, l, col]) => `<div><div class="mut">${l}</div>${hbar(t[k], g[k], col)}<div style="font-size:14px;margin-top:4px">${fmt(t[k])}${g[k] ? ` / ${g[k]}` : ''} g</div></div>`).join('')}</div></div>`;
   // Alimentation : 4 repas, la ligne ouvre le repas, + ajoute directement à ce repas
-  h += `<h2>Alimentation</h2><div class="card" style="padding:4px 14px">${Object.entries(MEALS).map(([m, l], i) => `<div class="mealrow"${i ? ' style="border-top:1px solid var(--line)"' : ''}>${mealIcon(m)}<button class="ghost mopen" data-a="meal-open" data-m="${m}"><b>${l} →</b><span class="mut">${t.meals[m].kcal}${budgets[m].kcal ? ` / ${budgets[m].kcal}` : ''} kcal</span></button><button class="madd" data-a="meal-add" data-m="${m}" aria-label="Ajouter un aliment : ${l}">+</button></div>`).join('')}</div>`;
+  h += `<h2>Alimentation</h2><div class="card" style="padding:4px 14px">${Object.entries(MEALS).map(([m, l], i) => `<div class="mealrow"${i ? ' style="border-top:1px solid var(--line)"' : ''}>${mealIcon(m)}<button class="ghost mopen" data-a="meal-open" data-m="${m}"><b>${l} →</b><span class="mut">${t.meals[m].kcal}${budgets[m].kcal ? ` / ${budgets[m].kcal}` : ''} kcal</span></button><button class="madd" data-a="meal-add" data-m="${m}" aria-label="Ajouter : ${l}">+</button></div>`).join('')}</div>`;
   h += `<button style="width:100%;min-height:44px;margin-top:4px" data-a="lib-open">Mes aliments et recettes ›</button>`;
   h += `<div class="mut" style="margin:16px 0 8px;font-size:13px">Données nutritionnelles : Open Food Facts (ODbL). Ton journal reste sur ce téléphone ; seuls le code-barres ou les mots que tu cherches partent chez Open Food Facts.</div>`;
   return h;
@@ -401,7 +401,7 @@ function viewMeal(m) {
   h += `<div class="card q4"><div><b>${meal.kcal} kcal</b><span>Calories</span></div><div><b>${fmt(meal.c)} g</b><span>Glucides</span></div><div><b>${fmt(meal.p)} g</b><span>Protéines</span></div><div><b>${fmt(meal.f)} g</b><span>Lipides</span></div></div>`;
   h += `<h2>Valeurs nutritives</h2><div class="card">${[['kcal', 'Calories', ' kcal', 'var(--acc)'], ['c', 'Glucides', ' g', 'var(--acc)'], ['p', 'Protéines', ' g', 'var(--ok)'], ['f', 'Lipides', ' g', 'var(--macro-f)']].map(([k, l, u, col]) => `<div style="margin-bottom:10px"><div class="row"><span>${l}</span><span class="mut">${fmt(meal[k])}${bud[k] ? ` / ${bud[k]}` : ''}${u}</span></div>${hbar(meal[k], bud[k], col)}</div>`).join('')}${bud.kcal ? '' : '<div class="mut">Fixe une cible dans Objectifs pour voir le budget du repas.</div>'}</div>`;
   h += `<h2>Aliments</h2><div class="card">${meal.entries.length ? meal.entries.map(entryRow).join('') : '<div class="mut">Rien de noté dans ce repas.</div>'}</div>`;
-  h += `<div class="addbar"><button class="primary" style="width:100%;min-height:48px" data-a="meal-add" data-m="${m}">Ajouter un aliment</button></div>`;
+  h += `<div class="addbar"><button class="primary" style="width:100%;min-height:48px" data-a="meal-add" data-m="${m}">+ Ajouter</button></div>`;
   return h;
 }
 
@@ -437,7 +437,32 @@ function recipeSummary() {
 // Écran d'ajout, réglé sur un repas : recherche, scan, aliment manuel, puis fiche
 function viewNutriAdd() {
   const n = ui.nutri;
-  return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="add-back" aria-label="Retour">←</button><h1 style="margin:0">Ajouter · ${MEALS[n.adding]}</h1></div><div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : viewFoodAdd()}</div>`;
+  return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="add-back" aria-label="Retour">←</button><h1 style="margin:0">Ajouter · ${MEALS[n.adding]}</h1></div>${n.food || n.form ? '' : addTabs()}<div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : { scan: viewNoScan, recipes: viewRecipes, quick: viewQuick }[n.atab]?.() ?? viewFoodAdd()}</div>`;
+}
+
+// Onglets de l'écran d'ajout : icône + mot ; Scan ouvre la caméra, ou grisé si le navigateur ne lit pas les codes-barres
+const ADD_TABS = [['search', 'Recherche', '<circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 21 21"/>'], ['scan', 'Scan', '<path d="M3 7V4h3M18 4h3v3M21 17v3h-3M6 20H3v-3M7 8v8M10 8v8M12.5 8v8M15 8v8M17 8v8"/>'], ['recipes', 'Recettes', '<path d="M4 11h16a8 8 0 0 1-16 0ZM9 7c0-1.5 1-1.5 1-3M14 7c0-1.5 1-1.5 1-3"/>'], ['quick', 'Rapide', '<path d="M13 3 5 13.5h6L10 21l8-10.5h-6Z"/>']];
+const canScan = () => 'BarcodeDetector' in window;
+function addTabs() {
+  const cur = ui.nutri.atab || 'search';
+  return `<div class="addtabs" role="group" aria-label="Façon d'ajouter">${ADD_TABS.map(([k, l, d]) => `<button class="${k === cur ? 'on' : ''}${k === 'scan' && !canScan() ? ' off' : ''}" data-a="atab" data-t="${k}" aria-pressed="${k === cur}"><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${d}</svg>${l}</button>`).join('')}</div>`;
+}
+const viewNoScan = () => `<div class="banner info" role="status" style="margin:0">Ce navigateur ne sait pas lire les codes-barres. Tape les chiffres du code dans l'onglet Recherche.</div>`;
+
+// Recettes créées : toucher = fiche (grammes ou portions) pour l'ajouter au repas
+function viewRecipes() {
+  const list = Object.values(db.foods).filter(f => f.recipe).sort((x, y) => x.name.localeCompare(y.name, 'fr'));
+  return (list.length ? list.map(f => `<button style="width:100%;min-height:44px;margin-top:6px;text-align:left" data-a="food-pick" data-id="${f.id}">${esc(f.name)}<br><span class="mut">${f.kcal} kcal / 100 g${f.recipe.portions ? ` · ${f.recipe.portions} portion${f.recipe.portions > 1 ? 's' : ''}` : ''}</span></button>`).join('') : '<div class="mut">Aucune recette pour l\'instant.</div>')
+    + `<button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="recipe-new">+ Nouvelle recette</button>`;
+}
+
+// Ajout rapide : totaux de la portion, notés une seule fois (pas gardés dans Mes aliments) ; macro vide = 0
+function viewQuick() {
+  const n = ui.nutri, q = n.quick || {}, meal = n.edit ? n.edit.meal : n.adding, num = (k, l) => `<label class="mut" style="display:block">${l}<input type="number" inputmode="decimal" min="0" step="0.1" data-qk="${k}" value="${esc(q[k] ?? '')}"></label>`;
+  let h = `<label class="mut" style="display:block">Nom<input type="text" maxlength="80" data-qk="name" value="${esc(q.name || '')}" style="${FIELD}"></label><div style="margin-top:8px">${num('kcal', 'Calories (kcal)')}</div>`;
+  h += `<div class="grid2" style="margin-top:8px">${num('c', 'Glucides (g)')}${num('p', 'Protéines (g)')}${num('f', 'Lipides (g)')}</div>`;
+  h += `<div class="mut" style="margin-top:8px">Valeurs de ce que tu as mangé. Noté dans ce repas seulement, pas gardé dans Mes aliments.</div>`;
+  return h + `<div class="err" id="err-quick" role="alert">${esc(ui.err.quick || '')}</div><button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="quick-save">${n.edit ? 'Enregistrer' : `Ajouter · ${MEALS[meal]}`}</button>`;
 }
 
 // Jour ON / OFF : séance du jour (ou jour prévu), sauf choix à la main ; semaine allégée
@@ -461,13 +486,12 @@ function viewNutriCalc() {
 
 function viewFoodAdd() {
   const n = ui.nutri;
-  let h = `<div class="disp">Chercher un aliment</div>`;
+  let h = n.recipe ? `<div class="disp">Chercher un aliment</div>` : '';
   if (n.msg) h += `<div class="banner info" role="status" style="margin:10px 0 0">${esc(n.msg)}</div>`;
   if (n.seed && n.seed.code) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="food-new">Créer cet aliment manuellement (code ${esc(n.seed.code)})</button>`;
-  if ('BarcodeDetector' in window) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="scan">Scanner un code-barres</button>`;
+  if (n.recipe && canScan()) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="scan">Scanner un code-barres</button>`;
   h += `<label class="mut" style="display:block;margin-top:10px" for="nq">Nom d'aliment ou code-barres</label><div class="row" style="margin-top:4px"><input type="search" id="nq" data-nq value="${esc(n.q)}" autocomplete="off" enterkeyhint="search" style="${FIELD};flex:1"><button style="min-height:44px" data-a="food-search">Rechercher</button></div><div id="nres">${nutriResults()}</div>`;
   h += `<button style="width:100%;min-height:44px;margin-top:10px" data-a="food-new">+ Aliment manuel</button>`;
-  if (n.adding && !n.recipe) h += `<button style="width:100%;min-height:44px;margin-top:8px" data-a="recipe-new">+ Nouvelle recette</button>`;
   // Mention exigée par la licence CC-BY de la table
   h += `<div class="mut" style="margin-top:10px">Aliments « Ciqual » : table Ciqual 2025 de l'Anses, licence CC-BY 4.0. Adaptée : valeurs arrondies, traces comptées 0, aliments incomplets retirés.</div>`;
   return h;
@@ -476,9 +500,12 @@ function viewFoodAdd() {
 // Résultats de recherche, redessinés seuls pendant la saisie (le champ garde le clavier)
 // Aliments du téléphone pendant la frappe ; Open Food Facts seulement sur « Rechercher » ou Entrée (10 recherches par minute au plus)
 function nutriResults() {
-  const n = ui.nutri, q = n.q.trim(), list = searchFoods(allFoods(), q);
+  const n = ui.nutri, q = n.q.trim(), empty = !q && !n.remote && !n.seed, list = empty ? recentFoods(db.foodLogs, allFoods()) : searchFoods(allFoods(), q);
   const item = (f, attrs, badge) => `<button style="width:100%;min-height:44px;margin-top:6px;text-align:left" ${attrs}>${esc(f.name)}${f.brand ? ` <span class="mut">${esc(f.brand)}</span>` : ''}<br><span class="mut">${f.kcal} kcal / 100 g</span> ${badge}</button>`;
-  let h = list.map(f => item(f, `data-a="food-pick" data-id="${f.id}"`, f.recipe ? '<span class="tag c">Recette</span>' : db.foods[f.id] ? '<span class="tag ok">En mémoire</span>' : '<span class="tag">Ciqual</span>')).join('');
+  const past = empty && n.adding && !n.recipe ? pastMeals(db.foodLogs, n.day, n.adding) : [];
+  let h = past.length ? `<h2>Reprendre un repas</h2>${past.map(x => `<button style="width:100%;min-height:44px;margin-top:6px;text-align:left" data-a="meal-copy" data-d="${x.date}">${MEALS[n.adding]} ${x.date === addDays(n.day, -1) ? 'de la veille' : 'du ' + esc(frDate(x.date))}<br><span class="mut">${x.entries.length} aliment${x.entries.length > 1 ? 's' : ''} · ${x.kcal} kcal</span></button>`).join('')}` : '';
+  if (empty && list.length) h += '<h2>Récents</h2>';
+  h += list.map(f => item(f, `data-a="food-pick" data-id="${f.id}"`, f.recipe ? '<span class="tag c">Recette</span>' : db.foods[f.id] ? '<span class="tag ok">En mémoire</span>' : '<span class="tag">Ciqual</span>')).join('');
   if (n.remote) h += n.remote.filter(f => !allFoods()[f.id]).map(f => item(f, `data-a="food-pick-off" data-id="${f.id}"`, '<span class="tag">Open Food Facts</span>')).join('');
   if (n.searchMsg) h += `<div class="mut" role="status" style="margin-top:6px">${esc(n.searchMsg)}</div>`;
   if (n.seed && n.seed.name) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:6px" data-a="food-new">Créer « ${esc(n.seed.name)} » manuellement</button>`;
@@ -915,6 +942,7 @@ document.addEventListener('click', ev => {
   else if (a === 'entry-edit') {
     const n = ui.nutri, e = (db.foodLogs[n.day] || []).find(x => x.id === t.dataset.id);
     if (!e) return;
+    if (e.quick) { Object.assign(n, { edit: { id: e.id, meal: e.meal, quick: true }, quick: { ...e } }); delete ui.err.quick; window.scrollTo(0, 0); return render(); }
     Object.assign(n, { edit: { id: e.id, meal: e.meal }, food: entryFood(e, allFoods()), grams: e.grams, meal: null }); delete ui.err.grams; window.scrollTo(0, 0); render();
   }
   // Mes aliments et recettes
@@ -961,7 +989,35 @@ document.addEventListener('click', ev => {
     if (r.from === 'add' && n.adding) return openFood(food);
     window.scrollTo(0, 0); render();
   }
-  else if (a === 'edit-cancel') { Object.assign(ui.nutri, { edit: null, food: null, meal: null }); render(); }
+  else if (a === 'edit-cancel') { Object.assign(ui.nutri, { edit: null, food: null, meal: null, quick: null }); render(); }
+  else if (a === 'atab') {
+    const k = t.dataset.t;
+    if (k === 'scan' && canScan()) { ui.nutri.atab = 'search'; render(); return startScan(); }
+    stopScan(); Object.assign(ui.nutri, { atab: k, msg: '' }); delete ui.err.quick; render();
+  }
+  else if (a === 'quick-save') {
+    const n = ui.nutri, v = {};
+    document.querySelectorAll('[data-qk]').forEach(i => { v[i.dataset.qk] = i.dataset.qk === 'name' ? i.value : i.value === '' ? (i.dataset.qk === 'kcal' ? NaN : 0) : +i.value; });
+    n.quick = v;
+    const q = cleanQuick(v);
+    ui.err.quick = q ? '' : 'Indique un nom, les calories (0 à 5000) et chaque macro entre 0 et 500 g.';
+    if (!q) return showErr('quick');
+    if (n.edit) {
+      const e = (db.foodLogs[n.day] || []).find(x => x.id === n.edit.id);
+      if (e) Object.assign(e, q);
+      Object.assign(n, { edit: null, quick: null }); save(); return render();
+    }
+    const meal = n.adding, list = db.foodLogs[n.day] || (db.foodLogs[n.day] = []);
+    list.push({ id: 'e' + Date.now().toString(36), quick: true, meal, ...q });
+    Object.assign(n, { quick: null, adding: null, mealView: n.from === 'meal' ? meal : null }); save(); render(); window.scrollTo(0, 0);
+  }
+  else if (a === 'meal-copy') {
+    const n = ui.nutri, meal = n.adding, src = (db.foodLogs[t.dataset.d] || []).filter(e => e.meal === meal), stamp = Date.now().toString(36);
+    if (!src.length) return;
+    const list = db.foodLogs[n.day] || (db.foodLogs[n.day] = []);
+    src.forEach((e, i) => list.push({ ...e, id: `e${stamp}${i}`, meal }));
+    Object.assign(n, { adding: null, mealView: n.from === 'meal' ? meal : null }); save(); render(); window.scrollTo(0, 0);
+  }
   else if (a === 'entry-save') {
     const n = ui.nutri, g = +n.grams, e = (db.foodLogs[n.day] || []).find(x => x.id === n.edit.id);
     ui.err.grams = gramsOk(g) ? '' : 'Indique un poids entre 1 et 5000 g.';
@@ -969,7 +1025,7 @@ document.addEventListener('click', ev => {
     if (e) Object.assign(e, { grams: g, meal: t.dataset.meal, ...scaleMacros(n.food, g) });
     Object.assign(n, { edit: null, food: null, meal: null }); save(); render();
   }
-  else if (a === 'meal-add') { stopScan(); Object.assign(ui.nutri, { adding: t.dataset.m, meal: null, from: ui.nutri.mealView ? 'meal' : 'day', food: null, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null, goals: false }); window.scrollTo(0, 0); render(); }
+  else if (a === 'meal-add') { stopScan(); Object.assign(ui.nutri, { adding: t.dataset.m, atab: 'search', quick: null, meal: null, from: ui.nutri.mealView ? 'meal' : 'day', food: null, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null, goals: false }); delete ui.err.quick; window.scrollTo(0, 0); render(); }
   else if (a === 'add-back') { stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null }); window.scrollTo(0, 0); render(); }
   else if (a === 'nutri-goals') { stopScan(); ui.tab = 'nutri'; Object.assign(ui.nutri, { goals: true, calc: null, mealView: null, adding: null, food: null, form: null, edit: null, lib: false, recipe: null, recipePick: false }); window.scrollTo(0, 0); render(); }
   else if (a === 'train-toggle') {

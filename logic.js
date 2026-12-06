@@ -729,12 +729,19 @@ function scaleMacros(food, grams) {
 }
 
 // Journal par date : { "2026-11-29": [{ id, foodId, name, grams, meal, kcal, p, c, f }] }. Entrées fausses retirées, jours vides aussi.
+// Ajout rapide : totaux de la portion mangée, sans aliment ni grammes (choix de l'utilisateur : 0 à 5000 kcal, 0 à 500 g par macro)
+function cleanQuick(q) {
+  if (!isObj(q) || !isText(q.name) || !q.name.trim() || !inRange(q.kcal, 0, 5000) || !['p', 'c', 'f'].every(k => inRange(q[k], 0, 500))) return null;
+  return { name: q.name.trim().slice(0, 80), kcal: Math.round(q.kcal), p: r1(q.p), c: r1(q.c), f: r1(q.f) };
+}
+
 function cleanFoodLogs(logs) {
   const out = {};
   for (const [d, list] of Object.entries(isObj(logs) ? logs : {})) {
     if (!isDate(d) || !Array.isArray(list)) continue;
-    const ok = list.filter(e => isObj(e) && isId(e.id) && isId(e.foodId) && isText(e.name) && Object.hasOwn(MEALS, e.meal) && inRange(e.grams, 1, 5000) && ['kcal', 'p', 'c', 'f'].every(k => inRange(e[k], 0, 50000)))
-      .map(e => ({ id: e.id, foodId: e.foodId, name: e.name.trim().slice(0, 80), grams: e.grams, meal: e.meal, kcal: e.kcal, p: e.p, c: e.c, f: e.f }));
+    const quick = e => { const q = isObj(e) && e.quick === true && isId(e.id) && Object.hasOwn(MEALS, e.meal) ? cleanQuick(e) : null; return q && { id: e.id, quick: true, meal: e.meal, ...q }; };
+    const ok = list.map(e => (isObj(e) && e.quick === true ? quick(e) : e)).filter(e => e && (e.quick || (isObj(e) && isId(e.id) && isId(e.foodId) && isText(e.name) && Object.hasOwn(MEALS, e.meal) && inRange(e.grams, 1, 5000) && ['kcal', 'p', 'c', 'f'].every(k => inRange(e[k], 0, 50000)))))
+      .map(e => e.quick ? e : ({ id: e.id, foodId: e.foodId, name: e.name.trim().slice(0, 80), grams: e.grams, meal: e.meal, kcal: e.kcal, p: e.p, c: e.c, f: e.f }));
     if (ok.length) out[d] = ok;
   }
   return out;
@@ -756,6 +763,25 @@ function entryFood(entry, foods) {
 }
 
 // Total du jour et entrées rangées par repas
+// Récents : derniers aliments ou recettes notés, du plus récent au plus ancien, sans doublon ni aliment supprimé
+function recentFoods(logs, foods, max = 10) {
+  const out = [], seen = new Set();
+  for (const d of Object.keys(logs).sort().reverse()) for (const e of [...logs[d]].reverse()) {
+    if (e.quick || seen.has(e.foodId) || !foods[e.foodId]) continue;
+    seen.add(e.foodId); out.push(foods[e.foodId]);
+    if (out.length >= max) return out;
+  }
+  return out;
+}
+
+// Reprendre un repas : le même repas les `days` jours avant `day`, du plus proche au plus ancien
+function pastMeals(logs, day, meal, days = 7) {
+  const from = addDays(day, -days);
+  return Object.keys(logs).filter(d => d < day && d >= from).sort().reverse()
+    .map(d => ({ date: d, entries: logs[d].filter(e => e.meal === meal) })).filter(x => x.entries.length)
+    .map(x => ({ ...x, kcal: Math.round(x.entries.reduce((t, e) => t + e.kcal, 0)) }));
+}
+
 function dayNutrition(entries) {
   const sum = list => { const t = { kcal: 0, p: 0, c: 0, f: 0 }; for (const e of list) for (const k in t) t[k] += e[k]; return { kcal: Math.round(t.kcal), p: r1(t.p), c: r1(t.c), f: r1(t.f) }; };
   const meals = {};
@@ -886,4 +912,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: cleanFoodLogs(d.foodLogs), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

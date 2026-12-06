@@ -721,6 +721,31 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.deepStrictEqual(L.migrate(clone(m), DEF), m, 'migration rejouable');
   const old2 = L.migrate({ v: 2, logs: {} }, DEF);
   assert.deepStrictEqual([old2.foods, old2.foodLogs, old2.macroGoal], [{}, {}, null]);
+
+  // Ajout rapide : totaux sans aliment ni grammes, bornes 0-5000 kcal et 0-500 g ; anciennes lignes inchangées
+  const qk = { id: 'q1', quick: true, name: ' Plat resto ', meal: 'midi', kcal: 780.4, p: 35, c: 80, f: 30 };
+  assert.deepStrictEqual(L.cleanQuick(qk), { name: 'Plat resto', kcal: 780, p: 35, c: 80, f: 30 });
+  assert.strictEqual(L.cleanQuick({ ...qk, kcal: 5001 }), null, 'plus de 5000 kcal refusé');
+  assert.strictEqual(L.cleanQuick({ ...qk, f: 501 }), null, 'plus de 500 g refusé');
+  assert.strictEqual(L.cleanQuick({ ...qk, name: '  ' }), null, 'nom obligatoire');
+  assert.strictEqual(L.cleanQuick({ ...qk, p: '35' }), null, 'texte refusé');
+  const ql = L.cleanFoodLogs({ '2026-11-29': [qk, { ...qk, id: 'q2', meal: 'brunch' }, { ...qk, id: 'q3', kcal: -1 }, e('midi', 400, 20)] })['2026-11-29'];
+  assert.deepStrictEqual(ql.map(x => x.id), ['q1', 'e400'], 'ligne rapide gardée, fausses retirées, ligne normale gardée');
+  assert.deepStrictEqual(ql[0], { id: 'q1', quick: true, meal: 'midi', name: 'Plat resto', kcal: 780, p: 35, c: 80, f: 30 });
+  assert.strictEqual(L.dayNutrition(ql).meals.midi.kcal, 1180, 'ligne rapide comptée');
+  assert.deepStrictEqual(L.correctFood({ m1: food }, { '2026-11-29': ql }, { ...food, kcal: 100 }).foodLogs['2026-11-29'][0], ql[0], 'correction : ligne rapide intacte');
+
+  // Récents : du plus récent au plus ancien, sans doublon, sans ligne rapide ni aliment supprimé
+  const rf = { a: { id: 'a' }, b: { id: 'b' }, c: { id: 'c' } }, le = (id, meal = 'midi') => ({ id: 'e' + id, foodId: id, meal, kcal: 100 });
+  const rlogs = { '2026-11-28': [le('c'), le('x')], '2026-11-29': [le('a'), le('b'), { id: 'q', quick: true, meal: 'midi', kcal: 50 }, le('a')] };
+  assert.deepStrictEqual(L.recentFoods(rlogs, rf).map(f => f.id), ['a', 'b', 'c']);
+  assert.deepStrictEqual(L.recentFoods(rlogs, rf, 2).map(f => f.id), ['a', 'b']);
+  assert.deepStrictEqual(L.recentFoods({}, rf), []);
+
+  // Reprendre un repas : même repas, 7 jours avant le jour affiché, plus proche d'abord ; jour même et futur exclus
+  const pl = { '2026-11-21': [le('a')], '2026-11-22': [le('a'), le('b')], '2026-11-28': [le('c', 'soir')], '2026-11-29': [le('a')], '2026-11-30': [le('b')] };
+  assert.deepStrictEqual(L.pastMeals(pl, '2026-11-29', 'midi').map(x => [x.date, x.entries.length, x.kcal]), [['2026-11-22', 2, 200]]);
+  assert.deepStrictEqual(L.pastMeals(pl, '2026-11-29', 'soir').map(x => x.date), ['2026-11-28']);
   assert.strictEqual(L.cleanGoal({}), null);
 }
 
