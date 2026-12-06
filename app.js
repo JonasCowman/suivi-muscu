@@ -422,6 +422,7 @@ function tick() {
   }
   if (ui.hold) { const t = $('#holdT'); if (t) t.textContent = mmss(holdSec()); if (holdSec() >= 600) { stopHold(); render(); } }
   const big = $('#bigT'), left = ui.rest ? Math.max(0, Math.round((ui.rest.end - Date.now()) / 1000)) : 0;
+  if (ui.rest && restWarn(left, ui.rest.total, ui.rest.warned)) { ui.rest.warned = true; if (navigator.vibrate) navigator.vibrate(150); beep(660, [0]); }
   if (ui.rest && left === 0) { ui.rest = null; ui.restEnd = Date.now(); if (navigator.vibrate) navigator.vibrate([300, 150, 300]); beep(); }
   const over = !ui.rest && Date.now() - ui.restEnd < 15000; // "C'est reparti" reste affiché 15 s
   if (big) {
@@ -441,9 +442,9 @@ function tick() {
 // iPhone : pas de vibration, et le son ne part que s'il a été débloqué par un toucher
 let ac = null;
 function unlockAudio() { try { ac = ac || new AudioContext(); if (ac.state !== 'running') ac.resume(); } catch {} }
-function beep() {
+function beep(hz = 880, at = [0, 0.35, 0.7]) {
   if (!ac) return;
-  try { [0, 0.35, 0.7].forEach(d => { const o = ac.createOscillator(); o.frequency.value = 880; o.connect(ac.destination); o.start(ac.currentTime + d); o.stop(ac.currentTime + d + 0.2); }); } catch {}
+  try { at.forEach(d => { const o = ac.createOscillator(); o.frequency.value = hz; o.connect(ac.destination); o.start(ac.currentTime + d); o.stop(ac.currentTime + d + 0.2); }); } catch {}
 }
 // Écran allumé sur la page séance : écran verrouillé, le téléphone met l'appli en pause et l'alerte ne part pas
 let lock = null, lockBusy = false;
@@ -1377,7 +1378,7 @@ document.addEventListener('click', ev => {
   else if (a === 'set') toggleSet(t.dataset.ex, +t.dataset.i);
   else if (a === 'hold') { if (ui.hold && ui.hold.ex === t.dataset.ex && ui.hold.i === +t.dataset.i) { const r = stopHold(); render(); sayHold(`Chronomètre arrêté : ${r.sec} secondes`); } else startHold(t.dataset.ex, +t.dataset.i); }
   else if (a === 'finish') { const l = logFor(key, ui.sid); l.done = !l.done; l.date = today(); save(); if (l.done && allAnswered(l)) return celebrate(l); render(); if (l.done) window.scrollTo(0, 0); }
-  else if (a === 'rest-add' && ui.rest) { ui.rest.end += 30000; ui.rest.total += 30; tick(); }
+  else if (a === 'rest-add' && ui.rest) { ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; tick(); }
   else if (a === 'rest-skip') { ui.rest = null; tick(); }
   else if (a === 'peek') { ui.peek = t.dataset.v === '1'; render(); window.scrollTo(0, 0); }
   else if (a === 'go-fatigue') { ui.tab = 'stats'; render(); $('#fatigue').scrollIntoView(); }

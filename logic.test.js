@@ -1066,6 +1066,12 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
   assert.strictEqual(L.ssNoRest(true, 0, 3, [{ done: true }]), false, 'validation hors ordre : B puis A, le repos part');
   assert.strictEqual(L.ssNoRest(true, 2, 2, [{ done: true }, { done: true }]), false, 'B sans 3e série');
   assert.strictEqual(L.ssNoRest(false, 0, 3, []), false, 'après B : repos');
+  // Alerte des 10 s du repos
+  assert.strictEqual(L.restWarn(10, 90, false), true);
+  assert.strictEqual(L.restWarn(11, 90, false), false);
+  assert.strictEqual(L.restWarn(8, 90, true), false, 'une seule fois');
+  assert.strictEqual(L.restWarn(0, 90, false), false, 'pas en même temps que la fin');
+  assert.strictEqual(L.restWarn(10, 10, false), false, "repos de 10 s : pas d'alerte");
   // Remplacement : la variante garde le superset (cette séance et toujours)
   L.setProgram(sp);
   const day = L.sessionEx(L.getProgram().sessions[0], { ex: {}, swap: { chestpress: 'dchalteres' } }, LIB);
