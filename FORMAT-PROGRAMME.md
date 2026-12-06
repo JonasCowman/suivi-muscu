@@ -68,6 +68,7 @@ Ils doivent couvrir toutes les semaines, de 1 à `weeks`, sans trou ni chevauche
 | `n` | Nom de l'exercice |
 | `s` | Nombre de séries (1 à 10) |
 | `r` | Fourchette de reps `[min, max]` (1 à 100), ou de secondes avec `unit` (1 à 600) |
+| `pair` | Facultatif. `true` = superset avec l'exercice suivant : les deux sur la même page, séries alternées (A1, B1, A2…), sans repos entre les deux, repos de l'exercice suivant après lui. Jamais sur le dernier exercice ni sur deux exercices de suite (2 exercices par superset) |
 | `unit` | Facultatif. `"s"` = exercice en durée (gainage) : secondes au lieu de reps, chronomètre sur chaque série, sans charge, RIR, échauffement ni courbe de charge. L'objectif suit la même règle que les reps (+1 s au total par séance, jusqu'au haut de la fourchette) |
 | `rest` | Repos en secondes |
 | `big` | Gros mouvement : sa fourchette suit `bigR` du mésocycle |

@@ -65,6 +65,8 @@ function validateProgram(p) {
         if (e.bonus !== undefined && !isInt(e.bonus, 1, (e.s || 1))) err.push(`${w} : "bonus" doit être inférieur ou égal à "s".`);
         if (e.extra !== undefined && !(isObj(e.extra) && isInt(e.extra.from, 1, 104) && isInt(e.extra.to, e.extra.from, 104) && isInt(e.extra.s, 1, 5))) err.push(`${w} : "extra" = { "from": semaine, "to": semaine, "s": séries en plus (1 à 5) }.`);
         for (const [k, list] of [['joints', JOINTS], ['patterns', PATTERNS]]) if (e[k] !== undefined && !(Array.isArray(e[k]) && e[k].every(x => Object.hasOwn(list, x)))) err.push(`${w} : "${k}" = liste parmi ${Object.keys(list).join(', ')}.`);
+        // Superset : pair = lié à l'exercice suivant ; jamais sur le dernier, jamais deux de suite (2 exercices au plus)
+        if (e.pair !== undefined && (e.pair !== true || j === s.ex.length - 1 || (s.ex[j + 1] || {}).pair === true)) err.push(`${w} : "pair" = true lie l'exercice au suivant (superset de 2), jamais sur le dernier ni sur deux exercices de suite.`);
         if (e.cat !== undefined && e.cat !== 'postural') err.push(`${w} : "cat" = "postural" ou supprime le champ.`);
         if (e.inc !== undefined && !(typeof e.inc === 'number' && e.inc > 0 && e.inc <= 20)) err.push(`${w} : "inc" = hausse de charge en kg (plus de 0, 20 maximum).`);
         if (!isObj(e.muscles) || !Object.keys(e.muscles).length) err.push(`${w} : "muscles" manquant.`);
@@ -454,6 +456,7 @@ function swapEx(orig, c, tags = []) {
   if (!c.reps) { x.r = orig.r; if (orig.ranges) x.ranges = JSON.parse(JSON.stringify(orig.ranges)); }
   if (orig.extra) x.extra = { ...orig.extra };
   if (orig.bonus) x.bonus = orig.bonus;
+  if (orig.pair) x.pair = true;
   return x;
 }
 
@@ -470,6 +473,29 @@ function setSwap(log, origId, id) {
   if (id && id !== origId) sw[origId] = id; else delete sw[origId];
   if (Object.keys(sw).length) log.swap = sw; else delete log.swap;
 }
+
+// ---------- Supersets ----------
+// Pages de la séance : A (pair: true) et l'exercice suivant B sur une page ; A ou B à 0 série cette semaine : pages normales.
+// exs = exercices du jour dans l'ordre du programme (sessionEx), n(e) = séries prévues
+function pagesOf(exs, n) {
+  const out = [];
+  for (let i = 0; i < exs.length; i++) {
+    const a = exs[i], b = exs[i + 1];
+    if (a.pair && b && n(a) > 0 && n(b) > 0) { out.push([a, b]); i++; }
+    else if (n(a) > 0) out.push([a]);
+  }
+  return out;
+}
+
+// Ordre des séries d'un superset : A1, B1, A2, B2… puis l'exercice qui a le plus de séries continue seul. [indice de l'exercice, série]
+function ssOrder(nA, nB) {
+  const out = [];
+  for (let i = 0; i < Math.max(nA, nB); i++) { if (i < nA) out.push([0, i]); if (i < nB) out.push([1, i]); }
+  return out;
+}
+
+// Pas de repos après la série i de A tant que la même série de B reste à faire (sans pause, choix de l'utilisateur)
+const ssNoRest = (isA, i, nB, bSets) => isA && i < nB && !((bSets || [])[i] || {}).done;
 
 // Remplacements du jour : { id d'origine : id de la variante }, jamais un exercice par lui-même
 function cleanSwap(v) {
@@ -1061,4 +1087,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, pagesOf, ssOrder, ssNoRest, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

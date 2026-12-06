@@ -147,11 +147,12 @@ function sessionState() {
   const sid = ui.sid || (ui.sid = defaultSid());
   const s = P.sessions.find(x => x.id === sid);
   const log = logFor(key, sid);
-  const exs = exsOf(s, log).filter(e => plannedSets(key, e) > 0);
+  // Pages : un exercice, ou un superset de deux (pagesOf). exs = exercices du jour à au moins une série, dans l'ordre
+  const pages = pagesOf(exsOf(s, log), e => plannedSets(key, e)), exs = pages.flat();
   let total = 0, done = 0;
   for (const e of exs) { const n = plannedSets(key, e); total += n; done += doneSets((log.ex[e.id] || []).slice(0, n)).length; }
   if (!ui.open || !exs.some(e => e.id === ui.open)) ui.open = (exs.find(e => doneSets(log.ex[e.id]).length < plannedSets(key, e)) || exs[0])?.id ?? null;
-  return { key, w, f: prevFatigue(key), sid, s, log, exs, pct: total ? Math.round(done / total * 100) : 0 };
+  return { key, w, f: prevFatigue(key), sid, s, log, exs, pages, pct: total ? Math.round(done / total * 100) : 0 };
 }
 
 const mmss = sec => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
@@ -172,7 +173,7 @@ function viewJoints(log) {
 // Vue d'ensemble de la séance : un exercice par ligne, on touche pour ouvrir la page séance
 function viewWork() {
   if (ui.focus) return viewFocus();
-  const { key, w, f, sid, s, log, exs, pct } = sessionState();
+  const { key, w, f, sid, s, log, exs, pages, pct } = sessionState();
   let h = `<div class="chips">${P.sessions.map(x => `<button class="${x.id === sid ? 'on' : ''}" data-a="pick" data-sid="${x.id}">${esc(x.name.split(' — ')[0])}${sessionDone(key, x.id) ? ' ✓' : ''}</button>`).join('')}</div>`;
   h += `<h1>${esc(s.name)}</h1><div class="row mut" style="margin:4px 0 6px"><span>Semaine ${w} · ${esc(mesoOf(w).name)}</span><span id="elapsed">${log.start ? '' : 'Pas commencée'}</span></div>`;
   h += `<div class="bar" style="margin-bottom:14px"><div style="width:${pct}%"></div></div>`;
@@ -181,70 +182,106 @@ function viewWork() {
   if (f === 2 && !mesoOf(w).deload) h += `<div class="banner mid">Séries bonus retirées et RIR 2 cette semaine (bilan fatigue : 2 signaux).</div>`;
   if (f >= 3 && !mesoOf(w).deload) h += `<div class="banner high">Semaine allégée anticipée, RIR ${esc(P.rirLight || '3-4')} (bilan fatigue : ${f} signaux).</div>`;
   if (!log.done) h += `<button class="primary" style="width:100%;margin-bottom:12px" data-a="start">${log.start ? 'Reprendre la séance' : 'Démarrer la séance'}</button>`;
-  for (const e of exs) {
-    const n = plannedSets(key, e), r = rangeFor(w, e);
-    const nDone = doneSets((log.ex[e.id] || []).slice(0, n)).length;
-    h += `<div class="card row" data-a="focus-ex" data-ex="${e.id}" style="cursor:pointer"><span class="dot ${nDone >= n ? 'done' : ''}"></span><div style="flex:1">${esc(e.n)}</div><span class="mut">${nDone}/${n} · ${n} x ${r[0]}-${r[1]}${e.unit === 's' ? ' s' : ''}</span></div>`;
-  }
+  const line = (e, cls, tag) => {
+    const n = plannedSets(key, e), r = rangeFor(w, e), nDone = doneSets((log.ex[e.id] || []).slice(0, n)).length;
+    return `<div class="${cls} row" data-a="focus-ex" data-ex="${e.id}" style="cursor:pointer"><span class="dot ${nDone >= n ? 'done' : ''}"></span>${tag ? `<span class="ssb ssb-${tag.toLowerCase()}" aria-hidden="true">${tag}</span>` : ''}<div style="flex:1">${esc(e.n)}</div><span class="mut">${nDone}/${n} · ${n} x ${r[0]}-${r[1]}${e.unit === 's' ? ' s' : ''}</span></div>`;
+  };
+  for (const pg of pages) h += pg.length === 2 ? `<div class="card ssbox" role="group" aria-label="Superset : ${esc(pg[0].n)} et ${esc(pg[1].n)}"><div class="sslab">Superset</div>${line(pg[0], 'ssline', 'A')}${line(pg[1], 'ssline', 'B')}</div>` : line(pg[0], 'card');
   h += `<button class="${log.done ? '' : 'ghost'}" style="width:100%;margin-top:8px" data-a="finish">${log.done ? 'Séance terminée ✓' : 'Terminer la séance'}</button>`;
   return h;
 }
 
-// Page séance : un exercice à la fois, grand chrono circulaire
+// Page séance : un exercice, ou un superset (A et B, séries alternées), grand chrono circulaire
 function viewFocus() {
-  const { key, w, f, sid, s, log, exs, pct } = sessionState();
-  const idx = exs.findIndex(e => e.id === ui.open), e = exs[idx];
+  const { key, w, f, sid, s, log, exs, pages, pct } = sessionState();
+  const pi = pages.findIndex(p => p.some(e => e.id === ui.open)), page = pages[pi];
   // Séance vide (exercices à 0 série cette semaine) : rien à afficher
-  if (!e) return `<div class="banner info">Aucun exercice prévu sur cette séance cette semaine.</div><button class="ghost" style="width:100%;min-height:44px" data-a="back">‹ Retour à la séance</button>`;
-  const n = plannedSets(key, e), r = rangeFor(w, e), sets = log.ex[e.id] || [], rir = esc(rirFor(w, e, f));
-  const hint = hintFor(e, sid);
-  const cur = [...Array(n).keys()].find(i => !(sets[i] || {}).done) ?? -1;
-  let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="back" aria-label="Retour à la séance" style="padding:4px 10px;font-size:22px">‹</button><div class="disp" style="flex:1;font-weight:700;font-size:21px">${esc(s.name)}</div><span class="mut">${idx + 1} / ${exs.length}</span></div>`;
+  if (!page) return `<div class="banner info">Aucun exercice prévu sur cette séance cette semaine.</div><button class="ghost" style="width:100%;min-height:44px" data-a="back">‹ Retour à la séance</button>`;
+  const two = page.length === 2;
+  const info = page.map((e, k) => ({ e, tag: two ? 'AB'[k] : '', n: plannedSets(key, e), r: rangeFor(w, e), sets: log.ex[e.id] || [], hint: hintFor(e, sid) }));
+  const order = two ? ssOrder(info[0].n, info[1].n) : [...Array(info[0].n).keys()].map(i => [0, i]);
+  const cur = order.find(([k, i]) => !(info[k].sets[i] || {}).done);
+  let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="back" aria-label="Retour à la séance" style="padding:4px 10px;font-size:22px">‹</button><div class="disp" style="flex:1;font-weight:700;font-size:21px">${esc(s.name)}</div><span class="mut">${pi + 1} / ${pages.length}</span></div>`;
   h += `<div class="mut" id="elapsed">${log.start ? '' : 'Pas commencée'}</div><div class="bar" style="margin:6px 0 14px"><div style="width:${pct}%"></div></div>`;
-  h += `<div class="card"><div class="disp">${esc(e.n)}</div>`;
+  h += `<div class="card">`;
+  if (two) h += `<div class="sslab">Superset · enchaîne sans pause, repos après ${esc(info[1].e.n)}</div>`;
+  for (const x of info) h += exHead(x, { s, log, w, f, sid, key, two });
+  for (const x of info) h += warmTable(x, exs, log);
+  if (!two) h += info[0].e.unit === 's' ? `<div class="sethead t" aria-hidden="true"><span></span><span style="text-align:center">secondes</span><span></span><span></span><span></span></div>` : `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
+  for (const [k, i] of order) h += setRow(info[k], i, !!cur && cur[0] === k && cur[1] === i, two);
+  h += `<div id="holdsr" class="sr" aria-live="polite"></div>`;
+  for (const x of info) {
+    const st = setStats(x.sets.slice(0, x.n), x.e.unit);
+    h += `${ui.err[x.e.id] ? `<div class="err">${x.tag ? x.tag + ' · ' : ''}${esc(ui.err[x.e.id])}</div>` : ''}${x.e.unit === 's' ? '' : `<div class="exsum">${x.tag ? `<span class="ssb ssb-${x.tag.toLowerCase()}" aria-hidden="true">${x.tag}</span> ` : ''}Volume total : <b>${fmt(st.volume)} kg</b> · e1RM max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`}`;
+  }
+  // Muscles de la page : le plus fort coefficient de chaque muscle
+  const em = {};
+  for (const x of info) for (const [m, k] of Object.entries(x.e.muscles || exMuscles(x.e.id))) em[m] = Math.max(em[m] || 0, k);
+  h += `<div class="row" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><div style="display:flex;gap:4px">${bodySvg(sex(), 'front', em, null, 46)}${bodySvg(sex(), 'back', em, null, 46)}</div><div style="flex:1"><div class="mut">Muscles travaillés</div>${Object.entries(em).map(([m, k]) => `<div${k < 1 ? ' class="mut"' : ''}>${esc(MUSCLES[m])}${k < 1 ? ' (secondaire)' : ''}</div>`).join('')}</div></div></div>`;
+  const rest = info[info.length - 1].e.rest;
+  h += `<div class="timer"><button data-a="rest-skip">Passer</button><div class="ring"><svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true"><circle cx="90" cy="90" r="80" fill="none" stroke="#242730" stroke-width="10"/><circle id="bigRing" cx="90" cy="90" r="80" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" stroke-dasharray="502.7" stroke-dashoffset="0" transform="rotate(-90 90 90)"/></svg><div class="ringtxt"><b id="bigT" data-rest="${rest}">${mmss(rest)}</b><span class="mut" id="bigL">Temps de repos</span></div></div><button data-a="rest-add">+30 s</button></div>`;
+  const last = pi === pages.length - 1;
+  h += `<div class="bottom"><button data-a="next-set" style="flex:1">${cur ? 'Terminer la série' : two ? 'Superset terminé ✓' : 'Exercice terminé ✓'}</button><button class="primary" data-a="next-ex" style="flex:1">${last ? 'Terminer la séance' : 'Suivant'}</button></div>`;
+  return h;
+}
+
+// En-tête d'un exercice de la page : nom, consignes, remplacement, alertes, objectif, note perso, dernières séances.
+// Superset : badge A/B, note et dernières séances repliées (S1 reste près du haut)
+function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two }) {
+  const sec = e.unit === 's';
+  let h = `<div class="${two ? 'ssh ss-' + tag.toLowerCase() : ''}"><div class="disp">${two ? `<span class="ssb ssb-${tag.toLowerCase()}">${tag}</span> ` : ''}${esc(e.n)}</div>`;
   if (e.orig) h += `<div class="mut">Remplace « ${esc(s.ex.find(x => x.id === e.orig).n)} » pour cette séance.</div>`;
   if (e.note) h += `<div class="warnchip">⚠ ${esc(e.note)}</div>`;
   h += viewSwap(e, s, log, w);
   const al = guardOf(e, sid), names = esc(al.labels.join(', '));
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
-  const sec = e.unit === 's';
-  h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${rir}</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}<span class="tag">Repos ${mmss(e.rest)}</span></div>`;
+  h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))}</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(e.rest)}</span>`}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   const note = db.notes[e.id] || '';
-  h += `<details class="more"${note ? ' open' : ''}><summary>Note perso (réglages, banc, poulie)</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
+  h += `<details class="more"${note && !two ? ' open' : ''}><summary>Note perso${two ? '' : ' (réglages, banc, poulie)'}</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
   const lastTimes = pastTimes(db.logs, e, sid, key, Date.now()).slice(-3).reverse();
   if (lastTimes.length) h += `<details class="more"><summary>Dernières séances</summary>${lastTimes.map(t => `<div style="padding:4px 0"><span class="mut">Sem. du ${shortDate(t.key)} :</span> ${t.sets.map(x => `${sec ? `${x.reps} s` : `${fmt(x.kg)} kg × ${x.reps}`}${x.stop ? ' (arrêt)' : isRir(x.rir) ? ` RIR ${x.rir === 5 ? '5+' : x.rir}` : ''}`).join(' · ')}</div>`).join('')}</details>`;
-  const warm = warmupFor(exs, idx), wDone = (log.warm || {})[e.id] || [], wKg = sets[0] && sets[0].kg != null ? sets[0].kg : hint.kg;
-  if (warm.length) {
-    h += `<table class="sets"><caption class="mut">Échauffement</caption><tr><th>Série</th><th>Reps</th><th>Charge</th><th>Repos</th><th></th></tr>`;
-    warm.forEach((x, i) => {
-      h += `<tr><td>W${i + 1}</td><td>${x.reps}</td><td data-wpct="${x.pct}">${warmLoad(e, wKg, x.pct)}</td><td>${mmss(x.rest)}</td><td><button class="check ${wDone[i] ? 'on' : ''}" data-a="warm" data-w="${i}" aria-pressed="${!!wDone[i]}" aria-label="Série d'échauffement ${i + 1} faite">${wDone[i] ? '✓' : ''}</button></td></tr>`;
-    });
-    h += `</table>`;
+  return h + `</div>`;
+}
+
+// Séries W d'un exercice de la page (superset : repérées A ou B)
+function warmTable({ e, tag, sets, hint }, exs, log) {
+  const warm = warmupFor(exs, exs.indexOf(e)), wDone = (log.warm || {})[e.id] || [], wKg = sets[0] && sets[0].kg != null ? sets[0].kg : hint.kg;
+  if (!warm.length) return '';
+  let h = `<table class="sets${tag ? ' ss-' + tag.toLowerCase() : ''}"><caption class="mut">Échauffement${tag ? ` · ${tag} ${esc(e.n)}` : ''}</caption><tr><th>Série</th><th>Reps</th><th>Charge</th><th>Repos</th><th></th></tr>`;
+  warm.forEach((x, i) => {
+    h += `<tr><td>${tag}W${i + 1}</td><td>${x.reps}</td><td data-wpct="${x.pct}">${warmLoad(e, wKg, x.pct)}</td><td>${mmss(x.rest)}</td><td><button class="check ${wDone[i] ? 'on' : ''}" data-a="warm" data-ex="${e.id}" data-w="${i}" aria-pressed="${!!wDone[i]}" aria-label="Série d'échauffement ${i + 1} faite${tag ? ', ' + esc(e.n) : ''}">${wDone[i] ? '✓' : ''}</button></td></tr>`;
+  });
+  return h + `</table>`;
+}
+
+// Une ligne de série. Superset : légende autonome au-dessus (A · S1, nom, unités), car A et B peuvent avoir des unités différentes
+function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
+  const x = sets[i] || {}, sec = e.unit === 's', who = two ? `, ${esc(e.n)}` : '';
+  let h = `<div class="set-row${sec ? ' t' : ''}${isCur ? ' cur' : ''}${two ? ' ss-' + tag.toLowerCase() : ''}">`;
+  if (two) h += `<div class="sr-cap" aria-hidden="true"><span class="ssb ssb-${tag.toLowerCase()}">${tag}</span> S${i + 1} · ${esc(e.n)} · ${sec ? 'secondes' : 'kg × reps · RIR'}</div>`;
+  h += `<div class="sr-top"><span class="sr-n">${two ? tag + (i + 1) : 'S' + (i + 1)}</span>`;
+  const ph = hint.target ? hint.target[i] : r[0] + '-' + r[1];
+  if (sec) {
+    const on = !!ui.hold && ui.hold.ex === e.id && ui.hold.i === i;
+    h += `<input type="number" inputmode="numeric" min="0" max="600" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Durée tenue en secondes, série ${i + 1}${who}">`;
+    h += `<button class="hold ${on ? 'on' : ''}" data-a="hold" data-ex="${e.id}" data-i="${i}" ${x.done ? 'disabled' : ''} aria-label="${on ? 'Arrêter' : 'Démarrer'} le chronomètre, série ${i + 1}${who}">${on ? '■' : '▶'}</button>`;
+    h += `<select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="Série arrêtée exprès, série ${i + 1}${who}"><option value=""${x.stop ? '' : ' selected'}>–</option><option value="stop"${x.stop ? ' selected' : ''}>Arrêt</option></select>`;
+    h += `<button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}${who}">${x.done ? '✓' : ''}</button></div>`;
+    if (on) h += `<div class="holdbig" aria-hidden="true" id="holdT">${mmss(holdSec())}</div>`;
+    return h + `</div>`;
   }
-  if (sec) h += timeRows(e, sets, n, cur, hint, r);
-  else h += `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
-  for (let i = 0; i < (sec ? 0 : n); i++) {
-    const x = sets[i] || {};
-    const kg = x.kg ?? sets.slice(0, i).reverse().find(p => p && p.kg != null)?.kg ?? hint.kg ?? '';
-    h += `<div class="set-row ${i === cur ? 'cur' : ''}"><div class="sr-top"><span class="sr-n">S${i + 1}</span><input type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, série ${i + 1}"><span class="x" aria-hidden="true">×</span><input type="number" inputmode="numeric" min="0" placeholder="${hint.target ? hint.target[i] : r[0] + '-' + r[1]}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}"><select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR réel, série ${i + 1}">${['', 0, 1, 2, 3, 4, 5, 'stop'].map(v => `<option value="${v}"${v === (x.stop ? 'stop' : x.rir ?? '') ? ' selected' : ''}>${v === '' ? '–' : v === 5 ? '5+' : v === 'stop' ? 'Arrêt' : v}</option>`).join('')}</select><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}">${x.done ? '✓' : ''}</button></div></div>`;
-  }
-  const st = setStats(sets.slice(0, n), e.unit);
-  h += `${ui.err[e.id] ? `<div class="err">${esc(ui.err[e.id])}</div>` : ''}${sec ? '' : `<div class="exsum">Volume total : <b>${fmt(st.volume)} kg</b> · e1RM max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`}`;
-  const em = e.muscles || exMuscles(e.id);
-  h += `<div class="row" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><div style="display:flex;gap:4px">${bodySvg(sex(), 'front', em, null, 46)}${bodySvg(sex(), 'back', em, null, 46)}</div><div style="flex:1"><div class="mut">Muscles travaillés</div>${Object.entries(em).map(([m, k]) => `<div${k < 1 ? ' class="mut"' : ''}>${esc(MUSCLES[m])}${k < 1 ? ' (secondaire)' : ''}</div>`).join('')}</div></div></div>`;
-  h += `<div class="timer"><button data-a="rest-skip">Passer</button><div class="ring"><svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true"><circle cx="90" cy="90" r="80" fill="none" stroke="#242730" stroke-width="10"/><circle id="bigRing" cx="90" cy="90" r="80" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" stroke-dasharray="502.7" stroke-dashoffset="0" transform="rotate(-90 90 90)"/></svg><div class="ringtxt"><b id="bigT" data-rest="${e.rest}">${mmss(e.rest)}</b><span class="mut" id="bigL">Temps de repos</span></div></div><button data-a="rest-add">+30 s</button></div>`;
-  const last = idx === exs.length - 1;
-  h += `<div class="bottom"><button data-a="next-set" style="flex:1">${cur === -1 ? 'Exercice terminé ✓' : 'Terminer la série'}</button><button class="primary" data-a="next-ex" style="flex:1">${last ? 'Terminer la séance' : 'Suivant'}</button></div>`;
-  return h;
+  const kg = x.kg ?? sets.slice(0, i).reverse().find(p => p && p.kg != null)?.kg ?? hint.kg ?? '';
+  h += `<input type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, série ${i + 1}${who}"><span class="x" aria-hidden="true">×</span><input type="number" inputmode="numeric" min="0" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}${who}"><select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR réel, série ${i + 1}${who}">${['', 0, 1, 2, 3, 4, 5, 'stop'].map(v => `<option value="${v}"${v === (x.stop ? 'stop' : x.rir ?? '') ? ' selected' : ''}>${v === '' ? '–' : v === 5 ? '5+' : v === 'stop' ? 'Arrêt' : v}</option>`).join('')}</select><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}${who}">${x.done ? '✓' : ''}</button></div>`;
+  return h + `</div>`;
 }
 
 // Remplacer l'exercice ouvert : remplaçants validés du catalogue, pour cette séance ou toujours.
 // Bloqué dès qu'une série de l'exercice affiché est validée (l'objectif de la séance suivante en dépend)
 function viewSwap(e, s, log, w) {
   const open = ui.swap === e.id, busy = doneSets(log.ex[e.id]).length > 0;
-  let h = `<button class="ghost swapbtn" data-a="swap-open" aria-expanded="${open}">⇄ Remplacer l'exercice</button>`;
+  let h = `<button class="ghost swapbtn" data-a="swap-open" data-ex="${e.id}" aria-expanded="${open}">⇄ Remplacer l'exercice</button>`;
   if (!open) return h;
   h += `<div class="swapbox">`;
   if (busy) return h + `<div class="mut">Une série est déjà validée : remplacement impossible pour cette séance.</div></div>`;
@@ -264,7 +301,7 @@ function viewSwap(e, s, log, w) {
 
 // Applique le remplacement choisi. log.swap reste indexé sur l'exercice d'origine du programme (A → B → C : { A: C })
 function doSwap(always) {
-  const { s, log, exs } = sessionState(), e = exs.find(x => x.id === ui.open), c = CATALOGUE.find(x => x.id === ui.swapPick);
+  const { s, log, exs } = sessionState(), e = exs.find(x => x.id === ui.swap), c = CATALOGUE.find(x => x.id === ui.swapPick);
   const origId = e && (e.orig || e.id), orig = e && s.ex.find(x => x.id === origId);
   if (!e || !c || doneSets(log.ex[e.id]).length || [...s.ex, ...exs].some(x => x.id === c.id)) return render();
   if (always) {
@@ -287,7 +324,7 @@ function doSwap(always) {
 }
 
 function undoSwap() {
-  const { log, exs } = sessionState(), e = exs.find(x => x.id === ui.open);
+  const { log, exs } = sessionState(), e = exs.find(x => x.id === ui.swap);
   if (!e || !e.orig || doneSets(log.ex[e.id]).length) return render();
   setSwap(log, e.orig, null);
   ui.open = e.orig; ui.swap = null; ui.swapPick = null;
@@ -295,21 +332,6 @@ function undoSwap() {
 }
 
 // e1RM d'une série en cours de saisie (charge et reps connues)
-
-// Séries d'un exercice en durée : secondes, chronomètre ▶ / ■, « Arrêt », validation. Pas de kg ni de RIR (choix de l'utilisateur)
-function timeRows(e, sets, n, cur, hint, r) {
-  let h = `<div class="sethead t" aria-hidden="true"><span></span><span style="text-align:center">secondes</span><span></span><span></span><span></span></div>`;
-  for (let i = 0; i < n; i++) {
-    const x = sets[i] || {}, on = !!ui.hold && ui.hold.ex === e.id && ui.hold.i === i;
-    h += `<div class="set-row t ${i === cur ? 'cur' : ''}"><div class="sr-top"><span class="sr-n">S${i + 1}</span><input type="number" inputmode="numeric" min="0" max="600" placeholder="${hint.target ? hint.target[i] : r[0] + '-' + r[1]}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Durée tenue en secondes, série ${i + 1}">`;
-    h += `<button class="hold ${on ? 'on' : ''}" data-a="hold" data-ex="${e.id}" data-i="${i}" ${x.done ? 'disabled' : ''} aria-label="${on ? 'Arrêter' : 'Démarrer'} le chronomètre, série ${i + 1}">${on ? '■' : '▶'}</button>`;
-    h += `<select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="Série arrêtée exprès, série ${i + 1}"><option value=""${x.stop ? '' : ' selected'}>–</option><option value="stop"${x.stop ? ' selected' : ''}>Arrêt</option></select>`;
-    h += `<button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}">${x.done ? '✓' : ''}</button></div>`;
-    if (on) h += `<div class="holdbig" aria-hidden="true" id="holdT">${mmss(holdSec())}</div>`;
-    h += `</div>`;
-  }
-  return h + `<div id="holdsr" class="sr" aria-live="polite"></div>`;
-}
 
 // Chronomètre de série : calculé depuis l'heure de départ (juste même appli cachée), 600 s au plus
 const holdSec = () => (ui.hold ? Math.min(600, Math.floor((Date.now() - ui.hold.start) / 1000)) : 0);
@@ -342,8 +364,9 @@ function warmLoad(e, kg, pct) {
 }
 
 // Les séries W sont rangées dans log.warm, jamais avec les vraies séries : elles ne comptent dans aucune statistique
-function toggleWarm(i) {
-  const { log, exs } = sessionState(), idx = exs.findIndex(e => e.id === ui.open), id = exs[idx].id;
+function toggleWarm(id, i) {
+  const { log, exs } = sessionState(), idx = exs.findIndex(e => e.id === id);
+  if (idx < 0) return;
   const all = log.warm || (log.warm = {}), arr = all[id] || (all[id] = []);
   while (arr.length <= i) arr.push(false);
   arr[i] = !arr[i];
@@ -379,7 +402,11 @@ function toggleSet(exId, i) {
   if (x.done) {
     if (!log.start) log.start = Date.now();
     log.light = light(key);
-    startRest(sessionState().exs.find(e => e.id === exId).rest);
+    // Superset : pas de repos après A tant que la même série de B reste à faire
+    const { pages } = sessionState(), pg = pages.find(p => p.some(e => e.id === exId)), isA = pg.length === 2 && pg[0].id === exId;
+    // Repos du superset = celui de B, même si A est validée après B ; A seule (B sans cette série) : son propre repos
+    const nB = isA ? plannedSets(key, pg[1]) : 0;
+    if (!(isA && ssNoRest(true, i, nB, log.ex[pg[1].id]))) startRest((isA && i < nB ? pg[1] : pg.find(e => e.id === exId)).rest);
   }
   save(); render();
 }
@@ -1107,10 +1134,13 @@ function applyNext() {
 // Affiche une erreur sans redessiner la page (la saisie reste en place)
 function showErr(id) { $('#err-' + id).textContent = ui.err[id]; }
 
+// Exercices de la page ouverte (un, ou les deux d'un superset)
+function curPage() { const { pages } = sessionState(); return (pages.find(p => p.some(e => e.id === ui.open)) || []).map(e => e.id); }
+
 function render() {
   applyNext();
   // Chronomètre de série oublié : arrêté (600 s au plus) dès qu'on quitte l'exercice
-  if (ui.hold && (ui.tab !== 'work' || !ui.focus || ui.open !== ui.hold.ex || ui.sid !== ui.hold.sid)) stopHold();
+  if (ui.hold && (ui.tab !== 'work' || !ui.focus || ui.sid !== ui.hold.sid || !curPage().includes(ui.hold.ex))) stopHold();
   const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : { dash: viewDash, work: viewWork, nutri: viewNutri, stats: viewStats, prof: viewProf }[ui.tab]();
   $('#view').innerHTML = v;
   document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
@@ -1326,18 +1356,21 @@ document.addEventListener('click', ev => {
   else if (a === 'muscle') { ui.muscle = ui.muscle === t.dataset.m ? null : t.dataset.m; render(); }
   else if (a === 'period') { ui.period = t.dataset.p === 'all' ? 'all' : +t.dataset.p; render(); }
   else if (a === 'next-set') {
-    const e = sessionState().exs.find(x => x.id === ui.open), sets = logFor(key, ui.sid).ex[e.id] || [], n = plannedSets(key, e);
-    const i = [...Array(n).keys()].find(k => !(sets[k] || {}).done);
-    if (i !== undefined) toggleSet(e.id, i);
+    // Prochaine série à faire de la page, dans l'ordre alterné d'un superset
+    const { pages, log } = sessionState(), pg = pages.find(p => p.some(e => e.id === ui.open)) || [];
+    const ns = pg.map(e => plannedSets(key, e)), order = pg.length === 2 ? ssOrder(ns[0], ns[1]) : [...Array(ns[0] || 0).keys()].map(i => [0, i]);
+    const next = order.find(([k, i]) => !((log.ex[pg[k].id] || [])[i] || {}).done);
+    if (next) toggleSet(pg[next[0]].id, next[1]);
   }
   else if (a === 'next-ex') {
-    const { exs, log } = sessionState(), idx = exs.findIndex(x => x.id === ui.open);
-    if (idx < exs.length - 1) ui.open = exs[idx + 1].id;
+    // Navigation par pages : un superset compte pour une page, on n'arrive jamais sur B seul
+    const { pages, log } = sessionState(), pi = pages.findIndex(p => p.some(e => e.id === ui.open));
+    if (pi < pages.length - 1) ui.open = pages[pi + 1][0].id;
     else { log.done = true; log.date = today(); ui.focus = false; ui.rest = null; save(); }
     window.scrollTo(0, 0); render();
   }
-  else if (a === 'warm') toggleWarm(+t.dataset.w);
-  else if (a === 'swap-open') { ui.swap = ui.swap === ui.open ? null : ui.open; ui.swapPick = null; render(); }
+  else if (a === 'warm') toggleWarm(t.dataset.ex, +t.dataset.w);
+  else if (a === 'swap-open') { ui.swap = ui.swap === t.dataset.ex ? null : t.dataset.ex; ui.swapPick = null; render(); }
   else if (a === 'swap-pick') { ui.swapPick = t.dataset.v; render(); }
   else if (a === 'swap-do') doSwap(t.dataset.v === 'always');
   else if (a === 'swap-back') undoSwap();

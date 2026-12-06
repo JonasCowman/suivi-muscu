@@ -1044,6 +1044,37 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
   L.setProgram(DEF);
 }
 
+// Supersets : pair = lié à l'exercice suivant
+{
+  const sp = clone(DEF), lun = sp.sessions[0].ex, iA = lun.findIndex(e => e.id === 'chestpress');
+  lun[iA].pair = true;
+  assert.deepStrictEqual(L.validateProgram(sp), [], 'superset valide');
+  const bad = (f, msg) => { const b = clone(sp); f(b.sessions[0].ex); assert.ok(L.validateProgram(b).some(x => /"pair"/.test(x)), msg); };
+  bad(ex => { ex[ex.length - 1].pair = true; }, 'jamais sur le dernier exercice');
+  bad(ex => { ex[iA + 1].pair = true; }, 'jamais deux pair: true de suite');
+  bad(ex => { ex[iA].pair = 'oui'; }, 'pair = true seulement');
+  // Pages : A et B ensemble ; A ou B à 0 série : pages normales, jamais A collé à l'exercice d'après
+  const A = { id: 'a', pair: true }, B = { id: 'b' }, C = { id: 'c' }, ids = pg => pg.map(p => p.map(e => e.id));
+  assert.deepStrictEqual(ids(L.pagesOf([A, B, C], () => 3)), [['a', 'b'], ['c']]);
+  assert.deepStrictEqual(ids(L.pagesOf([A, B, C], e => (e.id === 'a' ? 0 : 3))), [['b'], ['c']], 'A à 0 série');
+  assert.deepStrictEqual(ids(L.pagesOf([A, B, C], e => (e.id === 'b' ? 0 : 3))), [['a'], ['c']], 'B à 0 série : A seul, pas avec C');
+  // Ordre alterné, séries inégales
+  assert.deepStrictEqual(L.ssOrder(3, 2), [[0, 0], [1, 0], [0, 1], [1, 1], [0, 2]]);
+  assert.deepStrictEqual(L.ssOrder(1, 2), [[0, 0], [1, 0], [1, 1]]);
+  // Repos : aucun après A si la même série de B reste à faire ; repos si B déjà validée (B puis A) ou si B n'a plus de série
+  assert.strictEqual(L.ssNoRest(true, 0, 3, []), true);
+  assert.strictEqual(L.ssNoRest(true, 0, 3, [{ done: true }]), false, 'validation hors ordre : B puis A, le repos part');
+  assert.strictEqual(L.ssNoRest(true, 2, 2, [{ done: true }, { done: true }]), false, 'B sans 3e série');
+  assert.strictEqual(L.ssNoRest(false, 0, 3, []), false, 'après B : repos');
+  // Remplacement : la variante garde le superset (cette séance et toujours)
+  L.setProgram(sp);
+  const day = L.sessionEx(L.getProgram().sessions[0], { ex: {}, swap: { chestpress: 'dchalteres' } }, LIB);
+  assert.strictEqual(day.find(e => e.orig === 'chestpress').pair, true, 'cette séance seulement : pair gardé');
+  assert.strictEqual(L.swapEx(lun[iA], cat.dchalteres).pair, true, 'toujours : pair gardé');
+  assert.ok(!('pair' in L.swapEx(lun[iA + 1], cat.dchalteres)), 'B ne devient pas A');
+  L.setProgram(DEF);
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);
