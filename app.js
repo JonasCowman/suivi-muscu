@@ -52,7 +52,11 @@ function logFor(key, sid) {
 }
 
 // Alerte des zones suivies sur un exercice, pour la séance en cours
-const guardOf = (e, sid, key = wk()) => guard(db.logs, db.profile.trackedZones || [], e, sid, key, Date.now(), plannedSets);
+// Étiquettes de morphologie et d'antécédents du profil : consignes des variantes et variantes interdites
+const profTags = () => (db.profile && db.profile.morpho ? morphoTags(db.profile.morpho, MORPHO) : []);
+// Exercices d'une séance avec les remplacements du jour (log.swap)
+const exsOf = (s, log) => sessionEx(s, log, LIBRARY, profTags());
+const guardOf = (e, sid, key = wk()) => guard(db.logs, db.profile.trackedZones || [], e, sid, key, Date.now(), plannedSets, exsOf);
 
 // Objectif de l'exercice pour la semaine key (par défaut la semaine en cours ; semaine prochaine dans l'aperçu)
 function hintFor(e, sid, key = wk()) {
@@ -143,7 +147,7 @@ function sessionState() {
   const sid = ui.sid || (ui.sid = defaultSid());
   const s = P.sessions.find(x => x.id === sid);
   const log = logFor(key, sid);
-  const exs = s.ex.filter(e => plannedSets(key, e) > 0);
+  const exs = exsOf(s, log).filter(e => plannedSets(key, e) > 0);
   let total = 0, done = 0;
   for (const e of exs) { const n = plannedSets(key, e); total += n; done += doneSets((log.ex[e.id] || []).slice(0, n)).length; }
   if (!ui.open || !exs.some(e => e.id === ui.open)) ui.open = (exs.find(e => doneSets(log.ex[e.id]).length < plannedSets(key, e)) || exs[0])?.id ?? null;
@@ -154,7 +158,7 @@ const mmss = sec => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')
 
 // Check-in articulaire d'une séance terminée, pour les zones suivies du profil
 // État d'une zone avant la séance ouverte : 'ok', 'watch' ou 'protect'
-const zoneState = z => guard(db.logs, [z], { joints: z.tags.filter(t => t.startsWith('joint:')).map(t => t.slice(6)), patterns: z.tags.filter(t => t.startsWith('pattern:')).map(t => t.slice(8)) }, ui.sid, wk(), Date.now(), plannedSets).state;
+const zoneState = z => guard(db.logs, [z], { joints: z.tags.filter(t => t.startsWith('joint:')).map(t => t.slice(6)), patterns: z.tags.filter(t => t.startsWith('pattern:')).map(t => t.slice(8)) }, ui.sid, wk(), Date.now(), plannedSets, exsOf).state;
 const allAnswered = log => (db.profile.trackedZones || []).every(z => (log.checkin || {})[z.id] !== undefined);
 
 function viewJoints(log) {
@@ -198,7 +202,9 @@ function viewFocus() {
   let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="back" aria-label="Retour à la séance" style="padding:4px 10px;font-size:22px">‹</button><div class="disp" style="flex:1;font-weight:700;font-size:21px">${esc(s.name)}</div><span class="mut">${idx + 1} / ${exs.length}</span></div>`;
   h += `<div class="mut" id="elapsed">${log.start ? '' : 'Pas commencée'}</div><div class="bar" style="margin:6px 0 14px"><div style="width:${pct}%"></div></div>`;
   h += `<div class="card"><div class="disp">${esc(e.n)}</div>`;
+  if (e.orig) h += `<div class="mut">Remplace « ${esc(s.ex.find(x => x.id === e.orig).n)} » pour cette séance.</div>`;
   if (e.note) h += `<div class="warnchip">⚠ ${esc(e.note)}</div>`;
+  h += viewSwap(e, s, log, w);
   const al = guardOf(e, sid), names = esc(al.labels.join(', '));
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
@@ -224,12 +230,66 @@ function viewFocus() {
   }
   const st = setStats(sets.slice(0, n));
   h += `${ui.err[e.id] ? `<div class="err">${esc(ui.err[e.id])}</div>` : ''}<div class="exsum">Volume total : <b>${fmt(st.volume)} kg</b> · e1RM max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`;
-  const em = exMuscles(e.id);
+  const em = e.muscles || exMuscles(e.id);
   h += `<div class="row" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><div style="display:flex;gap:4px">${bodySvg(sex(), 'front', em, null, 46)}${bodySvg(sex(), 'back', em, null, 46)}</div><div style="flex:1"><div class="mut">Muscles travaillés</div>${Object.entries(em).map(([m, k]) => `<div${k < 1 ? ' class="mut"' : ''}>${esc(MUSCLES[m])}${k < 1 ? ' (secondaire)' : ''}</div>`).join('')}</div></div></div>`;
   h += `<div class="timer"><button data-a="rest-skip">Passer</button><div class="ring"><svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true"><circle cx="90" cy="90" r="80" fill="none" stroke="#242730" stroke-width="10"/><circle id="bigRing" cx="90" cy="90" r="80" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" stroke-dasharray="502.7" stroke-dashoffset="0" transform="rotate(-90 90 90)"/></svg><div class="ringtxt"><b id="bigT" data-rest="${e.rest}">${mmss(e.rest)}</b><span class="mut" id="bigL">Temps de repos</span></div></div><button data-a="rest-add">+30 s</button></div>`;
   const last = idx === exs.length - 1;
   h += `<div class="bottom"><button data-a="next-set" style="flex:1">${cur === -1 ? 'Exercice terminé ✓' : 'Terminer la série'}</button><button class="primary" data-a="next-ex" style="flex:1">${last ? 'Terminer la séance' : 'Suivant'}</button></div>`;
   return h;
+}
+
+// Remplacer l'exercice ouvert : remplaçants validés du catalogue, pour cette séance ou toujours.
+// Bloqué dès qu'une série de l'exercice affiché est validée (l'objectif de la séance suivante en dépend)
+function viewSwap(e, s, log, w) {
+  const open = ui.swap === e.id, busy = doneSets(log.ex[e.id]).length > 0;
+  let h = `<button class="ghost swapbtn" data-a="swap-open" aria-expanded="${open}">⇄ Remplacer l'exercice</button>`;
+  if (!open) return h;
+  h += `<div class="swapbox">`;
+  if (busy) return h + `<div class="mut">Une série est déjà validée : remplacement impossible pour cette séance.</div></div>`;
+  const origId = e.orig || e.id, eq = db.profile.equipment;
+  if (e.orig) h += `<button class="swapback" data-a="swap-back">Revenir à l'exercice prévu : ${esc(s.ex.find(x => x.id === origId).n)}</button>`;
+  // Exclus : exercices prévus et exercices du jour (un exercice remplacé aujourd'hui reste dans le programme)
+  const list = variantsFor(origId, [...s.ex, ...exsOf(s, log)].map(x => x.id), { equipment: eq, refused: db.profile.refused || [], tags: profTags() }, w, LIBRARY);
+  if (!list) return h + `<div class="mut">Aucune variante connue pour cet exercice.</div></div>`;
+  if (!list.length) return h + `<div class="mut">Aucune variante compatible avec ton matériel, tes refus et tes antécédents.</div></div>`;
+  h += `<div class="mut" id="swapl">Choisis une variante :</div><div role="group" aria-labelledby="swapl">${list.map(c => {
+    const need = c.equipment.find(a => !eq || a.every(q => eq.includes(q))) || c.equipment[0];
+    return `<button class="swapopt ${ui.swapPick === c.id ? 'on' : ''}" data-a="swap-pick" data-v="${c.id}" aria-pressed="${ui.swapPick === c.id}">${ui.swapPick === c.id ? '✓ ' : ''}${esc(c.n)}<span class="mut">${need.length ? need.map(q => esc(EQUIPMENT[q])).join(' + ') : 'Sans matériel'}</span></button>`;
+  }).join('')}</div>`;
+  if (list.some(c => c.id === ui.swapPick)) h += `<div class="row" style="gap:8px;margin-top:8px"><button class="primary" style="flex:1" data-a="swap-do" data-v="once">Cette séance seulement</button><button style="flex:1" data-a="swap-do" data-v="always">Toujours</button></div>`;
+  return h + `</div>`;
+}
+
+// Applique le remplacement choisi. log.swap reste indexé sur l'exercice d'origine du programme (A → B → C : { A: C })
+function doSwap(always) {
+  const { s, log, exs } = sessionState(), e = exs.find(x => x.id === ui.open), c = CATALOGUE.find(x => x.id === ui.swapPick);
+  const origId = e && (e.orig || e.id), orig = e && s.ex.find(x => x.id === origId);
+  if (!e || !c || doneSets(log.ex[e.id]).length || [...s.ex, ...exs].some(x => x.id === c.id)) return render();
+  if (always) {
+    if (!confirm(`Remplacer « ${orig.n} » par « ${c.n} » dans ton programme, pour toutes les semaines suivantes ? Tes séances enregistrées sont conservées.`)) return;
+    const p = JSON.parse(JSON.stringify(db.program)), ps = p.sessions.find(x => x.id === s.id);
+    ps.ex[ps.ex.findIndex(x => x.id === origId)] = swapEx(orig, c, profTags());
+    if (p.keyLifts) p.keyLifts = [...new Set(p.keyLifts.map(k => (k === origId ? c.id : k)))];
+    // Programme invalide : il serait illisible au prochain lancement, rien n'est enregistré
+    if (validateProgram(p).length) return alert('Remplacement impossible : le programme obtenu ne serait pas valide.');
+    db.oldEx = { ...db.oldEx, ...oldExFrom(db.logs, P, p) };
+    db.program = p;
+    setSwap(log, origId, null);
+  } else {
+    setSwap(log, origId, c.id);
+    // Variante hors programme : nom et muscles gardés pour les courbes et la carte
+    if (!exById(c.id)) db.oldEx[c.id] = { n: c.n, muscles: c.muscles };
+  }
+  ui.open = c.id; ui.swap = null; ui.swapPick = null;
+  save(); applyProgram(); render();
+}
+
+function undoSwap() {
+  const { log, exs } = sessionState(), e = exs.find(x => x.id === ui.open);
+  if (!e || !e.orig || doneSets(log.ex[e.id]).length) return render();
+  setSwap(log, e.orig, null);
+  ui.open = e.orig; ui.swap = null; ui.swapPick = null;
+  save(); render();
 }
 
 // e1RM d'une série en cours de saisie (charge et reps connues)
@@ -275,7 +335,7 @@ function toggleSet(exId, i) {
   if (x.done) {
     if (!log.start) log.start = Date.now();
     log.light = light(key);
-    startRest(exById(exId).rest);
+    startRest(sessionState().exs.find(e => e.id === exId).rest);
   }
   save(); render();
 }
@@ -1218,7 +1278,7 @@ document.addEventListener('click', ev => {
   else if (a === 'muscle') { ui.muscle = ui.muscle === t.dataset.m ? null : t.dataset.m; render(); }
   else if (a === 'period') { ui.period = t.dataset.p === 'all' ? 'all' : +t.dataset.p; render(); }
   else if (a === 'next-set') {
-    const e = exById(ui.open), sets = logFor(key, ui.sid).ex[e.id] || [], n = plannedSets(key, e);
+    const e = sessionState().exs.find(x => x.id === ui.open), sets = logFor(key, ui.sid).ex[e.id] || [], n = plannedSets(key, e);
     const i = [...Array(n).keys()].find(k => !(sets[k] || {}).done);
     if (i !== undefined) toggleSet(e.id, i);
   }
@@ -1229,6 +1289,10 @@ document.addEventListener('click', ev => {
     window.scrollTo(0, 0); render();
   }
   else if (a === 'warm') toggleWarm(+t.dataset.w);
+  else if (a === 'swap-open') { ui.swap = ui.swap === ui.open ? null : ui.open; ui.swapPick = null; render(); }
+  else if (a === 'swap-pick') { ui.swapPick = t.dataset.v; render(); }
+  else if (a === 'swap-do') doSwap(t.dataset.v === 'always');
+  else if (a === 'swap-back') undoSwap();
   else if (a === 'set') toggleSet(t.dataset.ex, +t.dataset.i);
   else if (a === 'finish') { const l = logFor(key, ui.sid); l.done = !l.done; l.date = today(); save(); if (l.done && allAnswered(l)) return celebrate(l); render(); if (l.done) window.scrollTo(0, 0); }
   else if (a === 'rest-add' && ui.rest) { ui.rest.end += 30000; ui.rest.total += 30; tick(); }

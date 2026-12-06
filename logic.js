@@ -260,7 +260,8 @@ function finishNote(zones, light) {
 }
 
 // Alerte sur l'exercice e, pour la séance en cours. before[k] = alerte au début de chaque séance passée. need(clé, exercice) = séries prévues
-function guard(logs, zones, e, sid, curKey, today, need) {
+// exsOf(séance, log) : exercices faits ce jour-là (sessionEx, avec les remplacements)
+function guard(logs, zones, e, sid, curKey, today, need, exsOf = ses => ses.ex) {
   const tags = exTags(e), mine = zones.filter(z => z.tags.some(t => tags.includes(t)));
   const when = log => log.start || Date.parse(log.date) || 0, now = (logs[curKey + '|' + sid] || {}).start || today;
   const list = Object.entries(logs).map(([k, log]) => ({ k, log, key: k.split('|')[0], s: k.split('|')[1], t: when(log) }))
@@ -273,7 +274,7 @@ function guard(logs, zones, e, sid, curKey, today, need) {
     for (const { k, key, s, log } of list) {
       before[k] = worst(before[k], st);
       const ses = P.sessions.find(x => x.id === s), hit = x => exTags(x).some(t => z.tags.includes(t));
-      const ex = (ses ? ses.ex : P.sessions.flatMap(x => x.ex)).filter(hit), sets = x => doneSets(log.ex[x.id]);
+      const ex = (ses ? exsOf(ses, log) : P.sessions.flatMap(x => x.ex)).filter(hit), sets = x => doneSets(log.ex[x.id]);
       const linked = !!log.done && ex.some(x => sets(x).length);
       const clean = linked && ex.every(x => (ses ? sets(x).length >= need(key, x) : true) && !sets(x).some(y => y.stop));
       st = zoneStep(st, { a: (log.checkin || {})[z.id], light: log.light, linked, clean });
@@ -410,6 +411,47 @@ function toProgramEx(e, s, blocks, tags = []) {
   if (e.tempo) out.tempo = e.tempo;
   if (!e.reps && !out.big) out.ranges = blocks.slice(1).map((b, i) => ({ from: 6 * (i + 1) + 1, r: b[key] }));
   return JSON.parse(JSON.stringify(out));
+}
+
+// ---------- Remplacement d'un exercice (machine prise, gêne) ----------
+// Remplaçants validés (swapIds) de l'exercice d'origine id, sans matériel absent, refus, antécédent ou morphologie incompatible,
+// ni exercice déjà dans la séance (used). prof = { equipment, refused, tags } ; equipment absent = tout le matériel. null : hors catalogue
+function variantsFor(id, used, { equipment, refused = [], tags = [] }, week, lib) {
+  const byId = Object.fromEntries(lib.CATALOGUE.map(e => [e.id, e])), c = byId[id];
+  if (!c) return null;
+  const ok = e => (!equipment || e.equipment.some(a => a.every(q => equipment.includes(q)))) && !refused.includes(e.id) && !e.incompatibleWith.some(t => tags.includes(t)) && !(e.fromWeek > week);
+  return c.swapIds.map(x => byId[x]).filter(e => e && !used.includes(e.id) && ok(e));
+}
+
+// Variante c (catalogue) à la place de l'exercice orig : séries, fourchette, séries en plus (extra) et bonus de l'origine,
+// sauf fourchette fixe du catalogue ; consignes selon la morphologie (tags)
+function swapEx(orig, c, tags = []) {
+  const x = toProgramEx(c, orig.s, [{ poly: orig.r, iso: orig.r }], tags);
+  if (!c.reps) { x.r = orig.r; if (orig.ranges) x.ranges = JSON.parse(JSON.stringify(orig.ranges)); }
+  if (orig.extra) x.extra = { ...orig.extra };
+  if (orig.bonus) x.bonus = orig.bonus;
+  return x;
+}
+
+// Exercices d'une séance avec les remplacements du jour : log.swap = { id d'origine : id de la variante }. orig = id d'origine
+function sessionEx(s, log, lib, tags = []) {
+  const sw = (log && log.swap) || {};
+  return s.ex.map(e => { const c = sw[e.id] && lib.CATALOGUE.find(x => x.id === sw[e.id]); return c ? { ...swapEx(e, c, tags), orig: e.id } : e; });
+}
+
+// Remplacement du jour, toujours indexé sur l'exercice d'origine du programme (A → B → C : { A: C }).
+// id absent ou égal à l'origine : retour à l'exercice prévu ; swap vide retiré
+function setSwap(log, origId, id) {
+  const sw = { ...log.swap };
+  if (id && id !== origId) sw[origId] = id; else delete sw[origId];
+  if (Object.keys(sw).length) log.swap = sw; else delete log.swap;
+}
+
+// Remplacements du jour : { id d'origine : id de la variante }, jamais un exercice par lui-même
+function cleanSwap(v) {
+  const out = {};
+  for (const [id, x] of Object.entries(isObj(v) ? v : {})) if (isId(id) && isId(x) && x !== id) out[id] = x;
+  return out;
 }
 
 // Renvoie { program, low, short, why } : low = muscles sous leur base [{ m, v, base }] ; short = muscles prioritaires sous le haut de leur fourchette [{ m, v, high }] ;
@@ -973,7 +1015,7 @@ function migrate(d, defaultProgram, today) {
       key = mondayOf(log.start > 0 ? new Date(log.start).toLocaleDateString('sv-SE') : isDate(log.date) ? log.date : weekKey(+w));
       while (logs[key + '|' + sid]) key = addDays(key, -7);
     }
-    logs[key + '|' + sid] = { ...log, ex, ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }) };
+    logs[key + '|' + sid] = { ...log, ex, ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
   }
   const fatigue = {};
   for (const [k, f] of Object.entries(isObj(d.fatigue) ? d.fatigue : {})) {
@@ -994,4 +1036,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

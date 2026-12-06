@@ -976,6 +976,43 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.strictEqual(logs['2026-11-29'][0].kcal, 433, 'journal d\'origine non modifié');
 }
 
+// Remplacer un exercice : remplaçants validés du catalogue, filtrés (matériel, refus, antécédents, morphologie, déjà en séance)
+L.setProgram(DEF);
+const ids = l => l.map(e => e.id);
+assert.deepStrictEqual(ids(L.variantsFor('chestpress', [], {}, 1, LIB)), cat.chestpress.swapIds, 'sans profil : tous les remplaçants');
+assert.ok(!ids(L.variantsFor('chestpress', [], { tags: ['ant_epaule'] }, 1, LIB)).includes('dcbarre'), 'antécédent épaule : développé barre retiré');
+assert.ok(!ids(L.variantsFor('hack', [], { tags: ['femurs_longs'] }, 1, LIB)).includes('squat'), 'morphologie : squat retiré');
+assert.deepStrictEqual(ids(L.variantsFor('chestpress', ['decline'], { equipment: ['machines'], refused: ['inclinemachine'] }, 1, LIB)), [], 'matériel, refus, déjà en séance : liste vide');
+assert.strictEqual(L.variantsFor('inconnu', [], {}, 1, LIB), null, 'hors catalogue');
+assert.ok(!ids(L.variantsFor('legcurlallonge', [], {}, 12, LIB)).includes('nordic') && ids(L.variantsFor('legcurlallonge', [], {}, 13, LIB)).includes('nordic'), 'fromWeek respecté');
+// Variante : séries, fourchette, extra et bonus de l'origine ; fourchette fixe du catalogue gardée ; consignes de morphologie
+const tir = ex('tirageneutre'), v1 = L.swapEx({ ...tir, extra: { s: 1, from: 19, to: 23 } }, cat.tractions, []);
+assert.deepStrictEqual([v1.s, v1.r, v1.extra, v1.bonus], [tir.s, tir.r, { s: 1, from: 19, to: 23 }, tir.bonus]);
+const v2 = L.swapEx(ex('latpoulie'), cat.lathalteres);
+assert.deepStrictEqual(v2.r, [15, 20], 'fourchette fixe du catalogue');
+assert.deepStrictEqual([v2.joints, v2.patterns], [cat.lathalteres.joints, cat.lathalteres.patterns], 'articulations gardées : le mode protection agit sur la variante');
+assert.match(L.swapEx(ex('decline'), cat.chestpress, ['cage_plate']).note, /2-3 cm/, 'consigne de morphologie');
+// log.swap à plat : A → B → C donne { A: C } ; retour à l'origine retire la clé, puis le champ
+const lg = { ex: {} }, lundiS = L.getProgram().sessions[0];
+L.setSwap(lg, 'chestpress', 'dchalteres');
+L.setSwap(lg, 'chestpress', 'inclinemachine');
+assert.deepStrictEqual(lg.swap, { chestpress: 'inclinemachine' }, 'A → B → C');
+const se = L.sessionEx(lundiS, lg, LIB), got = se.find(e => e.orig === 'chestpress');
+assert.deepStrictEqual([got.id, got.s, se.length, se.some(e => e.id === 'chestpress')], ['inclinemachine', ex('chestpress').s, lundiS.ex.length, false]);
+L.setSwap(lg, 'chestpress', null);
+assert.ok(!('swap' in lg), 'retour à l\'origine : champ retiré');
+assert.strictEqual(L.sessionEx(lundiS, { ex: {}, swap: { chestpress: 'inconnu' } }, LIB)[3].id, 'chestpress', 'variante inconnue ignorée');
+// migrate : swap gardé et nettoyé, séances sans swap inchangées
+const swm = L.migrate({ v: 2, logs: { '2026-11-30|lundi': { ex: {}, swap: { chestpress: 'decline', a: 'a', b: 5, '<x>': 'y' } }, '2026-11-30|mardi': { ex: {} } }, program: DEF, profile: { prenom: 'Test' } }, DEF, '2026-12-01');
+assert.deepStrictEqual(swm.logs['2026-11-30|lundi'].swap, { chestpress: 'decline' });
+assert.ok(!('swap' in swm.logs['2026-11-30|mardi']));
+// Mode protection : la variante du jour compte comme exercice lié (sortie de l'orange par la séance suivante)
+L.setProgram({ ...clone(DEF), sessions: [{ id: 'a', name: 'A', ex: [{ id: 'x', n: 'X', s: 3, r: [8, 12], rest: 60, muscles: { dos: 1 }, joints: ['chevilles'] }] }] });
+const swLogs = { [wkKey(0) + '|a']: { start: 1, done: true, ex: { x: R(60, 8, 8, 8) }, checkin: { zA: 1 } }, [wkKey(1) + '|a']: { start: 2, done: true, swap: { x: 'z' }, ex: { z: R(60, 8, 8, 8) } } };
+const swOf = (ses, log) => ses.ex.map(e => ((log.swap || {})[e.id] ? { id: log.swap[e.id], joints: ['chevilles'] } : e));
+assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need).state, 'watch', 'sans les remplacements, la variante est invisible');
+assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).state, 'ok', 'avec : séance liée faite');
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);
