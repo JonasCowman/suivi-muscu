@@ -584,8 +584,8 @@ function viewFoodSheet() {
   const ing = n.recipe && n.recipePick;
   if (f.brand) h += `<div class="mut">${esc(f.brand)}</div>`;
   // Valeurs pour le poids saisi seulement (repas choisi dans le titre)
-  h += `<div id="npv" aria-live="polite">${foodPreview()}</div>`;
-  h += `<div class="stepper"><button data-a="gstep" data-d="-1" aria-label="1 gramme de moins">−</button><label><input type="number" inputmode="decimal" min="1" max="5000" data-ng value="${esc(n.grams)}" aria-label="Quantité en grammes"><span aria-hidden="true">g</span></label><button data-a="gstep" data-d="1" aria-label="1 gramme de plus">+</button></div><div id="ngh" class="mut" aria-live="polite">${gramsHint()}</div>`;
+  h += `<div id="npv">${foodPreview()}</div><div id="npvsr" class="sr" aria-live="polite"></div>`;
+  h += `<label class="qty"><input type="number" inputmode="decimal" min="1" max="5000" data-ng value="${esc(n.grams)}" aria-label="Quantité en grammes"><span aria-hidden="true">g</span></label><div id="ngh" class="mut" aria-live="polite">${gramsHint()}</div>`;
   const on = g => +n.grams === +g ? ' class="on-sel" aria-pressed="true"' : ' aria-pressed="false"';
   h += `<div class="seg gsc">${[50, 100, 150, 200].map(g => `<button${on(g)} data-a="grams" data-g="${g}">${g} g</button>`).join('')}${f.serving ? `<button${on(f.serving)} data-a="grams" data-g="${f.serving}">Portion</button>` : ''}</div>`;
   h += `<div class="err" id="err-grams" role="alert">${esc(ui.err.grams || '')}</div><div class="row" style="margin-top:10px"><button class="ghost" style="flex:1;min-height:44px" data-a="${n.edit ? 'edit-cancel' : 'food-close'}">Annuler</button><button class="primary" style="flex:1;min-height:44px" data-a="${ing ? 'ing-add' : n.edit ? 'entry-save' : 'food-add'}" data-meal="${meal}">${ing ? 'Ajouter à la recette' : n.edit ? 'Enregistrer' : 'Ajouter au journal'}</button></div>`;
@@ -597,16 +597,32 @@ const gramsHint = () => gramsOk(+ui.nutri.grams) ? '' : 'Indique un poids entre 
 function foodPreview() {
   const g = +ui.nutri.grams;
   // Poids invalide : cartes gardées avec « - », pour que rien ne bouge sous le doigt
-  const x = gramsOk(g) ? scaleMacros(ui.nutri.food, g) : {}, val = v => typeof v === 'number' ? fmt(v) + ' g' : '-';
+  const x = gramsOk(g) ? scaleMacros(ui.nutri.food, g) : {}, b = k => `<b data-k="${k}" data-v="${x[k] ?? ''}">${showVal(k, x[k])}</b>`;
   const cards = [['kcal', 'kcal', 'var(--txt)'], ['p', 'Protéines', 'var(--ok)'], ['c', 'Glucides', 'var(--acc)'], ['f', 'Lipides', 'var(--macro-f)']];
   // Inconnu = « - », jamais 0 (choix de l'utilisateur)
   const pills = [['su', 'Sucres', 'var(--warn)'], ['sel', 'Sel', 'var(--danger)'], ['fi', 'Fibres', 'var(--ok)'], ['ag', 'Graisses sat.', 'var(--macro-f)']];
-  return `<div class="mcards">${cards.map(([k, l, col]) => `<div class="mc${k === 'kcal' ? ' kc' : ''}" style="--mc:${col}"><b>${k === 'kcal' ? x.kcal ?? '-' : val(x[k])}</b><span>${l}</span></div>`).join('')}</div>`
-    + `<div class="xpills">${pills.map(([k, l, col]) => `<div><i style="background:${col}" aria-hidden="true"></i><span>${l}</span><b>${val(x[k])}</b></div>`).join('')}</div>`;
+  return `<div class="mcards">${cards.map(([k, l, col]) => `<div class="mc${k === 'kcal' ? ' kc' : ''}" style="--mc:${col}">${b(k)}<span>${l}</span></div>`).join('')}</div>`
+    + `<div class="xpills">${pills.map(([k, l, col]) => `<div><i style="background:${col}" aria-hidden="true"></i><span>${l}</span>${b(k)}</div>`).join('')}</div>`;
+}
+const showVal = (k, v) => typeof v !== 'number' ? '-' : k === 'kcal' ? String(Math.round(v)) : fmt(v) + ' g';
+// Valeurs qui comptent jusqu'au nouveau total en 0,3 s, lent au début et à la fin (rythme de Yazio, choix de l'utilisateur) ;
+// repart de la valeur affichée si on tape pendant le comptage ; sans comptage si le téléphone réduit les animations
+let tweenRaf = 0;
+function tweenPreview() {
+  cancelAnimationFrame(tweenRaf);
+  const g = +ui.nutri.grams, x = gramsOk(g) ? scaleMacros(ui.nutri.food, g) : {}, els = [...document.querySelectorAll('#npv [data-k]')];
+  const from = els.map(el => el.dataset.v === '' ? null : +el.dataset.v), t0 = performance.now(), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const step = now => {
+    const t = still ? 1 : Math.min(1, (now - t0) / 300), e = t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
+    els.forEach((el, i) => { const to = x[el.dataset.k], v = typeof to !== 'number' ? null : from[i] == null ? to : from[i] + (to - from[i]) * e; el.dataset.v = v ?? ''; el.textContent = showVal(el.dataset.k, v); });
+    if (t < 1) tweenRaf = requestAnimationFrame(step);
+    else if ($('#npvsr')) $('#npvsr').textContent = gramsOk(g) ? `${x.kcal} kcal, protéines ${showVal('p', x.p)}, glucides ${showVal('c', x.c)}, lipides ${showVal('f', x.f)}` : '';
+  };
+  tweenRaf = requestAnimationFrame(step);
 }
 // Quantité changée sans redessiner la page (focus gardé dans le champ)
 function gramsChanged(v) {
-  ui.nutri.grams = v; $('#npv').innerHTML = foodPreview(); $('#ngh').textContent = gramsHint();
+  ui.nutri.grams = v; tweenPreview(); $('#ngh').textContent = gramsHint();
   document.querySelectorAll('[data-a=grams]').forEach(b => { const on = +b.dataset.g === +v; b.classList.toggle('on-sel', on); b.setAttribute('aria-pressed', on); });
 }
 const mealSelect = cur => `<span class="hselw"><select class="hsel" data-nm aria-label="Repas">${Object.entries(MEALS).map(([m, l]) => `<option value="${m}"${m === cur ? ' selected' : ''}>${l}</option>`).join('')}</select></span>`;
@@ -1138,8 +1154,8 @@ document.addEventListener('click', ev => {
     }
     db.foods[food.id] = food; save(); openFood(food);
   }
-  else if (a === 'grams' || a === 'gstep') {
-    const i = $('[data-ng]'), v = a === 'grams' ? +t.dataset.g : Math.min(5000, Math.max(1, Math.round((+i.value || 0) + +t.dataset.d)));
+  else if (a === 'grams') {
+    const i = $('[data-ng]'), v = +t.dataset.g;
     i.value = v; gramsChanged(v); ui.err.grams = ''; $('#err-grams').textContent = '';
   }
   else if (a === 'rename') { ui.nutri.rename = ui.nutri.food.id; delete ui.err.rename; render(); const i = $('[data-rn]'); if (i) { i.focus(); i.select(); } }
