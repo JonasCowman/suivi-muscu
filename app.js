@@ -370,7 +370,7 @@ function viewNutri() {
   if (n.recipe) return n.recipePick ? `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="ing-back" aria-label="Retour">←</button><h1 style="margin:0">Ajouter un ingrédient</h1></div><div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : viewFoodAdd()}</div>` : viewRecipe();
   if (n.lib) return n.form ? `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="food-cancel" aria-label="Retour">←</button><h1 style="margin:0">Corriger l\'aliment</h1></div><div class="card">${viewFoodForm()}</div>` : viewLib();
   if (n.adding) return viewNutriAdd();
-  if (n.edit) return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="edit-cancel" aria-label="Retour">←</button><h1 style="margin:0">Modifier</h1></div><div class="card">${n.edit.quick ? viewQuick() : viewFoodSheet()}</div>`;
+  if (n.edit) return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="edit-cancel" aria-label="Retour">←</button><h1 style="margin:0">Modifier${n.edit.quick ? '' : ' · ' + mealSelect(n.meal || n.edit.meal)}</h1></div><div class="card">${n.edit.quick ? viewQuick() : viewFoodSheet()}</div>`;
   if (n.mealView) return viewMeal(n.mealView);
   const { t, base, goal, day, g } = nutriDay(n.day), budgets = mealBudgets(g, db.mealSplit || MEAL_SPLIT);
   let h = `<h1>Nutrition</h1><div class="row" style="margin:6px 0 10px"><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="-1" aria-label="Jour précédent">‹</button><b style="text-align:center">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</b><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="1" aria-label="Jour suivant">›</button></div>`;
@@ -457,7 +457,7 @@ function recipeSummary() {
 // Écran d'ajout, réglé sur un repas : recherche, scan, aliment manuel, puis fiche
 function viewNutriAdd() {
   const n = ui.nutri;
-  return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="add-back" aria-label="Retour">←</button><h1 style="margin:0">Ajouter · ${MEALS[n.adding]}</h1></div>${n.food || n.form ? '' : addTabs()}<div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : { scan: viewNoScan, recipes: viewRecipes, quick: viewQuick }[n.atab]?.() ?? viewFoodAdd()}</div>`;
+  return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="add-back" aria-label="Retour">←</button><h1 style="margin:0">Ajouter · ${mealSelect(n.adding)}</h1></div>${n.food || n.form ? '' : addTabs()}<div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : { scan: viewNoScan, recipes: viewRecipes, quick: viewQuick }[n.atab]?.() ?? viewFoodAdd()}</div>`;
 }
 
 // Onglets de l'écran d'ajout : icône + mot ; Scan ouvre la caméra, ou grisé si le navigateur ne lit pas les codes-barres
@@ -581,23 +581,35 @@ function viewFoodSheet() {
   const canRename = !!(db.foods[f.id] || BASE_FOODS[f.id]);
   let h = n.rename === f.id ? `<label class="mut" style="display:block">Nouveau nom${BASE_FOODS[f.id] && !db.foods[f.id] ? ' (copie gardée dans Mes aliments)' : ''}<input type="text" maxlength="80" data-rn value="${esc(f.name)}" style="${FIELD}"></label><div class="err" id="err-rename" role="alert">${esc(ui.err.rename || '')}</div><div class="row" style="margin-top:6px"><button class="ghost" style="flex:1;min-height:44px" data-a="rename-cancel">Annuler</button><button class="primary" style="flex:1;min-height:44px" data-a="rename-ok">OK</button></div>`
     : `<div class="row" style="align-items:flex-start"><div class="disp" style="flex:1">${esc(f.name)}</div>${canRename ? `<button class="ghost" style="min-width:44px;min-height:44px;flex:none" data-a="rename" aria-label="Renommer ${esc(f.name)}">✎</button>` : ''}</div>`;
-  h += `${f.brand ? `<div class="mut">${esc(f.brand)}</div>` : ''}<div class="mut" style="margin-top:4px">Pour 100 g : ${f.kcal} kcal · ${macroLine(f)}${extraLine(f) ? `<br>${extraLine(f)}` : ''}</div>`;
   const ing = n.recipe && n.recipePick;
-  if (!ing) h += `<div class="seg" role="group" aria-label="Repas">${Object.entries(MEALS).map(([m, l]) => `<button class="${m === meal ? 'on-sel' : ''}" style="flex:1 1 45%;min-height:44px;padding:4px" data-a="meal" data-m="${m}" aria-pressed="${m === meal}">${m === meal ? '✓ ' : ''}${l}</button>`).join('')}</div>`;
-  h += `<label class="mut" style="display:block;margin-top:10px">Grammes<input type="number" inputmode="decimal" min="1" max="5000" data-ng value="${esc(n.grams)}"></label>`;
-  h += `<div class="seg">${[50, 100, 150, 200].map(g => `<button style="flex:1;min-height:44px;padding:4px" data-a="grams" data-g="${g}">${g} g</button>`).join('')}${f.serving ? `<button style="flex:1;min-height:44px;padding:4px" data-a="grams" data-g="${f.serving}">Portion</button>` : ''}</div>`;
-  h += `<div id="npv" class="mut" style="margin-top:10px" aria-live="polite">${foodPreview()}</div>`;
+  if (f.brand) h += `<div class="mut">${esc(f.brand)}</div>`;
+  // Valeurs pour le poids saisi seulement (repas choisi dans le titre)
+  h += `<div id="npv" aria-live="polite">${foodPreview()}</div>`;
+  h += `<div class="stepper"><button data-a="gstep" data-d="-1" aria-label="1 gramme de moins">−</button><label><input type="number" inputmode="decimal" min="1" max="5000" data-ng value="${esc(n.grams)}" aria-label="Quantité en grammes"><span aria-hidden="true">g</span></label><button data-a="gstep" data-d="1" aria-label="1 gramme de plus">+</button></div><div id="ngh" class="mut" aria-live="polite">${gramsHint()}</div>`;
+  const on = g => +n.grams === +g ? ' class="on-sel" aria-pressed="true"' : ' aria-pressed="false"';
+  h += `<div class="seg gsc">${[50, 100, 150, 200].map(g => `<button${on(g)} data-a="grams" data-g="${g}">${g} g</button>`).join('')}${f.serving ? `<button${on(f.serving)} data-a="grams" data-g="${f.serving}">Portion</button>` : ''}</div>`;
   h += `<div class="err" id="err-grams" role="alert">${esc(ui.err.grams || '')}</div><div class="row" style="margin-top:10px"><button class="ghost" style="flex:1;min-height:44px" data-a="${n.edit ? 'edit-cancel' : 'food-close'}">Annuler</button><button class="primary" style="flex:1;min-height:44px" data-a="${ing ? 'ing-add' : n.edit ? 'entry-save' : 'food-add'}" data-meal="${meal}">${ing ? 'Ajouter à la recette' : n.edit ? 'Enregistrer' : 'Ajouter au journal'}</button></div>`;
   return h;
 }
 
 const gramsOk = g => g >= 1 && g <= 5000;
+const gramsHint = () => gramsOk(+ui.nutri.grams) ? '' : 'Indique un poids entre 1 et 5000 g.';
 function foodPreview() {
   const g = +ui.nutri.grams;
-  if (!gramsOk(g)) return 'Indique un poids entre 1 et 5000 g.';
-  const x = scaleMacros(ui.nutri.food, g);
-  return `<b style="color:var(--txt)">${x.kcal} kcal</b> · ${macroLine(x)}${extraLine(x) ? `<br>${extraLine(x)}` : ''}`;
+  // Poids invalide : cartes gardées avec « - », pour que rien ne bouge sous le doigt
+  const x = gramsOk(g) ? scaleMacros(ui.nutri.food, g) : {}, val = v => typeof v === 'number' ? fmt(v) + ' g' : '-';
+  const cards = [['kcal', 'kcal', 'var(--txt)'], ['p', 'Protéines', 'var(--ok)'], ['c', 'Glucides', 'var(--acc)'], ['f', 'Lipides', 'var(--macro-f)']];
+  // Inconnu = « - », jamais 0 (choix de l'utilisateur)
+  const pills = [['su', 'Sucres', 'var(--warn)'], ['sel', 'Sel', 'var(--danger)'], ['fi', 'Fibres', 'var(--ok)'], ['ag', 'Graisses sat.', 'var(--macro-f)']];
+  return `<div class="mcards">${cards.map(([k, l, col]) => `<div class="mc${k === 'kcal' ? ' kc' : ''}" style="--mc:${col}"><b>${k === 'kcal' ? x.kcal ?? '-' : val(x[k])}</b><span>${l}</span></div>`).join('')}</div>`
+    + `<div class="xpills">${pills.map(([k, l, col]) => `<div><i style="background:${col}" aria-hidden="true"></i><span>${l}</span><b>${val(x[k])}</b></div>`).join('')}</div>`;
 }
+// Quantité changée sans redessiner la page (focus gardé dans le champ)
+function gramsChanged(v) {
+  ui.nutri.grams = v; $('#npv').innerHTML = foodPreview(); $('#ngh').textContent = gramsHint();
+  document.querySelectorAll('[data-a=grams]').forEach(b => { const on = +b.dataset.g === +v; b.classList.toggle('on-sel', on); b.setAttribute('aria-pressed', on); });
+}
+const mealSelect = cur => `<span class="hselw"><select class="hsel" data-nm aria-label="Repas">${Object.entries(MEALS).map(([m, l]) => `<option value="${m}"${m === cur ? ' selected' : ''}>${l}</option>`).join('')}</select></span>`;
 
 function openFood(f) { if (searchAbort) { searchAbort.abort(); searchAbort = null; } Object.assign(ui.nutri, { rename: null, food: f, grams: f.serving || 100, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.grams; render(); }
 
@@ -1126,8 +1138,10 @@ document.addEventListener('click', ev => {
     }
     db.foods[food.id] = food; save(); openFood(food);
   }
-  else if (a === 'meal') { ui.nutri.meal = t.dataset.m; render(); }
-  else if (a === 'grams') { ui.nutri.grams = +t.dataset.g; delete ui.err.grams; render(); }
+  else if (a === 'grams' || a === 'gstep') {
+    const i = $('[data-ng]'), v = a === 'grams' ? +t.dataset.g : Math.min(5000, Math.max(1, Math.round((+i.value || 0) + +t.dataset.d)));
+    i.value = v; gramsChanged(v); ui.err.grams = ''; $('#err-grams').textContent = '';
+  }
   else if (a === 'rename') { ui.nutri.rename = ui.nutri.food.id; delete ui.err.rename; render(); const i = $('[data-rn]'); if (i) { i.focus(); i.select(); } }
   else if (a === 'rename-cancel') { ui.nutri.rename = null; delete ui.err.rename; render(); }
   else if (a === 'rename-ok') {
@@ -1311,7 +1325,7 @@ document.addEventListener('input', ev => {
     if ('rn' in i.dataset) r.name = i.value; else r['rw' in i.dataset ? 'weight' : 'portions'] = v === '' ? undefined : +v;
     $('#rsum').innerHTML = recipeSummary();
   } else if ('nq' in i.dataset) { Object.assign(ui.nutri, { q: i.value, remote: null, searchMsg: '', seed: null }); $('#nres').innerHTML = nutriResults(); }
-  else if ('ng' in i.dataset) { ui.nutri.grams = i.value; $('#npv').innerHTML = foodPreview(); }
+  else if ('ng' in i.dataset) gramsChanged(i.value);
   else if ('zl' in i.dataset) ui.zone.label = i.value;
   else if (i.dataset.s) draft('s')[i.dataset.s] = i.value;
   else if (i.dataset.p) draft('p')[i.dataset.p] = i.value;
@@ -1356,6 +1370,7 @@ document.addEventListener('change', ev => {
     if (list) { if (Object.hasOwn(list, i.value)) pr[k === 'goal' ? 'nutriGoal' : 'activity'] = i.value; else delete pr[k === 'goal' ? 'nutriGoal' : 'activity']; save(); ui.nutri.calc = null; render(); }
     else if (isInt(+i.value, 14, 100)) { pr.age = +i.value; save(); }
   }
+  if ('nm' in i.dataset) { const n = ui.nutri; if (n.adding) n.adding = i.value; else n.meal = i.value; render(); $('[data-nm]').focus(); }
   if (i.dataset.in === 'chart') { ui.chartEx = i.value; ui.chartWk = null; render(); }
   if (i.id === 'importFile' && i.files[0]) {
     i.files[0].text().then(txt => {
