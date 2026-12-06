@@ -735,12 +735,12 @@ function viewFoodSheet() {
 const gramsOk = g => g >= 1 && g <= 5000;
 // Grammes de la quantité saisie (en portions : nombre × portion de l'aliment) ; null si invalide
 const qtyGrams = () => { const n = ui.nutri, v = +n.grams; return n.por && n.food.serving ? portionGrams(n.food.serving, v) : gramsOk(v) ? v : null; };
+// Calcul affiché sous le champ ; l'erreur va seulement dans #err-grams (sinon le message s'affichait deux fois)
 const gramsHint = () => {
-  const n = ui.nutri, g = qtyGrams(), pm = n.por && n.food.serving;
-  if (g === null) return pm ? 'Indique un nombre de portions (1 à 5000 g en tout).' : 'Indique un poids entre 1 et 5000 g.';
-  return pm ? `${fmt(+n.grams)} × ${n.food.serving} g = ${fmt(g)} g` : '';
+  const n = ui.nutri, g = qtyGrams();
+  return g !== null && n.por && n.food.serving ? `${fmt(+n.grams)} × ${n.food.serving} g = ${fmt(g)} g` : '';
 };
-const gramsErr = () => qtyGrams() === null ? gramsHint() : '';
+const gramsErr = () => qtyGrams() !== null ? '' : ui.nutri.por && ui.nutri.food.serving ? 'Indique un nombre de portions (1 à 5000 g en tout).' : 'Indique un poids entre 1 et 5000 g.';
 function foodPreview() {
   const g = qtyGrams();
   // Poids invalide : cartes gardées avec « - », pour que rien ne bouge sous le doigt
@@ -770,6 +770,7 @@ function tweenPreview() {
 // Quantité changée sans redessiner la page (focus gardé dans le champ)
 function gramsChanged(v) {
   ui.nutri.grams = v; tweenPreview(); $('#ngh').textContent = gramsHint();
+  ui.err.grams = gramsErr(); const e = $('#err-grams'); if (e.textContent !== ui.err.grams) e.textContent = ui.err.grams;
   if (ui.nutri.por && ui.nutri.food.serving) $('#nunit').textContent = +v > 1 ? 'portions' : 'portion';
   document.querySelectorAll('[data-a=grams]').forEach(b => { const on = +b.dataset.g === +v; b.classList.toggle('on-sel', on); b.setAttribute('aria-pressed', on); });
 }
@@ -1311,7 +1312,7 @@ document.addEventListener('click', ev => {
   }
   else if (a === 'grams') {
     const i = $('[data-ng]'), v = +t.dataset.g;
-    i.value = v; gramsChanged(v); ui.err.grams = ''; $('#err-grams').textContent = '';
+    i.value = v; gramsChanged(v);
   }
   else if (a === 'rename') { ui.nutri.rename = ui.nutri.food.id; delete ui.err.rename; render(); const i = $('[data-rn]'); if (i) { i.focus(); i.select(); } }
   else if (a === 'rename-cancel') { ui.nutri.rename = null; delete ui.err.rename; render(); }
