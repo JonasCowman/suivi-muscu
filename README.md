@@ -9,4 +9,4 @@ Un programme personnalisé s'importe depuis Profile › Programme. Format décri
 - Tests de la logique : `node logic.test.js`
 - Tracés anatomiques : [react-muscle-highlighter](https://github.com/soroojshehryar/react-muscle-highlighter) (MIT), voir `body-data.js`
 - Polices : Barlow et Barlow Condensed (SIL Open Font License)
-- Aliments : [table Ciqual 2025](https://doi.org/10.5281/zenodo.17550133) de l'Anses (CC-BY 4.0), adaptée (valeurs arrondies, traces comptées 0, aliments incomplets retirés), voir `ciqual.js`
+- Aliments : [table Ciqual 2025](https://doi.org/10.5281/zenodo.17550133) de l'Anses (CC-BY 4.0), adaptée (valeurs arrondies, traces comptées 0, aliments sans kcal ou macros retirés, sucres, fibres, gras saturés et sel parfois inconnus), voir `ciqual.js`

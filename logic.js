@@ -642,7 +642,20 @@ function cleanNotes(n) {
 // ---------- Nutrition ----------
 // Aliments de base : table Ciqual 2025 (Anses, CC-BY 4.0) de ciqual.js, chargé avant ce fichier. Même format que cleanFood().
 // Identifiant ciqual_<code Ciqual>, jamais changé : le journal et les recettes s'y réfèrent.
-const ciqualFoods = rows => Object.fromEntries(rows.map(([code, name, kcal, p, c, f]) => ['ciqual_' + code, { id: 'ciqual_' + code, name, kcal, p, c, f }]));
+// Valeurs en plus des macros (06/12/2026), facultatives : absentes = inconnues, jamais 0. su sucres, fi fibres, ag acides gras saturés, sel
+const EXTRA = ['su', 'fi', 'ag', 'sel'];
+const EXTRA_LABELS = { su: 'Sucres', fi: 'Fibres', ag: 'Graisses saturées', sel: 'Sel' };
+// Repères adulte choisis par l'utilisateur le 06/12/2026 : Anses (sucres totaux 100 g max, fibres 30 g dont 25 g au moins,
+// AGS 12 % de l'énergie au plus) et OMS (sel 5 g max). AGS en grammes : kcal x 12 % / 9 kcal par gramme de lipides (UE 1169/2011)
+function nutriRefs(kcal) {
+  const base = kcal > 0 ? kcal : 2000;
+  return { kcal: base, assumed: !(kcal > 0), su: { max: 100 }, fi: { goal: 30, min: 25 }, ag: { max: Math.round(base * 0.12 / 9) }, sel: { max: 5 } };
+}
+const ciqualFoods = rows => Object.fromEntries(rows.map(([code, name, kcal, p, c, f, ...ex]) => {
+  const food = { id: 'ciqual_' + code, name, kcal, p, c, f };
+  EXTRA.forEach((k, i) => { if (typeof ex[i] === 'number') food[k] = ex[i]; });
+  return ['ciqual_' + code, food];
+}));
 const BASE_FOODS = ciqualFoods(typeof CIQUAL !== 'undefined' ? CIQUAL : require('./ciqual.js'));
 const MEALS = { matin: 'Petit déjeuner', midi: 'Déjeuner', soir: 'Dîner', collation: 'Collation' };
 // Part de la cible du jour par repas, en % : défaut choisi par l'utilisateur (29/11/2026), modifiable dans Objectifs
@@ -678,16 +691,20 @@ function cleanFood(f, id = f && f.id) {
   if (isText(f.brand)) out.brand = f.brand.trim().slice(0, 80);
   const sv = num(f.serving);
   if (inRange(sv, 1, 2000)) out.serving = Math.round(sv);
+  for (const k of EXTRA) { const v = num(f[k]); if (inRange(v, 0, 100)) out[k] = r1(v); }
   const rc = cleanRecipe(f.recipe);
   if (rc) out.recipe = rc;
   return out;
 }
 
+// Valeurs en plus d'une entrée ou d'un ingrédient (grammes mangés) : gardées si dans les bornes, sinon inconnues
+const cleanExtra = (e, max) => Object.fromEntries(EXTRA.filter(k => inRange(e[k], 0, max)).map(k => [k, e[k]]));
+
 // Recette : ingrédients aux valeurs figées (kcal et macros pour leurs grammes), poids cuit et portions facultatifs
 function cleanRecipe(r) {
   if (!isObj(r) || !Array.isArray(r.items) || !r.items.length || r.items.length > 50) return null;
   const items = r.items.filter(i => isObj(i) && isId(i.foodId) && isText(i.name) && inRange(i.grams, 1, 5000) && ['kcal', 'p', 'c', 'f'].every(k => inRange(i[k], 0, 50000)))
-    .map(i => ({ foodId: i.foodId, name: i.name.trim().slice(0, 80), grams: i.grams, kcal: i.kcal, p: i.p, c: i.c, f: i.f }));
+    .map(i => ({ foodId: i.foodId, name: i.name.trim().slice(0, 80), grams: i.grams, kcal: i.kcal, p: i.p, c: i.c, f: i.f, ...cleanExtra(i, 50000) }));
   if (!items.length) return null;
   const out = { items };
   if (inRange(r.weight, 1, 20000)) out.weight = r.weight;
@@ -703,7 +720,9 @@ function recipeFood(id, name, recipe) {
   const tot = { kcal: 0, p: 0, c: 0, f: 0 };
   for (const i of rc.items) for (const k in tot) tot[k] += i[k];
   const w = rc.weight || rc.items.reduce((t, i) => t + i.grams, 0), per = k => tot[k] * 100 / w;
-  return cleanFood({ name, kcal: per('kcal'), p: per('p'), c: per('c'), f: per('f'), serving: rc.portions ? w / rc.portions : undefined, recipe: rc }, id);
+  // Valeur en plus connue seulement si chaque ingrédient la donne
+  const ex = Object.fromEntries(EXTRA.filter(k => rc.items.every(i => typeof i[k] === 'number')).map(k => [k, rc.items.reduce((t, i) => t + i[k], 0) * 100 / w]));
+  return cleanFood({ name, kcal: per('kcal'), p: per('p'), c: per('c'), f: per('f'), ...ex, serving: rc.portions ? w / rc.portions : undefined, recipe: rc }, id);
 }
 
 // Correction d'un aliment (choix de l'utilisateur, 29/11/2026) : les recettes qui l'utilisent et les entrées du journal
@@ -712,7 +731,7 @@ function correctFood(foods, logs, food) {
   const out = { ...foods, [food.id]: food }, changed = new Set([food.id]);
   for (const r of Object.values(out)) {
     if (!r.recipe || r.id === food.id || !r.recipe.items.some(i => i.foodId === food.id)) continue;
-    const items = r.recipe.items.map(i => (i.foodId === food.id ? { ...i, name: food.name, ...scaleMacros(food, i.grams) } : i));
+    const items = r.recipe.items.map(i => (i.foodId === food.id ? { ...rescale(i, food, i.grams), name: food.name } : i));
     const nr = recipeFood(r.id, r.name, { ...r.recipe, items });
     if (nr) { if (r.brand) nr.brand = r.brand; out[r.id] = nr; changed.add(r.id); }
   }
@@ -721,7 +740,7 @@ function correctFood(foods, logs, food) {
   for (const [d, list] of Object.entries(logs)) foodLogs[d] = list.map(e => {
     if (!changed.has(e.foodId)) return e;
     count++;
-    return { ...e, name: out[e.foodId].name, ...scaleMacros(out[e.foodId], e.grams) };
+    return { ...rescale(e, out[e.foodId], e.grams), name: out[e.foodId].name };
   });
   return { foods: out, foodLogs, count };
 }
@@ -732,10 +751,18 @@ const cleanFoods = foods => {
   return out;
 };
 
-// kcal et macros pour un grammage : kcal à l'entier, macros à 0,1 g
+// kcal et macros pour un grammage : kcal à l'entier, macros à 0,1 g. Valeurs en plus connues : à 0,01 g
 function scaleMacros(food, grams) {
-  const k = grams / 100;
-  return { kcal: Math.round(food.kcal * k), p: r1(food.p * k), c: r1(food.c * k), f: r1(food.f * k) };
+  const k = grams / 100, out = { kcal: Math.round(food.kcal * k), p: r1(food.p * k), c: r1(food.c * k), f: r1(food.f * k) };
+  for (const x of EXTRA) if (typeof food[x] === 'number') out[x] = Math.round(food[x] * k * 100) / 100;
+  return out;
+}
+
+// Entrée ou ingrédient recalculé : les anciennes valeurs en plus sont retirées avant, pour ne pas garder une valeur que l'aliment n'a plus
+function rescale(e, food, grams) {
+  const out = { ...e };
+  for (const k of EXTRA) delete out[k];
+  return { ...out, grams, ...scaleMacros(food, grams) };
 }
 
 // Journal par date : { "2026-11-29": [{ id, foodId, name, grams, meal, kcal, p, c, f }] }. Entrées fausses retirées, jours vides aussi.
@@ -751,10 +778,22 @@ function cleanFoodLogs(logs) {
     if (!isDate(d) || !Array.isArray(list)) continue;
     const quick = e => { const q = isObj(e) && e.quick === true && isId(e.id) && Object.hasOwn(MEALS, e.meal) ? cleanQuick(e) : null; return q && { id: e.id, quick: true, meal: e.meal, ...q }; };
     const ok = list.map(e => (isObj(e) && e.quick === true ? quick(e) : e)).filter(e => e && (e.quick || (isObj(e) && isId(e.id) && isId(e.foodId) && isText(e.name) && Object.hasOwn(MEALS, e.meal) && inRange(e.grams, 1, 5000) && ['kcal', 'p', 'c', 'f'].every(k => inRange(e[k], 0, 50000)))))
-      .map(e => e.quick ? e : ({ id: e.id, foodId: e.foodId, name: e.name.trim().slice(0, 80), grams: e.grams, meal: e.meal, kcal: e.kcal, p: e.p, c: e.c, f: e.f }));
+      .map(e => e.quick ? e : ({ id: e.id, foodId: e.foodId, name: e.name.trim().slice(0, 80), grams: e.grams, meal: e.meal, kcal: e.kcal, p: e.p, c: e.c, f: e.f, ...cleanExtra(e, 50000) }));
     if (ok.length) out[d] = ok;
   }
   return out;
+}
+
+// Entrées notées avant les valeurs en plus (06/12/2026) : complétées depuis l'aliment connu (téléphone ou Ciqual), mêmes grammes.
+// Seules les valeurs absentes sont ajoutées, kcal et macros figées ne bougent pas
+function fillExtras(logs, foods) {
+  for (const list of Object.values(logs)) for (const e of list) {
+    const food = !e.quick && (foods[e.foodId] || BASE_FOODS[e.foodId]);
+    if (!food) continue;
+    const x = scaleMacros(food, e.grams);
+    for (const k of EXTRA) if (typeof e[k] !== 'number' && typeof x[k] === 'number') e[k] = x[k];
+  }
+  return logs;
 }
 
 // Objectifs saisis par l'utilisateur (aucun calcul) : { kcal?, p?, c?, f? }, null si aucun
@@ -768,8 +807,9 @@ function cleanGoal(g) {
 // Aliment d'une entrée du journal, pour la modifier : l'aliment connu, sinon ses valeurs pour 100 g déduites de l'entrée
 function entryFood(entry, foods) {
   if (foods[entry.foodId]) return foods[entry.foodId];
-  const k = 100 / entry.grams;
-  return { id: entry.foodId, name: entry.name, kcal: entry.kcal * k, p: entry.p * k, c: entry.c * k, f: entry.f * k };
+  const k = 100 / entry.grams, out = { id: entry.foodId, name: entry.name, kcal: entry.kcal * k, p: entry.p * k, c: entry.c * k, f: entry.f * k };
+  for (const x of EXTRA) if (typeof entry[x] === 'number') out[x] = entry[x] * k;
+  return out;
 }
 
 // Total du jour et entrées rangées par repas
@@ -793,7 +833,13 @@ function pastMeals(logs, day, meal, days = 7) {
 }
 
 function dayNutrition(entries) {
-  const sum = list => { const t = { kcal: 0, p: 0, c: 0, f: 0 }; for (const e of list) for (const k in t) t[k] += e[k]; return { kcal: Math.round(t.kcal), p: r1(t.p), c: r1(t.c), f: r1(t.f) }; };
+  // Valeurs en plus : somme de ce qui est connu ; miss[k] = entrées sans cette valeur (le total est alors un minimum)
+  const sum = list => {
+    const t = { kcal: 0, p: 0, c: 0, f: 0 }, ex = {}, miss = {};
+    for (const e of list) for (const k in t) t[k] += e[k];
+    for (const k of EXTRA) { ex[k] = r1(list.reduce((a, e) => a + (typeof e[k] === 'number' ? e[k] : 0), 0)); miss[k] = list.filter(e => typeof e[k] !== 'number').length; }
+    return { kcal: Math.round(t.kcal), p: r1(t.p), c: r1(t.c), f: r1(t.f), ...ex, miss };
+  };
   const meals = {};
   for (const m of Object.keys(MEALS)) { const list = (entries || []).filter(e => e.meal === m); meals[m] = { entries: list, ...sum(list) }; }
   return { ...sum(entries || []), meals };
@@ -809,7 +855,9 @@ function parseOffProduct(code, json) {
   const name = isText(pr.product_name) ? pr.product_name : 'Produit ' + code;
   // Marque : texte « A, B » (API) ou liste « xx:a » (moteur search.openfoodfacts.org) ; la première, sans préfixe de langue
   const brand = (Array.isArray(pr.brands) ? pr.brands[0] : typeof pr.brands === 'string' ? pr.brands.split(',')[0] : '');
-  return cleanFood({ name, brand: typeof brand === 'string' ? brand.replace(/^[a-z]{2}:/, '') : undefined, kcal, p: get('proteins_100g'), c: get('carbohydrates_100g'), f: get('fat_100g'), serving: pr.serving_quantity }, String(code));
+  // Sel absent : sodium x 2,5 (règlement UE 1169/2011, annexe I)
+  const na = get('sodium_100g'), sel = get('salt_100g') ?? (na !== undefined ? na * 2.5 : undefined);
+  return cleanFood({ name, brand: typeof brand === 'string' ? brand.replace(/^[a-z]{2}:/, '') : undefined, kcal, p: get('proteins_100g'), c: get('carbohydrates_100g'), f: get('fat_100g'), su: get('sugars_100g'), fi: get('fiber_100g'), ag: get('saturated-fat_100g'), sel, serving: pr.serving_quantity }, String(code));
 }
 
 // Cibles caloriques (choix de l'utilisateur, 29/11/2026, sauf Mifflin-St Jeor, formule publiée en 1990)
@@ -919,7 +967,7 @@ function migrate(d, defaultProgram, today) {
   const prev = isObj(d.prev) && !validateProgram(d.prev.program).length ? { program: undated(d.prev.program), start: isDate(d.prev.start) ? d.prev.start : null } : null;
   // Programme en attente de sa date de début
   const next = profile && d.next && !validateProgram(d.next).length ? undated(d.next) : null;
-  return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: cleanFoodLogs(d.foodLogs), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
+  return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

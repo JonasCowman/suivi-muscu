@@ -694,7 +694,7 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.ok(L.searchFoods(L.BASE_FOODS, 'riz cuit').some(f => f.id === 'ciqual_9104'), 'riz cuit → Riz blanc, cuit');
   assert.strictEqual(L.searchFoods(L.BASE_FOODS, 'riz').length, 20, '20 résultats au plus');
   // Ligne recopiée du fichier source : kcal UE 1169/2011, protéines N x 6,25 ; « traces » de glucides → 0
-  assert.deepStrictEqual(L.BASE_FOODS.ciqual_17270, { id: 'ciqual_17270', name: "Huile d'olive vierge extra", kcal: 899, p: 0.3, c: 0, f: 99.9 });
+  assert.deepStrictEqual(L.BASE_FOODS.ciqual_17270, { id: 'ciqual_17270', name: "Huile d'olive vierge extra", kcal: 899, p: 0.3, c: 0, f: 99.9, su: 0, fi: 0, ag: 15.2, sel: 0 }, 'valeurs en plus lues dans la table');
   assert.strictEqual(L.searchFoods({ m9: { ...food, id: 'm9', name: 'Riz maison' }, ...L.BASE_FOODS }, 'riz')[0].id, 'm9', 'aliment du téléphone avant la table');
 
   // Journal : total, repas, sous-totaux
@@ -706,6 +706,33 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.strictEqual(day.meals.matin.entries.length, 2);
   assert.strictEqual(day.meals.midi.kcal, 0);
   assert.deepStrictEqual(L.dayNutrition(undefined).kcal, 0, 'jour sans entrée');
+
+  // Sucres, fibres, AGS, sel (06/12/2026) : facultatifs, inconnus jamais comptés comme 0
+  const fx = L.cleanFood({ name: 'Skyr test', kcal: 60, p: 10, c: 4, f: 0.2, su: '4,1', fi: 0, ag: 0.1, sel: 101 }, 'mx');
+  assert.deepStrictEqual([fx.su, fx.fi, fx.ag, fx.sel], [4.1, 0, 0.1, undefined], 'virgule lue, 0 gardé, hors bornes = inconnu');
+  assert.deepStrictEqual(L.scaleMacros(fx, 150), { kcal: 90, p: 15, c: 6, f: 0.3, su: 6.15, fi: 0, ag: 0.15 }, 'valeurs connues seulement');
+  const dx = L.dayNutrition([{ ...e('midi', 100, 1), su: 2, sel: 0.5 }, e('midi', 100, 1), { ...e('soir', 100, 1), su: 3 }]);
+  assert.strictEqual(dx.su, 5);
+  assert.deepStrictEqual(dx.miss, { su: 1, fi: 3, ag: 3, sel: 2 }, 'entrées sans la valeur comptées à part');
+  assert.strictEqual(dx.meals.soir.miss.su, 0);
+  // Recalcul : une valeur que l'aliment n'a plus disparaît de l'entrée
+  assert.strictEqual(L.rescale({ ...e('midi', 100, 1), sel: 9 }, { kcal: 100, p: 1, c: 1, f: 1 }, 200).sel, undefined);
+  assert.strictEqual(L.rescale(e('midi', 100, 1), fx, 200).grams, 200);
+  // Recette : valeur connue seulement si chaque ingrédient la donne
+  const rx = L.recipeFood('rx', 'Bol', { items: [{ foodId: 'a', name: 'A', grams: 100, kcal: 100, p: 1, c: 1, f: 1, su: 5, fi: 2 }, { foodId: 'b', name: 'B', grams: 100, kcal: 100, p: 1, c: 1, f: 1, su: 1 }] });
+  assert.deepStrictEqual([rx.su, rx.fi], [3, undefined]);
+  // Open Food Facts : sel lu, sinon sodium x 2,5
+  const offx = L.parseOffProduct('123', { status: 1, product: { product_name: 'P', nutriments: { 'energy-kcal_100g': 50, proteins_100g: 1, carbohydrates_100g: 2, fat_100g: 3, sugars_100g: 1.5, fiber_100g: 2, 'saturated-fat_100g': 0.4, sodium_100g: 0.2 } } });
+  assert.deepStrictEqual([offx.su, offx.fi, offx.ag, offx.sel], [1.5, 2, 0.4, 0.5]);
+  // Anciennes entrées complétées par migrate() depuis l'aliment connu, kcal figées inchangées
+  const old = L.migrate({ logs: {}, foods: { mx: fx }, foodLogs: { '2026-12-01': [{ id: 'e1', foodId: 'mx', name: 'Skyr test', grams: 200, meal: 'matin', kcal: 999, p: 1, c: 1, f: 1 }, { id: 'e2', foodId: 'ciqual_17270', name: 'Huile', grams: 10, meal: 'midi', kcal: 90, p: 0, c: 0, f: 10 }] } }, DEF);
+  const [o1, o2] = old.foodLogs['2026-12-01'];
+  assert.deepStrictEqual([o1.kcal, o1.su, o1.sel], [999, 8.2, undefined]);
+  assert.strictEqual(o2.ag, 1.52, 'aliment Ciqual retrouvé');
+  // Repères : AGS = 12 % des kcal / 9 ; sans cible, 2000 kcal signalées
+  assert.deepStrictEqual(L.nutriRefs(2700), { kcal: 2700, assumed: false, su: { max: 100 }, fi: { goal: 30, min: 25 }, ag: { max: 36 }, sel: { max: 5 } });
+  assert.strictEqual(L.nutriRefs(undefined).ag.max, 27);
+  assert.strictEqual(L.nutriRefs(0).assumed, true);
 
   // Open Food Facts : produit trouvé, kJ seuls convertis, produit introuvable ou incomplet refusé
   const off = (n, extra = {}) => ({ status: 1, product: { product_name: 'Produit fictif', brands: 'Marque A, Marque B', serving_quantity: '30', nutriments: n, ...extra } });
