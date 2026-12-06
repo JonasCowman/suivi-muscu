@@ -111,7 +111,7 @@ function viewDash() {
   let h = `<div class="row"><div><div class="mut">${hello}${esc(m.phase || '')}${m.kcal ? ' · ' + esc(m.kcal) : ''}</div><h1>${esc(m.name)} · Semaine ${w}</h1></div><span class="pill">RIR ${esc(rirFor(w, { big: true }, f))}</span></div>`;
   if (notStarted) h += `<div class="banner info">Le programme démarre le ${esc(frDate(P.start))}.</div>`;
   h += `<div class="mut" style="margin-bottom:14px">Semaine ${w} sur ${P.weeks}${shiftCount() ? ` · calendrier décalé de ${shiftCount()} sem.` : ''}</div>`;
-  { const nd = nutriDay(t); h += `<div class="card"><div class="row"><h2 style="margin:0">Nutrition du jour${nd.goal && nd.base.kcal ? ` · ${nd.day.training && !nd.day.light ? 'jour ON' : 'jour OFF'}` : ''}</h2><button class="ghost" style="min-height:44px" data-tab="nutri">Ouvrir ›</button></div>${renderMacroRings(nd.t, nd.g)}</div>`; }
+  { const nd = nutriDay(t); h += `<div class="card"><div class="row"><h2 style="margin:0">Nutrition du jour${nd.goal && nd.base.kcal ? ` · ${nd.day.light ? 'semaine allégée' : nd.day.training ? 'jour ON' : 'jour OFF'}` : ''}</h2><button class="ghost" style="min-height:44px" data-tab="nutri">Ouvrir ›</button></div>${renderMacroRings(nd.t, nd.g)}</div>`; }
   if (m.deload) h += `<div class="banner info">Semaine allégée : moitié des séries, mêmes charges, RIR ${esc(P.rirLight || '3-4')}.</div>`;
   const end = P.generated ? cycleState(t, db.shifts) : null;
   if (db.next) h += `<div class="banner info">Nouveau cycle prêt : début le ${esc(frDate(db.next.start))}.<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="next-cancel">Annuler ce nouveau cycle</button></div>`;
@@ -512,10 +512,12 @@ function viewNutri() {
   if (n.day !== today()) h += `<button class="ghost" style="width:100%;min-height:44px;margin-bottom:10px" data-a="nday" data-d="0">Revenir à aujourd'hui</button>`;
   const cyc = goal && base.kcal;
   h += `<div class="row" style="margin-bottom:10px">${cyc ? `<button class="${day.training && !day.light ? 'on-sel' : ''}" style="min-height:44px" data-a="train-toggle" aria-pressed="${day.training}">${day.training ? 'Jour ON' : 'Jour OFF'}${day.manual ? ' · à la main' : ''}</button>` : '<span></span>'}<button class="ghost" style="min-height:44px" data-a="goal-toggle" aria-expanded="${n.goals}">Objectifs</button></div>`;
+  // Cibles enregistrées avant le 06/12/2026 : sans métabolisme ni dépense, plancher de la sèche et semaine allégée en version simple
+  if ((goal === 'cut' && base.kcal && !base.bmr) || (goal === 'bulk' && base.kcal && !base.tdee)) h += `<div class="mut" style="margin-bottom:10px">Ouvre Objectifs › Calculer mes cibles, puis Appliquer, une fois : ${goal === 'cut' ? 'le plancher de la sèche' : 'la semaine allégée'} en a besoin.</div>`;
   if (n.goals) h += `<div class="card">${viewNutriGoals(base, goal)}</div>`;
   // Résumé : arc des calories restantes, mangées à gauche, séance (cyclage) à droite
   const left = g.kcal ? g.kcal - t.kcal : null, L = Math.PI * 80, pct = g.kcal ? Math.min(1, t.kcal / g.kcal) : 0;
-  const seance = !cyc ? '—' : day.training && !day.light ? `+${g.delta} kcal` : `Repos · ${g.delta} kcal`;
+  const seance = !cyc ? '—' : day.light ? `Allégée${g.delta ? ` · ${g.delta} kcal` : ''}` : day.training ? `+${g.delta} kcal` : `Repos · ${g.delta} kcal`;
   h += `<div class="card"><div class="arcrow"><div class="side"><b>${t.kcal}</b><span>Mangées</span></div><div class="arc"><svg viewBox="0 0 200 110" aria-hidden="true"><path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="#2e323c" stroke-width="12" stroke-linecap="round"/><path d="M20 100 A80 80 0 0 1 180 100" fill="none" stroke="${left !== null && left < 0 ? 'var(--danger)' : 'var(--acc)'}" stroke-width="12" stroke-linecap="round" stroke-dasharray="${L.toFixed(1)}" stroke-dashoffset="${(L * (1 - pct)).toFixed(1)}"/></svg><div class="arcv" role="img" aria-label="${left === null ? `${t.kcal} kcal mangées, pas de cible` : left >= 0 ? `${left} kcal restantes sur ${g.kcal}` : `${-left} kcal de trop sur ${g.kcal}`}"><b${left !== null && left < 0 ? ' style="color:var(--danger)"' : ''}>${left === null ? '—' : Math.abs(left)}</b><span>${left === null ? 'pas de cible' : left >= 0 ? 'Restantes' : 'En trop'}</span></div></div><div class="side"><b style="font-size:15px">${seance}</b><span>Séance</span></div></div>`;
   h += `<div class="grid3">${[['c', 'Glucides', 'var(--acc)'], ['p', 'Protéines', 'var(--ok)'], ['f', 'Lipides', 'var(--macro-f)']].map(([k, l, col]) => `<div><div class="mut">${l}</div>${hbar(t[k], g[k], col)}<div style="font-size:14px;margin-top:4px">${fmt(t[k])}${g[k] ? ` / ${g[k]}` : ''} g</div></div>`).join('')}</div></div>`;
   h += viewDayExtras(t, g);
@@ -1321,7 +1323,7 @@ document.addEventListener('click', ev => {
     if (ui.err.calc) { ui.nutri.calc = null; return render(); }
     ui.nutri.calc = calcBaseNutrition({ sexe: pr.sexe, poids: last.poids, taille: pr.taille, age, activity: pr.activity, goal: pr.nutriGoal }); render();
   }
-  else if (a === 'nutri-apply') { const c = ui.nutri.calc; db.macroGoal = cleanGoal({ kcal: c.kcal, p: c.p, c: c.c, f: c.f }); ui.nutri.calc = null; save(); render(); }
+  else if (a === 'nutri-apply') { const c = ui.nutri.calc; db.macroGoal = cleanGoal({ kcal: c.kcal, p: c.p, c: c.c, f: c.f, bmr: c.bmr, tdee: c.tdee }); ui.nutri.calc = null; save(); render(); }
   else if (a === 'goal-save') {
     const g = {};
     document.querySelectorAll('[data-goal]').forEach(i => { g[i.dataset.goal] = i.value === '' ? undefined : +i.value; });
@@ -1330,7 +1332,7 @@ document.addEventListener('click', ev => {
     const split = cleanMealSplit(sp);
     ui.err.goals = split ? '' : `Parts des repas : des nombres entiers dont le total fait 100 (actuellement ${Object.values(sp).reduce((x, y) => x + y, 0)}).`;
     if (!split) return showErr('goals');
-    db.macroGoal = cleanGoal(g); db.mealSplit = Object.keys(MEAL_SPLIT).every(m => split[m] === MEAL_SPLIT[m]) ? null : split; ui.nutri.goals = false; save(); render();
+    db.macroGoal = cleanGoal({ ...g, bmr: (db.macroGoal || {}).bmr, tdee: (db.macroGoal || {}).tdee }); db.mealSplit = Object.keys(MEAL_SPLIT).every(m => split[m] === MEAL_SPLIT[m]) ? null : split; ui.nutri.goals = false; save(); render();
   }
   else if (a === 'scan') startScan();
   else if (a === 'scan-stop') stopScan();

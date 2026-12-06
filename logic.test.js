@@ -862,12 +862,35 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
     const a = L.dailyTargets(base, { isTraining: true, goal, sessions: n }).kcal, b = L.dailyTargets(base, { isTraining: false, goal, sessions: n }).kcal;
     assert.ok(Math.abs(n * a + (7 - n) * b - 7 * base.kcal) <= 7, `${goal}, ${n} séances : moyenne de la semaine sur la cible`);
   }
-  assert.strictEqual(L.dailyTargets(base, { isTraining: true, goal: 'bulk', sessions: 4 }).kcal, 2670 + 320, 'prise de masse +12 %');
-  assert.strictEqual(L.dailyTargets(base, { isTraining: true, goal: 'cut', sessions: 4 }).kcal, 2670 + 401, 'sèche +15 %');
-  assert.strictEqual(L.dailyTargets(base, { isTraining: true, goal: 'maintain', sessions: 4, light: true }).kcal, 2314, 'semaine allégée : jour OFF');
+  // Baisse du jour de repos limitée à 15 % de la cible : 2670 - 400,5 ; hausse recalculée 400,5 x 3 / 4 (règle du 06/12/2026)
+  assert.strictEqual(L.dailyTargets(base, { isTraining: true, goal: 'bulk', sessions: 4 }).kcal, 2970, 'prise de masse : +12 % voulu, baisse limitée à 15 %');
+  assert.strictEqual(L.dailyTargets(base, { isTraining: false, goal: 'bulk', sessions: 4 }).kcal, 2270, 'jour de repos : -15 % au plus');
+  assert.strictEqual(L.dailyTargets(base, { isTraining: true, goal: 'maintain', sessions: 4, light: true }).kcal, 2670, 'semaine allégée : sans cyclage');
   assert.deepStrictEqual(L.dailyTargets(base, { isTraining: true, goal: undefined, sessions: 4 }), { ...base, delta: 0 }, 'sans objectif : pas de cyclage');
   assert.strictEqual(L.dailyTargets(base, { isTraining: true, goal: 'maintain', sessions: 0 }).kcal, 2670);
   assert.strictEqual(L.dailyTargets({ kcal: 2000 }, { isTraining: true, goal: 'maintain', sessions: 4 }).c, undefined, 'sans cible de glucides : kcal seules');
+
+  // Plan du 06/12/2026 (choix de l'utilisateur) : plancher du jour, cyclage borné, semaine allégée plate
+  const cut = L.calcBaseNutrition({ ...h, goal: 'cut' }), cyc = (b, n, goal, light) => [true, false].map(t => L.dailyTargets(b, { isTraining: t, goal, sessions: n, light }));
+  const [c4on, c4off] = cyc(cut, 4, 'cut');
+  assert.deepStrictEqual([c4on.kcal, c4off.kcal], [2504, 1958], 'sèche 4 séances : repos bloqué à 1,1 x 1780, hausse recalculée');
+  assert.strictEqual(4 * c4on.kcal + 3 * c4off.kcal, 7 * 2270, 'sèche 4 séances : moyenne de la semaine exacte');
+  const [c6on, c6off] = cyc(cut, 6, 'cut');
+  assert.deepStrictEqual([c6on.kcal, c6off.kcal], [2322, 1958], 'sèche 6 séances : pas de chute du jour de repos');
+  assert.strictEqual(6 * c6on.kcal + c6off.kcal, 7 * 2270, 'sèche 6 séances : moyenne exacte');
+  for (const n of [0, 7]) assert.deepStrictEqual(cyc(cut, n, 'cut').map(x => x.kcal), [2270, 2270], `${n} séance(s) : sans cyclage, sans NaN`);
+  const fem = L.calcBaseNutrition({ sexe: 'f', poids: 55, taille: 165, age: 30, activity: '1.35', goal: 'cut' });
+  assert.strictEqual(fem.kcal, 1397, 'petit gabarit : cible au plancher 1,1 x 1270,25');
+  assert.ok(fem.c >= 50 && Math.abs(fem.p * 4 + fem.c * 4 + fem.f * 9 - fem.kcal) <= 2, 'petit gabarit : glucides ≥ 50 g, macros = calories');
+  assert.deepStrictEqual(cyc(fem, 4, 'cut').map(x => x.kcal), [1397, 1397], 'petit gabarit : cyclage coupé au plancher');
+  for (const [goal, n] of [['cut', 4], ['bulk', 3], ['maintain', 5], ['cut', 6], ['bulk', 6]]) {
+    const b = L.calcBaseNutrition({ ...h, goal });
+    for (const d of cyc(b, n, goal)) assert.ok(d.c >= 50 && Math.abs(d.p * 4 + d.c * 4 + d.f * 9 - d.kcal) <= 4, `${goal} ${n} séances : glucides ≥ 50 g, macros = calories`);
+  }
+  assert.deepStrictEqual(cyc(L.calcBaseNutrition({ ...h, goal: 'bulk' }), 4, 'bulk', true).map(x => x.kcal), [2670, 2670], 'semaine allégée en prise de masse : dépense du jour');
+  assert.deepStrictEqual(cyc(cut, 4, 'cut', true).map(x => x.kcal), [2270, 2270], 'semaine allégée en sèche : cible plate');
+  assert.deepStrictEqual(cyc({ kcal: 2900, p: 160, c: 380, f: 80 }, 4, 'bulk', true).map(x => x.kcal), [2900, 2900], 'cibles à la main, semaine allégée : cible plate');
+  assert.deepStrictEqual(L.cleanGoal({ kcal: 2270, p: 176, c: 248, f: 64, bmr: 1780, tdee: 2670 }), { kcal: 2270, p: 176, c: 248, f: 64, bmr: 1780, tdee: 2670 }, 'métabolisme et dépense gardés avec les cibles');
 
   // Jour d'entraînement : séance commencée ce jour-là, ou jour prévu par le programme
   const logs = { '2026-11-30|lundi': { ex: {}, start: new Date('2026-12-02T10:00:00').getTime() } };

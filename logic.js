@@ -936,7 +936,7 @@ function fillExtras(logs, foods) {
 function cleanGoal(g) {
   if (!isObj(g)) return null;
   const out = {};
-  for (const k of ['kcal', 'p', 'c', 'f']) { const v = num(g[k]); if (inRange(v, 1, 20000)) out[k] = Math.round(v); }
+  for (const k of ['kcal', 'p', 'c', 'f', 'bmr', 'tdee']) { const v = num(g[k]); if (inRange(v, 1, 20000)) out[k] = Math.round(v); }
   return Object.keys(out).length ? out : null;
 }
 
@@ -1005,9 +1005,10 @@ const CYCLE_ON = { maintain: 0.10, bulk: 0.12, cut: 0.15 }; // hausse des kcal u
 function calcBaseNutrition({ sexe, poids, taille, age, activity, goal }) {
   if (!(poids > 0 && taille > 0 && age > 0 && Object.hasOwn(ACTIVITY, String(activity)) && Object.hasOwn(NUTRI_GOALS, goal))) return null;
   const bmr = 10 * poids + 6.25 * taille - 5 * age + (sexe === 'f' ? -161 : 5), tdee = bmr * Number(activity);
-  const kcal = Math.round(goal === 'bulk' ? tdee + 250 : goal === 'cut' ? Math.max(tdee - 400, bmr * 1.1) : tdee);
   const p = Math.round((goal === 'cut' ? 2.2 : 2.0) * poids), f = Math.round((goal === 'cut' ? 0.8 : goal === 'bulk' ? 1.0 : 0.9) * poids);
-  return { bmr: Math.round(bmr), tdee: Math.round(tdee), kcal, p, c: Math.max(50, Math.round((kcal - (p * 4 + f * 9)) / 4)), f };
+  // Cible jamais sous le plancher du jour : calories et macros restent cohérentes (glucides ≥ 50 g)
+  const kcal = Math.round(Math.max(goal === 'bulk' ? tdee + 250 : goal === 'cut' ? tdee - 400 : tdee, dayFloor({ bmr, p, f }, goal)));
+  return { bmr: Math.round(bmr), tdee: Math.round(tdee), kcal, p, c: Math.round((kcal - (p * 4 + f * 9)) / 4), f };
 }
 
 // Jour d'entraînement : séance commencée ce jour-là, ou séance prévue ce jour de la semaine (programme avec dow)
@@ -1016,15 +1017,24 @@ function isTrainingDay(date, logs, sessions) {
   return Object.values(logs).some(l => l.start > 0 && new Date(l.start).toLocaleDateString('sv-SE') === date) || sessions.some(s => s.dow === dow);
 }
 
-// Cible du jour : jour ON + CYCLE_ON, jour OFF calculé pour que la semaine retombe sur la cible (choix de l'utilisateur),
-// selon le nombre de séances par semaine. Écart porté par les glucides. Semaine allégée : jour OFF tous les jours.
+// Plancher d'un jour (choix de l'utilisateur, 06/12/2026) : protéines + lipides + 50 g de glucides ;
+// en sèche, aussi 1,1 x métabolisme de base (s'il est connu : cibles calculées)
+function dayFloor({ bmr, p, f }, goal) {
+  const mac = p > 0 && f > 0 ? p * 4 + f * 9 + 50 * 4 : 0;
+  return goal === 'cut' && bmr > 0 ? Math.max(1.1 * bmr, mac) : mac;
+}
+
+// Cible du jour (choix de l'utilisateur, 29/11 puis 06/12/2026) : un jour de repos baisse, sans passer sous le plancher
+// ni de plus de 15 % ; la hausse des jours d'entraînement est recalculée pour que la semaine retombe sur la cible.
+// Écart porté par les glucides. Semaine allégée : sans cyclage, dépense du jour en prise de masse (si connue), sinon la cible.
 function dailyTargets(base, { isTraining, goal, sessions, light }) {
-  const on = CYCLE_ON[goal];
-  if (!on || !base.kcal || !(sessions > 0 && sessions < 7)) return { ...base, delta: 0 };
-  const pct = !light && isTraining ? on : -sessions * on / (7 - sessions), delta = Math.round(base.kcal * pct);
-  const out = { ...base, kcal: base.kcal + delta, delta };
-  if (base.c) out.c = Math.max(0, Math.round(base.c + delta / 4));
-  return out;
+  const on = CYCLE_ON[goal], k = base.kcal;
+  if (!on || !k) return { ...base, delta: 0 };
+  const day = kcal => { const delta = Math.round(kcal) - k, out = { ...base, kcal: k + delta, delta }; if (base.c) out.c = Math.max(0, Math.round(base.c + delta / 4)); return out; };
+  if (light) return day(goal === 'bulk' && base.tdee ? base.tdee : k);
+  if (!(sessions > 0 && sessions < 7)) return day(k);
+  const rest = 7 - sessions, down = Math.min(sessions * k * on / rest, Math.max(0, k - dayFloor(base, goal)), k * 0.15);
+  return day(isTraining ? k + down * rest / sessions : k - down);
 }
 
 // Recherche par nom ou marque, sans accents ni majuscules ; code-barres exact aussi.
