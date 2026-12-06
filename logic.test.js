@@ -740,6 +740,20 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.strictEqual(renC.foodLogs, nlogs, 'journal Ciqual inchangé');
   assert.strictEqual(L.BASE_FOODS.ciqual_17270.name, "Huile d'olive vierge extra", 'table Ciqual intacte');
   assert.strictEqual(L.renameFood({ mx: fx }, nlogs, 'mx', '   ', L.BASE_FOODS, 'm2'), null, 'nom vide refusé');
+  // Portions : grammes d'un nombre de portions, portion définie, nombre gardé dans le journal
+  assert.strictEqual(L.portionGrams(30, 2), 60);
+  assert.strictEqual(L.portionGrams(45, 0.5), 22.5);
+  assert.strictEqual(L.portionGrams(30, 0), null, '0 portion refusé');
+  assert.strictEqual(L.portionGrams(30, 200), null, 'plus de 5000 g refusé');
+  const sv = L.setServing({ mx: fx }, 'mx', 40, L.BASE_FOODS, 'mnew');
+  assert.strictEqual(sv.foods.mx.serving, 40, 'portion d’un aliment du téléphone');
+  const svC = L.setServing({}, 'ciqual_17270', 15, L.BASE_FOODS, 'mnew');
+  assert.ok(svC.foods.mnew && svC.foods.mnew.serving === 15 && !L.BASE_FOODS.ciqual_17270.serving, 'Ciqual copié, table intacte');
+  assert.strictEqual(L.setServing({ mx: fx }, 'mx', 0, L.BASE_FOODS, 'm2'), null, 'portion de 0 g refusée');
+  assert.strictEqual(L.setServing({ r1: { ...fx, id: 'r1', recipe: { items: [] } } }, 'r1', 50, L.BASE_FOODS, 'm2'), null, 'recette refusée');
+  const porLog = L.cleanFoodLogs({ '2026-12-06': [{ id: 'e1', foodId: 'mx', name: 'X', grams: 60, por: 2, meal: 'matin', kcal: 10, p: 1, c: 1, f: 1 }, { id: 'e2', foodId: 'mx', name: 'X', grams: 60, por: -1, meal: 'matin', kcal: 10, p: 1, c: 1, f: 1 }] })['2026-12-06'];
+  assert.strictEqual(porLog[0].por, 2, 'nombre de portions gardé');
+  assert.ok(!('por' in porLog[1]) && porLog[1].grams === 60, 'nombre faux retiré, entrée gardée');
   assert.strictEqual(L.renameFood({}, nlogs, 'inconnu', 'X', L.BASE_FOODS, 'm2'), null);
 
   // Repères : AGS = 12 % des kcal / 9 ; sans cible, 2000 kcal signalées

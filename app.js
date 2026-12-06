@@ -362,7 +362,8 @@ function nutriDay(date) {
 // Illustration du repas (images de app/img, fond de la couleur des cartes), décorative : le nom est écrit à côté
 const mealIcon = (m, size = 52) => `<img class="mimg" src="img/repas-${m}.webp" alt="" width="${size}" height="${size}">`;
 const hbar = (v, goal, col = 'var(--acc)') => `<div class="hbar"><div style="width:${goal ? Math.min(100, Math.round(v / goal * 100)) : 0}%;background:${col}"></div></div>`;
-const entryRow = e => `<div class="row" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><button class="ghost" style="flex:1;text-align:left;border:none;padding:6px 0;min-height:44px" data-a="entry-edit" data-id="${e.id}" aria-label="Modifier ${esc(e.name)}, ${e.quick ? 'ajout rapide' : fmt(e.grams) + ' g'}"><span style="display:block">${esc(e.name)}${e.quick ? ' <span class="tag">rapide</span>' : ''}</span><span class="mut" style="display:block">${e.quick ? '' : fmt(e.grams) + ' g · '}${e.kcal} kcal · ${macroLine(e)} ›</span></button><button class="ghost" style="min-width:44px;min-height:44px" data-a="entry-del" data-id="${e.id}" aria-label="Retirer ${esc(e.name)}">×</button></div>`;
+const qtyText = e => `${e.por ? `${fmt(e.por)} portion${e.por > 1 ? 's' : ''} · ` : ''}${fmt(e.grams)} g`;
+const entryRow = e => `<div class="row" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><button class="ghost" style="flex:1;text-align:left;border:none;padding:6px 0;min-height:44px" data-a="entry-edit" data-id="${e.id}" aria-label="Modifier ${esc(e.name)}, ${e.quick ? 'ajout rapide' : qtyText(e)}"><span style="display:block">${esc(e.name)}${e.quick ? ' <span class="tag">rapide</span>' : ''}</span><span class="mut" style="display:block">${e.quick ? '' : qtyText(e) + ' · '}${e.kcal} kcal · ${macroLine(e)} ›</span></button><button class="ghost" style="min-width:44px;min-height:44px" data-a="entry-del" data-id="${e.id}" aria-label="Retirer ${esc(e.name)}">×</button></div>`;
 
 // Onglet Nutrition sur deux niveaux : la journée (résumé + 4 repas), puis un repas ; écran d'ajout réglé sur un repas
 function viewNutri() {
@@ -585,19 +586,32 @@ function viewFoodSheet() {
   if (f.brand) h += `<div class="mut">${esc(f.brand)}</div>`;
   // Valeurs pour le poids saisi seulement (repas choisi dans le titre)
   h += `<div id="npv">${foodPreview()}</div><div id="npvsr" class="sr" aria-live="polite"></div>`;
-  h += `<label class="qty"><input type="number" inputmode="decimal" min="1" max="5000" data-ng value="${esc(n.grams)}" aria-label="Quantité en grammes"><span aria-hidden="true">g</span></label><div id="ngh" class="mut" aria-live="polite">${gramsHint()}</div>`;
+  // Portions : choix g | portion si l'aliment en a une, sinon « Définir une portion » (pas pour une recette : portions dans la recette)
+  const sv = f.serving, pm = !!(n.por && sv), v = +n.grams;
+  if (sv) h += `<div class="seg unit" role="group" aria-label="Unité">${[['g', 'Grammes'], ['por', `Portion · ${sv} g`]].map(([u, l]) => `<button${(u === 'por') === pm ? ' class="on-sel" aria-pressed="true"' : ' aria-pressed="false"'} data-a="unit" data-u="${u}">${l}</button>`).join('')}</div>`;
+  h += `<label class="qty"><input type="number" inputmode="decimal" min="${pm ? 0.1 : 1}" max="5000" step="any" data-ng value="${esc(n.grams)}" aria-label="${pm ? 'Nombre de portions' : 'Quantité en grammes'}"><span id="nunit" aria-hidden="true">${pm ? (v > 1 ? 'portions' : 'portion') : 'g'}</span></label><div id="ngh" class="mut" aria-live="polite">${gramsHint()}</div>`;
   const on = g => +n.grams === +g ? ' class="on-sel" aria-pressed="true"' : ' aria-pressed="false"';
-  h += `<div class="seg gsc">${[50, 100, 150, 200].map(g => `<button${on(g)} data-a="grams" data-g="${g}">${g} g</button>`).join('')}${f.serving ? `<button${on(f.serving)} data-a="grams" data-g="${f.serving}">Portion</button>` : ''}</div>`;
+  h += `<div class="seg gsc">${(pm ? [[0.5, '½'], [1, '1'], [2, '2'], [3, '3']] : [50, 100, 150, 200].map(g => [g, g + ' g'])).map(([g, l]) => `<button${on(g)} data-a="grams" data-g="${g}"${pm ? ` aria-label="${g === 0.5 ? 'Une demi-portion' : `${l} portion${g > 1 ? 's' : ''}`}"` : ''}>${l}</button>`).join('')}</div>`;
+  if (!sv && !f.recipe && (db.foods[f.id] || BASE_FOODS[f.id])) h += n.setSv === f.id
+    ? `<label class="mut" style="display:block;margin-top:10px">Grammes d'une portion${BASE_FOODS[f.id] && !db.foods[f.id] ? ' (copie gardée dans Mes aliments)' : ''}<input type="number" inputmode="numeric" min="1" max="2000" step="1" data-sv style="${FIELD}"></label><div class="err" id="err-sv" role="alert">${esc(ui.err.sv || '')}</div><div class="row" style="margin-top:6px"><button class="ghost" style="flex:1;min-height:44px" data-a="sv-cancel">Annuler</button><button class="primary" style="flex:1;min-height:44px" data-a="sv-ok">OK</button></div>`
+    : `<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="sv-def">+ Définir une portion</button>`;
   h += `<div class="err" id="err-grams" role="alert">${esc(ui.err.grams || '')}</div><div class="row" style="margin-top:10px"><button class="ghost" style="flex:1;min-height:44px" data-a="${n.edit ? 'edit-cancel' : 'food-close'}">Annuler</button><button class="primary" style="flex:1;min-height:44px" data-a="${ing ? 'ing-add' : n.edit ? 'entry-save' : 'food-add'}" data-meal="${meal}">${ing ? 'Ajouter à la recette' : n.edit ? 'Enregistrer' : 'Ajouter au journal'}</button></div>`;
   return h;
 }
 
 const gramsOk = g => g >= 1 && g <= 5000;
-const gramsHint = () => gramsOk(+ui.nutri.grams) ? '' : 'Indique un poids entre 1 et 5000 g.';
+// Grammes de la quantité saisie (en portions : nombre × portion de l'aliment) ; null si invalide
+const qtyGrams = () => { const n = ui.nutri, v = +n.grams; return n.por && n.food.serving ? portionGrams(n.food.serving, v) : gramsOk(v) ? v : null; };
+const gramsHint = () => {
+  const n = ui.nutri, g = qtyGrams(), pm = n.por && n.food.serving;
+  if (g === null) return pm ? 'Indique un nombre de portions (1 à 5000 g en tout).' : 'Indique un poids entre 1 et 5000 g.';
+  return pm ? `${fmt(+n.grams)} × ${n.food.serving} g = ${fmt(g)} g` : '';
+};
+const gramsErr = () => qtyGrams() === null ? gramsHint() : '';
 function foodPreview() {
-  const g = +ui.nutri.grams;
+  const g = qtyGrams();
   // Poids invalide : cartes gardées avec « - », pour que rien ne bouge sous le doigt
-  const x = gramsOk(g) ? scaleMacros(ui.nutri.food, g) : {}, b = k => `<b data-k="${k}" data-v="${x[k] ?? ''}">${showVal(k, x[k])}</b>`;
+  const x = g ? scaleMacros(ui.nutri.food, g) : {}, b = k => `<b data-k="${k}" data-v="${x[k] ?? ''}">${showVal(k, x[k])}</b>`;
   const cards = [['kcal', 'kcal', 'var(--txt)'], ['p', 'Protéines', 'var(--ok)'], ['c', 'Glucides', 'var(--acc)'], ['f', 'Lipides', 'var(--macro-f)']];
   // Inconnu = « - », jamais 0 (choix de l'utilisateur)
   const pills = [['su', 'Sucres', 'var(--warn)'], ['sel', 'Sel', 'var(--danger)'], ['fi', 'Fibres', 'var(--ok)'], ['ag', 'Graisses sat.', 'var(--macro-f)']];
@@ -610,24 +624,25 @@ const showVal = (k, v) => typeof v !== 'number' ? '-' : k === 'kcal' ? String(Ma
 let tweenRaf = 0;
 function tweenPreview() {
   cancelAnimationFrame(tweenRaf);
-  const g = +ui.nutri.grams, x = gramsOk(g) ? scaleMacros(ui.nutri.food, g) : {}, els = [...document.querySelectorAll('#npv [data-k]')];
+  const g = qtyGrams(), x = g ? scaleMacros(ui.nutri.food, g) : {}, els = [...document.querySelectorAll('#npv [data-k]')];
   const from = els.map(el => el.dataset.v === '' ? null : +el.dataset.v), t0 = performance.now(), still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const step = now => {
     const t = still ? 1 : Math.min(1, (now - t0) / 300), e = t < .5 ? 4 * t ** 3 : 1 - (-2 * t + 2) ** 3 / 2;
     els.forEach((el, i) => { const to = x[el.dataset.k], v = typeof to !== 'number' ? null : from[i] == null ? to : from[i] + (to - from[i]) * e; el.dataset.v = v ?? ''; el.textContent = showVal(el.dataset.k, v); });
     if (t < 1) tweenRaf = requestAnimationFrame(step);
-    else if ($('#npvsr')) $('#npvsr').textContent = gramsOk(g) ? `${x.kcal} kcal, protéines ${showVal('p', x.p)}, glucides ${showVal('c', x.c)}, lipides ${showVal('f', x.f)}` : '';
+    else if ($('#npvsr')) $('#npvsr').textContent = g ? `${x.kcal} kcal, protéines ${showVal('p', x.p)}, glucides ${showVal('c', x.c)}, lipides ${showVal('f', x.f)}` : '';
   };
   tweenRaf = requestAnimationFrame(step);
 }
 // Quantité changée sans redessiner la page (focus gardé dans le champ)
 function gramsChanged(v) {
   ui.nutri.grams = v; tweenPreview(); $('#ngh').textContent = gramsHint();
+  if (ui.nutri.por && ui.nutri.food.serving) $('#nunit').textContent = +v > 1 ? 'portions' : 'portion';
   document.querySelectorAll('[data-a=grams]').forEach(b => { const on = +b.dataset.g === +v; b.classList.toggle('on-sel', on); b.setAttribute('aria-pressed', on); });
 }
 const mealSelect = cur => `<span class="hselw"><select class="hsel" data-nm aria-label="Repas">${Object.entries(MEALS).map(([m, l]) => `<option value="${m}"${m === cur ? ' selected' : ''}>${l}</option>`).join('')}</select></span>`;
 
-function openFood(f) { if (searchAbort) { searchAbort.abort(); searchAbort = null; } Object.assign(ui.nutri, { rename: null, food: f, grams: f.serving || 100, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.grams; render(); }
+function openFood(f) { if (searchAbort) { searchAbort.abort(); searchAbort = null; } Object.assign(ui.nutri, { rename: null, setSv: null, por: !!f.serving, grams: f.serving ? 1 : 100, food: f, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.grams; render(); }
 
 // Code-barres : aliment du téléphone d'abord (hors ligne), sinon Open Food Facts (seul appel réseau de l'appli), gardé ensuite
 async function lookupBarcode(code) {
@@ -1015,7 +1030,8 @@ document.addEventListener('click', ev => {
     const n = ui.nutri, e = (db.foodLogs[n.day] || []).find(x => x.id === t.dataset.id);
     if (!e) return;
     if (e.quick) { Object.assign(n, { edit: { id: e.id, meal: e.meal, quick: true }, quick: { ...e } }); delete ui.err.quick; window.scrollTo(0, 0); return render(); }
-    Object.assign(n, { edit: { id: e.id, meal: e.meal }, food: entryFood(e, allFoods()), grams: e.grams, meal: null }); delete ui.err.grams; window.scrollTo(0, 0); render();
+    const food = entryFood(e, allFoods()), pm = !!(e.por && food.serving);
+    Object.assign(n, { edit: { id: e.id, meal: e.meal }, food, por: pm, grams: pm ? e.por : e.grams, setSv: null, meal: null }); delete ui.err.grams; window.scrollTo(0, 0); render();
   }
   // Mes aliments et recettes
   else if (a === 'lib-open') { Object.assign(ui.nutri, { lib: true, lq: '', form: null, goals: false }); window.scrollTo(0, 0); render(); }
@@ -1037,8 +1053,8 @@ document.addEventListener('click', ev => {
   else if (a === 'ing-pick') { stopScan(); Object.assign(ui.nutri, { recipePick: true, food: null, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null }); window.scrollTo(0, 0); render(); }
   else if (a === 'ing-back') { stopScan(); Object.assign(ui.nutri, { recipePick: false, food: null, form: null }); render(); }
   else if (a === 'ing-add') {
-    const n = ui.nutri, g = +n.grams;
-    ui.err.grams = !gramsOk(g) ? 'Indique un poids entre 1 et 5000 g.' : n.food.id === n.recipe.id ? 'Une recette ne peut pas se contenir elle-même.' : '';
+    const n = ui.nutri, g = qtyGrams();
+    ui.err.grams = g === null ? gramsErr() : n.food.id === n.recipe.id ? 'Une recette ne peut pas se contenir elle-même.' : '';
     if (ui.err.grams) return showErr('grams');
     n.recipe.items.push({ foodId: n.food.id, name: n.food.name, grams: g, ...scaleMacros(n.food, g) });
     Object.assign(n, { recipePick: false, food: null }); window.scrollTo(0, 0); render();
@@ -1091,10 +1107,10 @@ document.addEventListener('click', ev => {
     Object.assign(n, { adding: null, mealView: n.from === 'meal' ? meal : null }); save(); render(); window.scrollTo(0, 0);
   }
   else if (a === 'entry-save') {
-    const n = ui.nutri, g = +n.grams, e = (db.foodLogs[n.day] || []).find(x => x.id === n.edit.id);
-    ui.err.grams = gramsOk(g) ? '' : 'Indique un poids entre 1 et 5000 g.';
+    const n = ui.nutri, g = qtyGrams(), e = (db.foodLogs[n.day] || []).find(x => x.id === n.edit.id);
+    ui.err.grams = gramsErr();
     if (ui.err.grams) return showErr('grams');
-    if (e) { const i = db.foodLogs[n.day].indexOf(e); db.foodLogs[n.day][i] = { ...rescale(e, n.food, g), meal: t.dataset.meal }; }
+    if (e) { const i = db.foodLogs[n.day].indexOf(e), x = { ...rescale(e, n.food, g), meal: t.dataset.meal }; if (n.por && n.food.serving) x.por = +n.grams; else delete x.por; db.foodLogs[n.day][i] = x; }
     Object.assign(n, { edit: null, food: null, meal: null }); save(); render();
   }
   else if (a === 'meal-add') { stopScan(); Object.assign(ui.nutri, { adding: t.dataset.m, atab: 'search', quick: null, meal: null, from: ui.nutri.mealView ? 'meal' : 'day', food: null, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null, goals: false }); delete ui.err.quick; window.scrollTo(0, 0); render(); }
@@ -1167,14 +1183,28 @@ document.addEventListener('click', ev => {
     Object.assign(db, { foods: res.foods, foodLogs: res.foodLogs });
     Object.assign(n, { food: res.food, rename: null }); save(); render();
   }
+  else if (a === 'unit') {
+    // Changer d'unité garde la quantité : grammes ↔ nombre de portions
+    const n = ui.nutri, g = qtyGrams(), sv = n.food.serving, toPor = t.dataset.u === 'por';
+    if (toPor !== n.por) { n.grams = toPor ? (g ? Math.round(g / sv * 10) / 10 || 1 : 1) : (g ?? 100); n.por = toPor; }
+    delete ui.err.grams; render();
+  }
+  else if (a === 'sv-def') { ui.nutri.setSv = ui.nutri.food.id; delete ui.err.sv; render(); $('[data-sv]').focus(); }
+  else if (a === 'sv-cancel') { ui.nutri.setSv = null; delete ui.err.sv; render(); }
+  else if (a === 'sv-ok') {
+    const n = ui.nutri, res = setServing(db.foods, n.food.id, +$('[data-sv]').value, BASE_FOODS, 'm' + Date.now().toString(36));
+    ui.err.sv = res ? '' : 'Indique les grammes d\'une portion, de 1 à 2000.';
+    if (!res) return showErr('sv');
+    db.foods = res.foods; Object.assign(n, { food: res.food, setSv: null, por: true, grams: 1 }); delete ui.err.grams; save(); render();
+  }
   else if (a === 'extras-toggle') { ui.nutri.extras = !ui.nutri.extras; render(); }
   else if (a === 'food-close') { ui.nutri.food = null; render(); }
   else if (a === 'food-add') {
-    const n = ui.nutri, g = +n.grams;
-    ui.err.grams = gramsOk(g) ? '' : 'Indique un poids entre 1 et 5000 g.';
+    const n = ui.nutri, g = qtyGrams();
+    ui.err.grams = gramsErr();
     if (ui.err.grams) return showErr('grams');
     const list = db.foodLogs[n.day] || (db.foodLogs[n.day] = []);
-    list.push({ id: 'e' + Date.now().toString(36), foodId: n.food.id, name: n.food.name, grams: g, meal: t.dataset.meal, ...scaleMacros(n.food, g) });
+    list.push({ id: 'e' + Date.now().toString(36), foodId: n.food.id, name: n.food.name, grams: g, ...(n.por && n.food.serving ? { por: +n.grams } : {}), meal: t.dataset.meal, ...scaleMacros(n.food, g) });
     // Retour d'où l'on vient : la journée ou le repas
     Object.assign(n, { food: null, meal: null, adding: null, mealView: n.from === 'meal' ? t.dataset.meal : null }); save(); render(); window.scrollTo(0, 0);
   }
@@ -1350,6 +1380,7 @@ document.addEventListener('input', ev => {
 
 // Accueil : Entrée dans un champ = Suivant
 document.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && ev.target.dataset && 'sv' in ev.target.dataset) { ev.preventDefault(); $('[data-a=sv-ok]').click(); }
   if (ev.key === 'Enter' && ev.target.dataset && 'rn' in ev.target.dataset) { ev.preventDefault(); $('[data-a=rename-ok]').click(); }
   if (ev.key === 'Enter' && ev.target.dataset && 'nq' in ev.target.dataset) { ev.preventDefault(); $('[data-a=food-search]').click(); }
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ev.target.dataset.a === 'chart-pt') { ev.preventDefault(); ev.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }

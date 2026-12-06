@@ -1,5 +1,5 @@
 // Hors ligne : cache de l'appli. Change VERSION à chaque mise à jour des fichiers.
-const VERSION = 'muscu-48';
+const VERSION = 'muscu-49';
 // Scripts appelés avec ?v= (même numéro que VERSION, dans index.html) : une page neuve ne prend jamais un ancien script du cache
 const V = '?v=' + VERSION.split('-')[1];
 const FILES = ['./', 'index.html', 'app.js' + V, 'ciqual.js' + V, 'logic.js' + V, 'programme-defaut.js' + V, 'catalogue.js' + V, 'body-data.js' + V, 'body.js' + V, 'manifest.webmanifest', 'icon.svg', 'icone-doigt.svg', 'img/repas-matin.webp', 'img/repas-midi.webp', 'img/repas-soir.webp', 'img/repas-collation.webp', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'fonts/barlow-400.woff2', 'fonts/barlow-500.woff2', 'fonts/barlow-600.woff2', 'fonts/barlowcond-600.woff2', 'fonts/barlowcond-700.woff2'];
