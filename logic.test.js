@@ -22,6 +22,19 @@ assert.strictEqual(L.mondayOf('2026-11-30'), '2026-11-30');
 assert.strictEqual(L.weekOf('2027-06-21'), 31);
 assert.strictEqual(L.weekOf('2027-09-01'), 31);
 
+// Fin de séance : animation et conseil selon la réponse la plus grave du check-in
+assert.strictEqual(L.finishNote([], false).kind, 'done', 'sans zone : séance terminée');
+assert.strictEqual(L.finishNote([{ a: 0, before: 'protect' }], false).kind, 'done');
+assert.deepStrictEqual(L.finishNote([{ a: 1, before: 'ok' }], false).text, ['Prochaine séance : même charge, sans hausse, sur les exercices liés.']);
+assert.match(L.finishNote([{ a: 1, before: 'watch' }], false).text[0], /10 %/, 'deux gênes de suite : -10 %');
+assert.match(L.finishNote([{ a: 1, before: 'ok' }], true).text[0], /Semaine allégée/, 'gêne ignorée en semaine allégée');
+assert.match(L.finishNote([{ a: 1, before: 'protect' }], false).text[0], /restent en protection/, 'pas de 2e baisse');
+const pain = L.finishNote([{ a: 1, before: 'ok' }, { a: 2, before: 'ok' }], true);
+assert.strictEqual(pain.kind, 'pain', 'la plus grave gagne');
+assert.match(pain.text[0], /10 %/, 'douleur comptée même en semaine allégée');
+assert.match(pain.text[1], /médecin/);
+assert.match(L.finishNote([{ a: 2, before: 'protect' }], false).text[0], /restent en protection/);
+
 assert.strictEqual(L.mesoOf(7).deload, true);
 assert.strictEqual(L.mesoOf(14).id, 'M3');
 assert.strictEqual(L.nextDeload(3), 7);

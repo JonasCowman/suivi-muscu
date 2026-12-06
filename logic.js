@@ -249,6 +249,16 @@ function zoneStep(st, { a, light, linked, clean }) {
   return st === 'watch' && linked ? 'ok' : st;
 }
 
+// Fin de séance : animation et texte selon la réponse la plus grave du check-in. zones = [{ a, before }] (réponse 0-2, état de la zone avant la séance)
+function finishNote(zones, light) {
+  const top = zones.reduce((m, z) => ((z.a || 0) > m.a ? z : m), { a: 0, before: 'ok' });
+  if (!top.a) return { kind: 'done', title: 'Séance terminée', text: [] };
+  const was = top.before, now = zoneStep(was, { a: top.a, light });
+  const next = now !== 'protect' ? (now === 'watch' && was === 'ok' ? 'Prochaine séance : même charge, sans hausse, sur les exercices liés.' : 'Semaine allégée : cette gêne ne change pas tes charges.')
+    : was === 'protect' ? 'Prochaine séance : les exercices liés restent en protection, sans hausse.' : 'Prochaine séance : charge baissée de 10 % sur les exercices liés.';
+  return top.a === 2 ? { kind: 'pain', title: 'Douleur notée', text: [next, 'Si la douleur dure, demande l\'avis d\'un médecin ou d\'un kiné.'] } : { kind: 'warn', title: 'Gêne notée', text: [next] };
+}
+
 // Alerte sur l'exercice e, pour la séance en cours. before[k] = alerte au début de chaque séance passée. need(clé, exercice) = séries prévues
 function guard(logs, zones, e, sid, curKey, today, need) {
   const tags = exTags(e), mine = zones.filter(z => z.tags.some(t => tags.includes(t)));
@@ -912,4 +922,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: cleanFoodLogs(d.foodLogs), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

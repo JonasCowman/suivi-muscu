@@ -153,10 +153,14 @@ function sessionState() {
 const mmss = sec => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
 // Check-in articulaire d'une séance terminée, pour les zones suivies du profil
+// État d'une zone avant la séance ouverte : 'ok', 'watch' ou 'protect'
+const zoneState = z => guard(db.logs, [z], { joints: z.tags.filter(t => t.startsWith('joint:')).map(t => t.slice(6)), patterns: z.tags.filter(t => t.startsWith('pattern:')).map(t => t.slice(8)) }, ui.sid, wk(), Date.now(), plannedSets).state;
+const allAnswered = log => (db.profile.trackedZones || []).every(z => (log.checkin || {})[z.id] !== undefined);
+
 function viewJoints(log) {
-  const v = log.checkin || {}, stateOf = z => guard(db.logs, [z], { joints: z.tags.filter(t => t.startsWith('joint:')).map(t => t.slice(6)), patterns: z.tags.filter(t => t.startsWith('pattern:')).map(t => t.slice(8)) }, ui.sid, wk(), Date.now(), plannedSets).state;
+  const v = log.checkin || {};
   // Les zones en protection d'abord, pour penser à les valider
-  const all = (db.profile.trackedZones || []).map(z => ({ ...z, hot: stateOf(z) === 'protect' })), zones = [...all.filter(z => z.hot), ...all.filter(z => !z.hot)];
+  const all = (db.profile.trackedZones || []).map(z => ({ ...z, hot: zoneState(z) === 'protect' })), zones = [...all.filter(z => z.hot), ...all.filter(z => !z.hot)];
   if (!log.done || !zones.length) return '';
   return `<div class="card"><div class="disp">Check-in articulaire</div><div class="mut">Facultatif. Enregistré dès que tu touches.</div>${zones.map(z => `<div class="${z.hot ? 'banner high' : ''}" style="margin:12px 0 0">${esc(z.label)}${z.hot ? ' : en protection, pense à la noter' : ''}</div><div class="lvls" role="group" aria-label="${esc(z.label)}">${['Rien', 'Gêne', 'Douleur'].map((l, n) => `<button class="lvl${n} ${v[z.id] === n ? 'on' : ''}" data-a="checkin" data-z="${z.id}" data-v="${n}" aria-pressed="${v[z.id] === n}">${v[z.id] === n ? '✓ ' : ''}${l}</button>`).join('')}</div>`).join('')}</div>`;
 }
@@ -871,6 +875,26 @@ function viewSetup() {
 function showSetup(n) { delete ui.err.setup; ui.setup.step = n; if (n === 4) ui.setup.start = ui.setup.start || defaultStart('s'); showGen(); }
 
 // Prénom refusé : animation en boucle, rien d'autre. Recharger l'appli pour réessayer (choix de l'utilisateur)
+// Animation de fin de séance (après le check-in s'il y a des zones suivies), puis Accueil. Un toucher la ferme
+const BELL = 'M531 572H575Q631 572 631 628V1302Q631 1358 575 1358H531Q475 1358 475 1302V628Q475 572 531 572ZM1357 572H1401Q1457 572 1457 628V1302Q1457 1358 1401 1358H1357Q1301 1358 1301 1302V628Q1301 572 1357 572ZM354 677H386Q438 677 438 729V1201Q438 1253 386 1253H354Q302 1253 302 1201V729Q302 677 354 677ZM1546 677H1578Q1630 677 1630 729V1201Q1630 1253 1578 1253H1546Q1494 1253 1494 1201V729Q1494 677 1546 677ZM241 886H266V1045H241Q193 1045 193 997V934Q193 886 241 886ZM1666 886H1691Q1739 886 1739 934V997Q1739 1045 1691 1045H1666ZM667 886H1266V1045H667Z';
+const FIN_MARK = {
+  done: '<path class="m" d="M716 1560l200 190 360-380" pathLength="1"/><g class="s"><circle cx="560" cy="1450" r="34"/><circle cx="1420" cy="1420" r="40"/><circle cx="640" cy="1800" r="26"/><circle cx="1330" cy="1760" r="30"/></g>',
+  warn: '<g class="m"><rect x="911" y="1380" width="110" height="290" rx="55"/><circle cx="966" cy="1760" r="60"/></g>',
+  pain: '<g transform="rotate(-30 966 1600)"><g class="m"><rect x="716" y="1490" width="500" height="220" rx="110"/><rect x="886" y="1510" width="160" height="180" rx="20" class="p"/></g></g>'
+};
+function celebrate(l) {
+  const n = finishNote((db.profile.trackedZones || []).map(z => ({ a: (l.checkin || {})[z.id], before: zoneState(z) })), light(wk()));
+  const o = document.createElement('button');
+  o.className = 'fin ' + n.kind;
+  o.innerHTML = `<svg viewBox="150 250 1632 1650" aria-hidden="true"><path class="bell" d="${BELL}"/>${FIN_MARK[n.kind]}</svg><span class="disp">${n.title}</span>${n.text.map(t => `<span>${t}</span>`).join('')}<span class="mut">Toucher pour continuer</span>`;
+  const close = () => o.remove();
+  o.addEventListener('click', close);
+  setTimeout(close, n.text.length ? 6000 : 2500);
+  ui.tab = 'dash'; ui.focus = false; ui.open = null;
+  render(); window.scrollTo(0, 0);
+  document.body.append(o); o.focus();
+}
+
 function viewBlocked() { return `<div style="min-height:80vh;display:flex;align-items:center;justify-content:center"><img src="icone-doigt.svg" alt="Prénom refusé" style="width:min(80vw,420px);height:auto"></div>`; }
 
 function downloadJson(obj, name) {
@@ -1116,7 +1140,7 @@ document.addEventListener('click', ev => {
   }
   else if (a === 'warm') toggleWarm(+t.dataset.w);
   else if (a === 'set') toggleSet(t.dataset.ex, +t.dataset.i);
-  else if (a === 'finish') { const l = logFor(key, ui.sid); l.done = !l.done; l.date = today(); save(); render(); if (l.done) window.scrollTo(0, 0); }
+  else if (a === 'finish') { const l = logFor(key, ui.sid); l.done = !l.done; l.date = today(); save(); if (l.done && allAnswered(l)) return celebrate(l); render(); if (l.done) window.scrollTo(0, 0); }
   else if (a === 'rest-add' && ui.rest) { ui.rest.end += 30000; ui.rest.total += 30; tick(); }
   else if (a === 'rest-skip') { ui.rest = null; tick(); }
   else if (a === 'peek') { ui.peek = t.dataset.v === '1'; render(); window.scrollTo(0, 0); }
@@ -1160,8 +1184,11 @@ document.addEventListener('click', ev => {
   }
   else if (a === 'checkin') {
     const l = logFor(key, ui.sid), c = l.checkin || (l.checkin = {}), z = t.dataset.z, v = +t.dataset.v;
+    const was = allAnswered(l);
     if (c[z] === v) delete c[z]; else c[z] = v;
-    save(); render();
+    save();
+    if (!was && allAnswered(l)) return celebrate(l);
+    render();
   }
   else if (a === 'pick-sex') {
     draft(t.dataset.k).sexe = t.dataset.v;
