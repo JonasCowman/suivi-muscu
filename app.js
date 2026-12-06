@@ -555,8 +555,10 @@ function viewMeal(m) {
   const n = ui.nutri, { t, g } = nutriDay(n.day), meal = t.meals[m], bud = mealBudgets(g, db.mealSplit || MEAL_SPLIT)[m];
   let h = `<div class="row" style="justify-content:flex-start;margin-bottom:8px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="nutri-back" aria-label="Retour à la journée">←</button><h1 style="margin:0;flex:1">${MEALS[m]}</h1>${mealIcon(m, 96)}</div><div class="mut" style="margin-bottom:10px">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</div>`;
   h += `<div class="card q4"><div><b>${meal.kcal} kcal</b><span>Calories</span></div><div><b>${fmt(meal.c)} g</b><span>Glucides</span></div><div><b>${fmt(meal.p)} g</b><span>Protéines</span></div><div><b>${fmt(meal.f)} g</b><span>Lipides</span></div></div>`;
-  h += `<h2>Valeurs nutritives</h2><div class="card">${[['kcal', 'Calories', ' kcal', 'var(--acc)'], ['c', 'Glucides', ' g', 'var(--acc)'], ['p', 'Protéines', ' g', 'var(--ok)'], ['f', 'Lipides', ' g', 'var(--macro-f)']].map(([k, l, u, col]) => `<div style="margin-bottom:10px"><div class="row"><span>${l}</span><span class="mut">${fmt(meal[k])}${bud[k] ? ` / ${bud[k]}` : ''}${u}</span></div>${hbar(meal[k], bud[k], col)}</div>`).join('')}${bud.kcal ? '' : '<div class="mut">Fixe une cible dans Objectifs pour voir le budget du repas.</div>'}</div>`;
-  h += `<h2>Détails</h2><div class="card">${EXTRA.map(k => `<div style="margin-bottom:8px"><div class="row"><span>${EXTRA_LABELS[k]}</span><span class="mut">${extraTotal(meal, k, meal.entries.length)}</span></div>${missNote(meal, k)}</div>`).join('')}</div>`;
+  h += `<h2>Valeurs nutritives</h2><div class="card">${[['kcal', 'Calories', ' kcal', 'var(--acc)'], ['c', 'Glucides', ' g', 'var(--acc)'], ['p', 'Protéines', ' g', 'var(--ok)'], ['f', 'Lipides', ' g', 'var(--macro-f)']].map(([k, l, u, col]) => `<div style="margin-bottom:10px"><div class="row"><span>${l}</span><span class="mut">${fmt(meal[k])}${bud[k] ? ` / ${bud[k]}` : ''}${u}</span></div>${hbar(meal[k], bud[k], col)}</div>`).join('')}${bud.kcal ? '' : '<div class="mut">Fixe une cible dans Objectifs pour voir le budget du repas.</div>'}`;
+  // Sucres, fibres, graisses saturées, sel dans la même carte, montrés sur demande (choix gardé jusqu'à la fermeture de l'appli)
+  if (n.mealDet) h += `<div id="mdet" style="border-top:1px solid var(--line);padding-top:10px">${EXTRA.map(k => `<div style="margin-bottom:8px"><div class="row"><span>${EXTRA_LABELS[k]}</span><span class="mut">${extraTotal(meal, k, meal.entries.length)}</span></div>${missNote(meal, k)}</div>`).join('')}</div>`;
+  h += `<button class="ghost" style="width:100%;min-height:44px" data-a="mdet-toggle" aria-expanded="${!!n.mealDet}"${n.mealDet ? ' aria-controls="mdet"' : ''}>${n.mealDet ? '− de détails' : '+ de détails'}</button></div>`;
   h += `<h2>Aliments</h2><div class="card">${meal.entries.length ? meal.entries.map(entryRow).join('') : '<div class="mut">Rien de noté dans ce repas.</div>'}</div>`;
   h += `<div class="addbar"><button class="primary" style="width:100%;min-height:48px" data-a="meal-add" data-m="${m}">+ Ajouter</button></div>`;
   return h;
@@ -1389,6 +1391,7 @@ document.addEventListener('click', ev => {
     if (!res) return showErr('sv');
     db.foods = res.foods; Object.assign(n, { food: res.food, setSv: null, por: true, grams: 1 }); delete ui.err.grams; save(); render();
   }
+  else if (a === 'mdet-toggle') { ui.nutri.mealDet = !ui.nutri.mealDet; render(); $('[data-a=mdet-toggle]').focus(); }
   else if (a === 'extras-toggle') { ui.nutri.extras = !ui.nutri.extras; render(); }
   else if (a === 'food-close') { ui.nutri.food = null; render(); }
   else if (a === 'food-add') {
