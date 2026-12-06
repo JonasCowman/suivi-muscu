@@ -729,6 +729,19 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   const [o1, o2] = old.foodLogs['2026-12-01'];
   assert.deepStrictEqual([o1.kcal, o1.su, o1.sel], [999, 8.2, undefined]);
   assert.strictEqual(o2.ag, 1.52, 'aliment Ciqual retrouvé');
+  // Renommer (06/12/2026) : aliment du téléphone renommé partout, valeurs inchangées ; Ciqual copié, journal Ciqual intact
+  const nlogs = { '2026-12-01': [{ id: 'e1', foodId: 'mx', name: 'Skyr test', grams: 200, meal: 'matin', kcal: 120, p: 20, c: 8, f: 0.4, su: 8.2 }, { id: 'e2', foodId: 'ciqual_17270', name: 'Huile', grams: 10, meal: 'midi', kcal: 90, p: 0, c: 0, f: 10 }] };
+  const ren = L.renameFood({ mx: fx }, nlogs, 'mx', '  Mon skyr  ', L.BASE_FOODS, 'mnew');
+  assert.strictEqual(ren.food.name, 'Mon skyr');
+  assert.strictEqual(ren.foodLogs['2026-12-01'][0].name, 'Mon skyr', 'repas déjà noté renommé');
+  assert.strictEqual(ren.foodLogs['2026-12-01'][0].kcal, 120, 'valeurs inchangées');
+  const renC = L.renameFood({}, nlogs, 'ciqual_17270', 'Huile olive', L.BASE_FOODS, 'mnew');
+  assert.deepStrictEqual([renC.food.id, renC.food.name, renC.food.kcal, renC.food.ag], ['mnew', 'Huile olive', 899, 15.2], 'copie Ciqual');
+  assert.strictEqual(renC.foodLogs, nlogs, 'journal Ciqual inchangé');
+  assert.strictEqual(L.BASE_FOODS.ciqual_17270.name, "Huile d'olive vierge extra", 'table Ciqual intacte');
+  assert.strictEqual(L.renameFood({ mx: fx }, nlogs, 'mx', '   ', L.BASE_FOODS, 'm2'), null, 'nom vide refusé');
+  assert.strictEqual(L.renameFood({}, nlogs, 'inconnu', 'X', L.BASE_FOODS, 'm2'), null);
+
   // Repères : AGS = 12 % des kcal / 9 ; sans cible, 2000 kcal signalées
   assert.deepStrictEqual(L.nutriRefs(2700), { kcal: 2700, assumed: false, su: { max: 100 }, fi: { goal: 30, min: 25 }, ag: { max: 36 }, sel: { max: 5 } });
   assert.strictEqual(L.nutriRefs(undefined).ag.max, 27);

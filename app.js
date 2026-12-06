@@ -577,7 +577,11 @@ function viewFoodForm() {
 
 function viewFoodSheet() {
   const n = ui.nutri, f = n.food, meal = n.meal || n.adding || (n.edit && n.edit.meal) || 'matin';
-  let h = `<div class="disp">${esc(f.name)}</div>${f.brand ? `<div class="mut">${esc(f.brand)}</div>` : ''}<div class="mut" style="margin-top:4px">Pour 100 g : ${f.kcal} kcal · ${macroLine(f)}${extraLine(f) ? `<br>${extraLine(f)}` : ''}</div>`;
+  // Crayon : renommer pendant l'ajout (aliment du téléphone, recette ou Ciqual, copié alors dans Mes aliments)
+  const canRename = !!(db.foods[f.id] || BASE_FOODS[f.id]);
+  let h = n.rename === f.id ? `<label class="mut" style="display:block">Nouveau nom${BASE_FOODS[f.id] && !db.foods[f.id] ? ' (copie gardée dans Mes aliments)' : ''}<input type="text" maxlength="80" data-rn value="${esc(f.name)}" style="${FIELD}"></label><div class="err" id="err-rename" role="alert">${esc(ui.err.rename || '')}</div><div class="row" style="margin-top:6px"><button class="ghost" style="flex:1;min-height:44px" data-a="rename-cancel">Annuler</button><button class="primary" style="flex:1;min-height:44px" data-a="rename-ok">OK</button></div>`
+    : `<div class="row" style="align-items:flex-start"><div class="disp" style="flex:1">${esc(f.name)}</div>${canRename ? `<button class="ghost" style="min-width:44px;min-height:44px;flex:none" data-a="rename" aria-label="Renommer ${esc(f.name)}">✎</button>` : ''}</div>`;
+  h += `${f.brand ? `<div class="mut">${esc(f.brand)}</div>` : ''}<div class="mut" style="margin-top:4px">Pour 100 g : ${f.kcal} kcal · ${macroLine(f)}${extraLine(f) ? `<br>${extraLine(f)}` : ''}</div>`;
   const ing = n.recipe && n.recipePick;
   if (!ing) h += `<div class="seg" role="group" aria-label="Repas">${Object.entries(MEALS).map(([m, l]) => `<button class="${m === meal ? 'on-sel' : ''}" style="flex:1 1 45%;min-height:44px;padding:4px" data-a="meal" data-m="${m}" aria-pressed="${m === meal}">${m === meal ? '✓ ' : ''}${l}</button>`).join('')}</div>`;
   h += `<label class="mut" style="display:block;margin-top:10px">Grammes<input type="number" inputmode="decimal" min="1" max="5000" data-ng value="${esc(n.grams)}"></label>`;
@@ -595,7 +599,7 @@ function foodPreview() {
   return `<b style="color:var(--txt)">${x.kcal} kcal</b> · ${macroLine(x)}${extraLine(x) ? `<br>${extraLine(x)}` : ''}`;
 }
 
-function openFood(f) { if (searchAbort) { searchAbort.abort(); searchAbort = null; } Object.assign(ui.nutri, { food: f, grams: f.serving || 100, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.grams; render(); }
+function openFood(f) { if (searchAbort) { searchAbort.abort(); searchAbort = null; } Object.assign(ui.nutri, { rename: null, food: f, grams: f.serving || 100, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.grams; render(); }
 
 // Code-barres : aliment du téléphone d'abord (hors ligne), sinon Open Food Facts (seul appel réseau de l'appli), gardé ensuite
 async function lookupBarcode(code) {
@@ -1124,6 +1128,15 @@ document.addEventListener('click', ev => {
   }
   else if (a === 'meal') { ui.nutri.meal = t.dataset.m; render(); }
   else if (a === 'grams') { ui.nutri.grams = +t.dataset.g; delete ui.err.grams; render(); }
+  else if (a === 'rename') { ui.nutri.rename = ui.nutri.food.id; delete ui.err.rename; render(); const i = $('[data-rn]'); if (i) { i.focus(); i.select(); } }
+  else if (a === 'rename-cancel') { ui.nutri.rename = null; delete ui.err.rename; render(); }
+  else if (a === 'rename-ok') {
+    const n = ui.nutri, res = renameFood(db.foods, db.foodLogs, n.food.id, $('[data-rn]').value, BASE_FOODS, 'm' + Date.now().toString(36));
+    ui.err.rename = res ? '' : 'Indique un nom.';
+    if (!res) return showErr('rename');
+    Object.assign(db, { foods: res.foods, foodLogs: res.foodLogs });
+    Object.assign(n, { food: res.food, rename: null }); save(); render();
+  }
   else if (a === 'extras-toggle') { ui.nutri.extras = !ui.nutri.extras; render(); }
   else if (a === 'food-close') { ui.nutri.food = null; render(); }
   else if (a === 'food-add') {
@@ -1307,6 +1320,7 @@ document.addEventListener('input', ev => {
 
 // Accueil : Entrée dans un champ = Suivant
 document.addEventListener('keydown', ev => {
+  if (ev.key === 'Enter' && ev.target.dataset && 'rn' in ev.target.dataset) { ev.preventDefault(); $('[data-a=rename-ok]').click(); }
   if (ev.key === 'Enter' && ev.target.dataset && 'nq' in ev.target.dataset) { ev.preventDefault(); $('[data-a=food-search]').click(); }
   if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ev.target.dataset.a === 'chart-pt') { ev.preventDefault(); ev.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
   if (ev.key === 'Enter' && ev.target.dataset.s && $('[data-a=setup-next]')) { ev.preventDefault(); $('[data-a=setup-next]').click(); }
