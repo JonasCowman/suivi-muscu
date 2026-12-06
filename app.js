@@ -354,13 +354,8 @@ function nutriDay(date) {
   return { t, base, goal, day, g: dailyTargets(base, { isTraining: day.training, goal, sessions: P.sessions.length, light: day.light }) };
 }
 
-const MEAL_ICONS = {
-  matin: '<path d="M4 9h12v4a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM16 10h1.5a2.5 2.5 0 0 1 0 5H15M8 3v3M12 3v3"/>',
-  midi: '<path d="M3 11h18a9 9 0 0 1-18 0zM9 7c0-2 2-2 2-4M14 7c0-2 2-2 2-4"/>',
-  soir: '<circle cx="13" cy="12" r="6"/><circle cx="13" cy="12" r="2.5"/><path d="M3 4v5M5 4v5M3 9h2M4 9v11M22 4c-2 1-2 6 0 7v9"/>',
-  collation: '<path d="M12 8c-3-2-8-1-8 5 0 4 3 8 5.5 8 1 0 1.5-.6 2.5-.6s1.5.6 2.5.6C17 21 20 17 20 13c0-6-5-7-8-5zM12 8c0-2 1-4 3-5"/>',
-};
-const mealIcon = m => `<span class="micon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">${MEAL_ICONS[m]}</svg></span>`;
+// Illustration du repas (images de app/img, fond de la couleur des cartes), décorative : le nom est écrit à côté
+const mealIcon = (m, size = 52) => `<img class="mimg" src="img/repas-${m}.webp" alt="" width="${size}" height="${size}">`;
 const hbar = (v, goal, col = 'var(--acc)') => `<div class="hbar"><div style="width:${goal ? Math.min(100, Math.round(v / goal * 100)) : 0}%;background:${col}"></div></div>`;
 const entryRow = e => `<div class="row" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><button class="ghost" style="flex:1;text-align:left;border:none;padding:6px 0;min-height:44px" data-a="entry-edit" data-id="${e.id}" aria-label="Modifier ${esc(e.name)}, ${e.quick ? 'ajout rapide' : fmt(e.grams) + ' g'}"><span style="display:block">${esc(e.name)}${e.quick ? ' <span class="tag">rapide</span>' : ''}</span><span class="mut" style="display:block">${e.quick ? '' : fmt(e.grams) + ' g · '}${e.kcal} kcal · ${macroLine(e)} ›</span></button><button class="ghost" style="min-width:44px;min-height:44px" data-a="entry-del" data-id="${e.id}" aria-label="Retirer ${esc(e.name)}">×</button></div>`;
 
@@ -401,7 +396,7 @@ function viewNutriGoals(base, goal) {
 // Un repas : totaux, valeurs par rapport à son budget, aliments, bouton d'ajout
 function viewMeal(m) {
   const n = ui.nutri, { t, g } = nutriDay(n.day), meal = t.meals[m], bud = mealBudgets(g, db.mealSplit || MEAL_SPLIT)[m];
-  let h = `<div class="row" style="justify-content:flex-start;margin-bottom:8px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="nutri-back" aria-label="Retour à la journée">←</button><h1 style="margin:0">${MEALS[m]}</h1></div><div class="mut" style="margin-bottom:10px">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</div>`;
+  let h = `<div class="row" style="justify-content:flex-start;margin-bottom:8px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="nutri-back" aria-label="Retour à la journée">←</button><h1 style="margin:0;flex:1">${MEALS[m]}</h1>${mealIcon(m, 96)}</div><div class="mut" style="margin-bottom:10px">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</div>`;
   h += `<div class="card q4"><div><b>${meal.kcal} kcal</b><span>Calories</span></div><div><b>${fmt(meal.c)} g</b><span>Glucides</span></div><div><b>${fmt(meal.p)} g</b><span>Protéines</span></div><div><b>${fmt(meal.f)} g</b><span>Lipides</span></div></div>`;
   h += `<h2>Valeurs nutritives</h2><div class="card">${[['kcal', 'Calories', ' kcal', 'var(--acc)'], ['c', 'Glucides', ' g', 'var(--acc)'], ['p', 'Protéines', ' g', 'var(--ok)'], ['f', 'Lipides', ' g', 'var(--macro-f)']].map(([k, l, u, col]) => `<div style="margin-bottom:10px"><div class="row"><span>${l}</span><span class="mut">${fmt(meal[k])}${bud[k] ? ` / ${bud[k]}` : ''}${u}</span></div>${hbar(meal[k], bud[k], col)}</div>`).join('')}${bud.kcal ? '' : '<div class="mut">Fixe une cible dans Objectifs pour voir le budget du repas.</div>'}</div>`;
   h += `<h2>Aliments</h2><div class="card">${meal.entries.length ? meal.entries.map(entryRow).join('') : '<div class="mut">Rien de noté dans ce repas.</div>'}</div>`;
