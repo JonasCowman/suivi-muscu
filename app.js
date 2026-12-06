@@ -501,6 +501,7 @@ const entryRow = e => `<div class="row" style="border-top:1px solid var(--line);
 // Onglet Nutrition sur deux niveaux : la journée (résumé + 4 repas), puis un repas ; écran d'ajout réglé sur un repas
 function viewNutri() {
   const n = ui.nutri;
+  if (n.shareIn) return viewShareIn();
   if (n.recipe) return n.recipePick ? `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="ing-back" aria-label="Retour">←</button><h1 style="margin:0">Ajouter un ingrédient</h1></div><div class="card">${n.food ? viewFoodSheet() : n.form ? viewFoodForm() : viewFoodAdd()}</div>` : viewRecipe();
   if (n.lib) return n.form ? `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="food-cancel" aria-label="Retour">←</button><h1 style="margin:0">Corriger l\'aliment</h1></div><div class="card">${viewFoodForm()}</div>` : viewLib();
   if (n.adding) return viewNutriAdd();
@@ -559,14 +560,29 @@ function viewMeal(m) {
   return h;
 }
 
-// Mes aliments et recettes : aliments gardés sur le téléphone, à corriger (toucher) ou supprimer (×)
+// Partage reçu : coller le message (iPhone : un lien ouvre Safari, pas l'appli installée), puis aperçu avant l'ajout
+function viewPaste() {
+  const n = ui.nutri, msg = `<div class="mut" role="status" style="margin-top:6px">${esc(n.libMsg || '')}</div>`
+    + (n.shareOut ? `<label class="mut" style="display:block;margin-top:6px">Message à copier et envoyer<textarea readonly rows="4" data-sout style="${FIELD};resize:vertical">${esc(n.shareOut)}</textarea></label>` : '');
+  if (!n.paste) return `<button style="width:100%;min-height:44px;margin-top:8px" data-a="paste-open">Coller un partage reçu</button>` + msg;
+  return `<label class="mut" style="display:block;margin-top:12px">Message ou lien reçu<textarea data-paste rows="3" style="${FIELD};resize:vertical"></textarea></label><div class="err" id="err-paste" role="alert">${esc(ui.err.paste || '')}</div><div class="row" style="margin-top:6px"><button class="ghost" style="flex:1;min-height:44px" data-a="paste-cancel">Annuler</button><button class="primary" style="flex:1;min-height:44px" data-a="paste-read">Lire</button></div>`;
+}
+function viewShareIn() {
+  const f = ui.nutri.shareIn, same = Object.values(db.foods).some(x => x.name.toLowerCase() === f.name.toLowerCase());
+  let h = `<h1>${f.recipe ? 'Recette reçue' : 'Aliment reçu'}</h1><div class="card"><div class="disp">${esc(f.name)}</div>${f.brand ? `<div class="mut">${esc(f.brand)}</div>` : ''}<div style="margin-top:6px">${f.kcal} kcal / 100 g · ${macroLine(f)}</div>`;
+  if (f.serving) h += `<div class="mut">Portion : ${f.serving} g</div>`;
+  if (f.recipe) h += `<div class="mut" style="margin-top:10px">Ingrédients${f.recipe.portions ? ` · ${f.recipe.portions} portion${f.recipe.portions > 1 ? 's' : ''}` : ''}</div><ul style="margin:4px 0 0;padding-left:20px">${f.recipe.items.map(i => `<li>${esc(i.name)} · ${fmt(i.grams)} g</li>`).join('')}</ul>`;
+  if (same) h += `<div class="mut" style="margin-top:10px">Tu as déjà un aliment de ce nom : celui-ci sera ajouté à côté, sans le remplacer.</div>`;
+  return h + `<div class="row" style="margin-top:12px"><button class="ghost" style="flex:1;min-height:44px" data-a="share-cancel">Annuler</button><button class="primary" style="flex:1;min-height:44px" data-a="share-add">Ajouter à mes aliments</button></div></div>`;
+}
+// Mes aliments et recettes : aliments gardés sur le téléphone, à corriger (toucher), partager ou supprimer (×)
 function viewLib() {
-  return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="lib-close" aria-label="Retour">←</button><h1 style="margin:0">Mes aliments</h1></div><button class="primary" style="width:100%;min-height:44px" data-a="recipe-new">+ Nouvelle recette</button><label class="mut" style="display:block;margin-top:12px">Chercher dans mes aliments<input type="search" data-lq value="${esc(ui.nutri.lq)}" autocomplete="off" style="${FIELD}"></label><div id="lres">${libList()}</div>`;
+  return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="lib-close" aria-label="Retour">←</button><h1 style="margin:0">Mes aliments</h1></div><button class="primary" style="width:100%;min-height:44px" data-a="recipe-new">+ Nouvelle recette</button>${viewPaste()}<label class="mut" style="display:block;margin-top:12px">Chercher dans mes aliments<input type="search" data-lq value="${esc(ui.nutri.lq)}" autocomplete="off" style="${FIELD}"></label><div id="lres">${libList()}</div>`;
 }
 function libList() {
   const q = ui.nutri.lq.trim(), all = q ? searchFoods(db.foods, q, 300) : Object.values(db.foods).sort((x, y) => !!y.recipe - !!x.recipe || x.name.localeCompare(y.name, 'fr'));
   if (!all.length) return `<div class="mut" style="margin-top:10px">${q ? 'Aucun aliment trouvé.' : 'Aucun aliment en mémoire : ils arrivent ici quand tu en scannes, en cherches ou en crées.'}</div>`;
-  return `<div class="card" style="margin-top:10px;padding:4px 14px">${all.slice(0, 300).map((f, i) => `<div class="row"${i ? ' style="border-top:1px solid var(--line)"' : ''}><button class="ghost" style="flex:1;text-align:left;border:none;padding:6px 0;min-height:44px" data-a="lib-edit" data-id="${f.id}" aria-label="${f.recipe ? 'Modifier la recette' : 'Corriger'} ${esc(f.name)}"><span style="display:block">${esc(f.name)}${f.brand ? ` <span class="mut">${esc(f.brand)}</span>` : ''}</span><span class="mut">${f.kcal} kcal / 100 g · ${macroLine(f)}</span> ${f.recipe ? '<span class="tag c">Recette</span>' : ''}</button><button class="ghost" style="min-width:44px;min-height:44px" data-a="lib-del" data-id="${f.id}" aria-label="Supprimer ${esc(f.name)}">×</button></div>`).join('')}</div>`;
+  return `<div class="card" style="margin-top:10px;padding:4px 14px">${all.slice(0, 300).map((f, i) => `<div class="row"${i ? ' style="border-top:1px solid var(--line)"' : ''}><button class="ghost" style="flex:1;text-align:left;border:none;padding:6px 0;min-height:44px" data-a="lib-edit" data-id="${f.id}" aria-label="${f.recipe ? 'Modifier la recette' : 'Corriger'} ${esc(f.name)}"><span style="display:block">${esc(f.name)}${f.brand ? ` <span class="mut">${esc(f.brand)}</span>` : ''}</span><span class="mut">${f.kcal} kcal / 100 g · ${macroLine(f)}</span> ${f.recipe ? '<span class="tag c">Recette</span>' : ''}</button><button class="ghost" style="min-width:44px;min-height:44px" data-a="lib-share" data-id="${f.id}" aria-label="Partager ${esc(f.name)}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg></button><button class="ghost" style="min-width:44px;min-height:44px" data-a="lib-del" data-id="${f.id}" aria-label="Supprimer ${esc(f.name)}">×</button></div>`).join('')}</div>`;
 }
 
 // Recette : nom, ingrédients (valeurs figées), poids cuit et portions facultatifs ; valeurs pour 100 g calculées
@@ -1095,6 +1111,26 @@ function celebrate(l) {
 
 function viewBlocked() { return `<div style="min-height:80vh;display:flex;align-items:center;justify-content:center"><img src="icone-doigt.svg" alt="Prénom refusé" style="width:min(80vw,420px);height:auto"></div>`; }
 
+// Partager : menu du téléphone (WhatsApp, SMS, mail…), sinon lien copié
+async function shareFood(f) {
+  const url = location.origin + location.pathname + '#partage=' + shareCode(f);
+  const text = `${f.recipe ? 'Recette' : 'Aliment'} « ${f.name} » pour Suivi muscu. Touche le lien, ou copie tout ce message dans Mes aliments › Coller un partage reçu :`;
+  try {
+    if (navigator.share) await navigator.share({ title: f.name, text, url });
+    else { await navigator.clipboard.writeText(text + ' ' + url); Object.assign(ui.nutri, { libMsg: 'Lien copié : colle-le dans un message.', shareOut: '' }); render(); }
+  } catch (e) {
+    // Ni menu de partage ni copie (navigateur qui bloque) : message affiché, à copier à la main
+    if (e.name !== 'AbortError') { Object.assign(ui.nutri, { libMsg: 'Copie ce message (lien compris) et envoie-le.', shareOut: text + ' ' + url }); render(); $('[data-sout]').select(); }
+  }
+}
+// Ouverture par un lien de partage : aperçu dans Nutrition, puis lien retiré de l'adresse
+function openShareLink() {
+  if (!location.hash.includes('partage=')) return;
+  const f = readShare(location.hash, 'm' + Date.now().toString(36));
+  history.replaceState(null, '', location.pathname + location.search);
+  ui.tab = 'nutri'; Object.assign(ui.nutri, f ? { shareIn: f } : { shareIn: null, lib: true, libMsg: 'Ce lien de partage est abîmé : demande à la personne de le renvoyer.' });
+}
+window.addEventListener('hashchange', () => { if (location.hash.includes('partage=')) { openShareLink(); render(); } });
 function downloadJson(obj, name) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
   const l = document.createElement('a'); l.href = url; l.download = name; l.click(); URL.revokeObjectURL(url);
@@ -1175,7 +1211,21 @@ document.addEventListener('click', ev => {
   }
   // Mes aliments et recettes
   else if (a === 'lib-open') { Object.assign(ui.nutri, { lib: true, lq: '', form: null, goals: false }); window.scrollTo(0, 0); render(); }
-  else if (a === 'lib-close') { ui.nutri.lib = false; window.scrollTo(0, 0); render(); }
+  else if (a === 'lib-close') { Object.assign(ui.nutri, { lib: false, paste: false, libMsg: '', shareOut: '' }); window.scrollTo(0, 0); render(); }
+  else if (a === 'lib-share') shareFood(db.foods[t.dataset.id]);
+  else if (a === 'paste-open') { Object.assign(ui.nutri, { paste: true, libMsg: '', shareOut: '' }); delete ui.err.paste; render(); $('[data-paste]').focus(); }
+  else if (a === 'paste-cancel') { ui.nutri.paste = false; render(); }
+  else if (a === 'paste-read') {
+    const f = readShare($('[data-paste]').value, 'm' + Date.now().toString(36));
+    ui.err.paste = f ? '' : 'Je ne trouve pas d’aliment dans ce texte. Colle tout le message reçu, lien compris.';
+    if (!f) return showErr('paste');
+    Object.assign(ui.nutri, { shareIn: f, paste: false }); window.scrollTo(0, 0); render();
+  }
+  else if (a === 'share-cancel') { Object.assign(ui.nutri, { shareIn: null, lib: true }); render(); }
+  else if (a === 'share-add') {
+    const f = ui.nutri.shareIn; db.foods[f.id] = f; save();
+    Object.assign(ui.nutri, { shareIn: null, lib: true, lq: '', libMsg: `« ${f.name} » ajouté à tes aliments.` }); window.scrollTo(0, 0); render();
+  }
   else if (a === 'lib-del') {
     const f = db.foods[t.dataset.id];
     if (!f || !confirm(`Supprimer « ${f.name} » de tes aliments ? Le journal et les recettes gardent leurs valeurs.`)) return;
@@ -1592,4 +1642,5 @@ document.addEventListener('change', ev => {
 });
 
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js');
+openShareLink();
 render();

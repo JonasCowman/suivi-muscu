@@ -751,6 +751,16 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.ok(svC.foods.mnew && svC.foods.mnew.serving === 15 && !L.BASE_FOODS.ciqual_17270.serving, 'Ciqual copié, table intacte');
   assert.strictEqual(L.setServing({ mx: fx }, 'mx', 0, L.BASE_FOODS, 'm2'), null, 'portion de 0 g refusée');
   assert.strictEqual(L.setServing({ r1: { ...fx, id: 'r1', recipe: { items: [] } } }, 'r1', 50, L.BASE_FOODS, 'm2'), null, 'recette refusée');
+  // Partage : aller-retour aliment et recette, lien ou code collé, valeurs reçues recalculées, code abîmé refusé
+  const shF = { ...fx, id: 'mx', name: 'Galette « maison » é', serving: 40 }, shC = L.shareCode(shF);
+  assert.deepStrictEqual(L.readShare(shC, 'mz'), { ...L.cleanFood(shF, 'mz') }, 'aliment partagé relu à l’identique (accents compris)');
+  assert.strictEqual(L.readShare('Regarde : https://exemple.test/app/#partage=' + shC + ' bon appétit', 'mz').name, shF.name, 'lien dans un message');
+  const shR = L.recipeFood('r9', 'Plat test', { items: [{ foodId: 'mx', name: 'A', grams: 200, kcal: 300, p: 20, c: 30, f: 10 }, { foodId: 'ciqual_17270', name: 'B', grams: 100, kcal: 60, p: 1, c: 2, f: 0 }], portions: 2 });
+  const shR2 = L.readShare(L.shareCode({ ...shR, kcal: 999 }), 'mr');
+  assert.ok(shR2.id === 'mr' && shR2.recipe.items.length === 2 && shR2.kcal === shR.kcal && shR2.serving === 150, 'recette partagée recalculée depuis ses ingrédients');
+  assert.strictEqual(L.readShare(L.shareCode({ ...fx, kcal: 5000 }), 'mz'), null, 'valeurs hors bornes refusées');
+  assert.strictEqual(L.readShare(shC.slice(0, 20), 'mz'), null, 'code coupé refusé');
+  assert.strictEqual(L.readShare('bonjour', 'mz'), null, 'texte sans partage refusé');
   const porLog = L.cleanFoodLogs({ '2026-12-06': [{ id: 'e1', foodId: 'mx', name: 'X', grams: 60, por: 2, meal: 'matin', kcal: 10, p: 1, c: 1, f: 1 }, { id: 'e2', foodId: 'mx', name: 'X', grams: 60, por: -1, meal: 'matin', kcal: 10, p: 1, c: 1, f: 1 }] })['2026-12-06'];
   assert.strictEqual(porLog[0].por, 2, 'nombre de portions gardé');
   assert.ok(!('por' in porLog[1]) && porLog[1].grams === 60, 'nombre faux retiré, entrée gardée');
