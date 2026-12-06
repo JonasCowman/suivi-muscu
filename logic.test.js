@@ -1013,6 +1013,37 @@ const swOf = (ses, log) => ses.ex.map(e => ((log.swap || {})[e.id] ? { id: log.s
 assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need).state, 'watch', 'sans les remplacements, la variante est invisible');
 assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).state, 'ok', 'avec : séance liée faite');
 
+// Exercices en durée (unit "s") : secondes dans reps, kg 0, règle des reps appliquée aux secondes
+{
+  const tp = clone(DEF), g = { id: 'gainage', n: 'Gainage', s: 3, r: [30, 45], rest: 60, iso: true, unit: 's', muscles: { abdos: 1 } };
+  tp.sessions[0].ex.push(g);
+  assert.deepStrictEqual(L.validateProgram(tp), [], 'unit "s" et fourchette en secondes acceptés');
+  assert.ok(L.validateProgram({ ...tp, sessions: [{ ...tp.sessions[0], ex: [{ ...g, r: [30, 700] }] }] }).length, 'plus de 600 s refusé');
+  assert.ok(L.validateProgram({ ...tp, sessions: [{ ...tp.sessions[0], ex: [{ ...g, unit: 'min' }] }] }).length, 'unité inconnue refusée');
+  assert.ok(L.validateProgram({ ...tp, sessions: [{ ...tp.sessions[0], ex: [{ ...g, unit: undefined, r: [30, 300] }] }] }).length, 'reps au-delà de 100 toujours refusées');
+  L.setProgram(tp);
+  const S = (...r) => r.map(x => ({ kg: 0, reps: x, done: true })), opt = { range: [30, 45], need: 3, n: 3, unit: 's' };
+  // pastTimes garde les séries à 0 kg
+  const tl = { '2026-11-23|lundi': { ex: { gainage: S(30, 30, 31) } } };
+  assert.deepStrictEqual(L.pastTimes(tl, g, 'lundi', '2026-11-30', 0).map(t => t.sets.map(x => x.reps)), [[30, 30, 31]]);
+  assert.strictEqual(L.progressionHint(null, opt).text, 'Première fois : bas de fourchette (30 s), note ta durée.');
+  const h1 = L.progressionHint(S(30, 30, 31), { ...opt, past: [S(30, 30, 31)] });
+  assert.deepStrictEqual([h1.target, h1.text, h1.kg], [[30, 31, 31], 'Objectif 30-31-31 s.', 0], 'total +1 s, sans charge');
+  const top = L.progressionHint(S(45, 45, 45), { ...opt, past: [S(45, 45, 45)] });
+  assert.deepStrictEqual([top.target, top.text], [[45, 45, 45], 'Haut de fourchette atteint : objectif 45-45-45 s.'], 'au haut : même haut, aucune hausse de charge');
+  assert.ok(!/kg|charge|lest/.test(top.text));
+  assert.strictEqual(L.progressionHint(S(40, 40, 40), { ...opt, past: [S(40, 40, 40)], light: true }).text, 'Semaine allégée : moins de séries, sans forcer.', 'allégée : ni RIR ni charge');
+  const stop = L.progressionHint([...S(40, 40), { kg: 0, reps: 20, done: true, stop: true }], { ...opt, past: [S(40, 40, 20)] });
+  assert.deepStrictEqual([stop.target, stop.text], [null, 'Mêmes durées que la dernière fois.'], '« Arrêt » : pas de +1 s');
+  const prot = L.progressionHint(S(40, 40, 40), { ...opt, past: [S(40, 40, 40)], guard: { state: 'protect', cut: true } });
+  assert.ok(!/kg|charge|-10/.test(prot.text) && prot.kg === 0, 'protection : pas de baisse de charge');
+  assert.deepStrictEqual(L.warmupFor([g], 0), [], 'pas de série W');
+  assert.deepStrictEqual(L.setStats(S(40, 40, 40), 's'), { volume: 0, best: 0 }, 'ni volume ni e1RM');
+  assert.deepStrictEqual(L.variantsFor('crunch', [], {}, 1, LIB, 's'), [], 'jamais de variante d\'une autre unité');
+  assert.ok(L.variantsFor('crunch', [], {}, 1, LIB).length > 0);
+  L.setProgram(DEF);
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);

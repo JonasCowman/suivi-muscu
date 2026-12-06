@@ -17,7 +17,8 @@ function setProgram(prog, startOverride) { P = Object.assign({}, prog, { start: 
 
 const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
 const isInt = (v, a, b) => Number.isInteger(v) && v >= a && v <= b;
-const isRange = r => Array.isArray(r) && r.length === 2 && isInt(r[0], 1, 100) && isInt(r[1], r[0], 100);
+// Fourchette [min, max] : reps jusqu'à 100, secondes jusqu'à 600 (exercice en durée)
+const isRange = (r, max = 100) => Array.isArray(r) && r.length === 2 && isInt(r[0], 1, max) && isInt(r[1], r[0], max);
 const isText = v => typeof v === 'string' && !!v.trim();
 const isDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !isNaN(Date.parse(v)) && new Date(v).toISOString().slice(0, 10) === v;
 // Lettres, chiffres, tirets : les identifiants servent de clés et d'attributs HTML
@@ -57,7 +58,9 @@ function validateProgram(p) {
         if (!isText(e.n)) err.push(`${w} : nom "n" manquant.`);
         optText(e, ['tempo', 'note'], w);
         if (!isInt(e.s, 1, 10)) err.push(`${w} : "s" = nombre de séries entre 1 et 10.`);
-        if (!isRange(e.r)) err.push(`${w} : "r" = fourchette de reps [min, max].`);
+        const top = e.unit === 's' ? 600 : 100;
+        if (e.unit !== undefined && e.unit !== 's') err.push(`${w} : "unit" = "s" (durée en secondes) ou supprime le champ.`);
+        if (!isRange(e.r, top)) err.push(`${w} : "r" = fourchette ${e.unit === 's' ? 'de secondes [min, max], 600 au plus' : 'de reps [min, max]'}.`);
         if (!isInt(e.rest, 10, 600)) err.push(`${w} : "rest" = repos en secondes (10 à 600).`);
         if (e.bonus !== undefined && !isInt(e.bonus, 1, (e.s || 1))) err.push(`${w} : "bonus" doit être inférieur ou égal à "s".`);
         if (e.extra !== undefined && !(isObj(e.extra) && isInt(e.extra.from, 1, 104) && isInt(e.extra.to, e.extra.from, 104) && isInt(e.extra.s, 1, 5))) err.push(`${w} : "extra" = { "from": semaine, "to": semaine, "s": séries en plus (1 à 5) }.`);
@@ -69,7 +72,7 @@ function validateProgram(p) {
           if (!Object.hasOwn(MUSCLES, m)) err.push(`${w} : muscle inconnu "${m}" (possibles : ${Object.keys(MUSCLES).join(', ')}).`);
           if (!(typeof k === 'number' && k > 0 && k <= 1)) err.push(`${w} : coefficient du muscle "${m}" entre 0 et 1.`);
         }
-        if (e.ranges !== undefined && !(Array.isArray(e.ranges) && e.ranges.every(x => isObj(x) && isInt(x.from, 1, 104) && isRange(x.r)))) err.push(`${w} : "ranges" = [{ "from": semaine, "r": [min, max] }].`);
+        if (e.ranges !== undefined && !(Array.isArray(e.ranges) && e.ranges.every(x => isObj(x) && isInt(x.from, 1, 104) && isRange(x.r, top)))) err.push(`${w} : "ranges" = [{ "from": semaine, "r": [min, max] }].`);
       });
     });
   }
@@ -313,8 +316,10 @@ function protectKg(kg, inc) {
 // Conseil du jour. sets = dernière séance (hors semaine allégée), need = séries prévues ce jour-là, n = séries prévues aujourd'hui,
 // past = séances comparables jusqu'à sets compris, efforts = effortOf() de chacune, light = semaine allégée en cours,
 // guard = alerte de applyGuard(). target = objectif par série, ou null
-function progressionHint(sets, { range, need, inc, light, past, n, efforts = [], guard = { state: 'ok' } }) {
+// unit 's' : exercice en durée, secondes dans reps et kg 0 ; mêmes règles, textes sans charge (choix de l'utilisateur, 06/12/2026)
+function progressionHint(sets, { range, need, inc, light, past, n, efforts = [], guard = { state: 'ok' }, unit }) {
   const done = (sets || []).filter(s => s && s.kg >= 0 && s.reps > 0);
+  if (unit === 's') return timeHint(done, { range, need, light, past, n, efforts, guard });
   if (!done.length) return { kg: null, target: null, text: 'Première fois : bas de fourchette, note ta charge.' };
   const fr = n => String(Math.round(n * 100) / 100).replace('.', ',');
   const kg = Math.max(...done.map(s => s.kg)), use = guard.state === 'protect' && guard.cut ? protectKg(kg, inc) : kg;
@@ -337,6 +342,23 @@ function progressionHint(sets, { range, need, inc, light, past, n, efforts = [],
   if (guard.state !== 'ok' || guard.exit) return { kg: use, cut: use < kg, target: null, text: `${verb} (${load}), mêmes reps.` };
   if (top || effort === 'hold') return { kg, target: null, text: `Même charge (${load}), mêmes reps : effort au-dessus de la cible.` };
   return { kg, target: null, text: `Même charge (${load}), +1 rep sur une série.` };
+}
+
+// Objectif d'un exercice en durée : règle des reps appliquée aux secondes, jamais de charge ni de hausse de charge
+function timeHint(done, { range, need, light, past, n, efforts, guard }) {
+  if (!done.length) return { kg: 0, target: null, text: `Première fois : bas de fourchette (${range[0]} s), note ta durée.` };
+  if (light) return { kg: 0, target: null, text: 'Semaine allégée : moins de séries, sans forcer.' };
+  if (done.some(s => s.stop)) return { kg: 0, target: null, text: 'Mêmes durées que la dernière fois.' };
+  const effort = efforts[efforts.length - 1], top = done.length >= need && done.every(s => s.reps >= range[1]);
+  if (past && done.length >= need && done.length === n) {
+    const target = top ? Array(n).fill(range[1]) : repTarget(past.map(p => p.filter(s => s && s.kg >= 0 && s.reps > 0)), range[1], efforts);
+    const goal = `Objectif ${target.join('-')} s`;
+    if (guard.state !== 'ok' || guard.exit) return { kg: 0, target, text: `${guard.exit && guard.state === 'ok' ? 'Sortie de protection : ' : ''}${goal}, sans hausse.` };
+    if (top) return { kg: 0, target, text: `Haut de fourchette atteint : ${goal.toLowerCase()}.` };
+    return { kg: 0, target, text: effort === 'hold' ? `Consolidation : ${goal.toLowerCase()}.` : `${goal}.` };
+  }
+  if (guard.state !== 'ok' || guard.exit || top || effort === 'hold') return { kg: 0, target: null, text: 'Mêmes durées que la dernière fois.' };
+  return { kg: 0, target: null, text: 'Mêmes durées, +1 s sur une série.' };
 }
 
 // ---------- Générateur de programme ----------
@@ -416,11 +438,13 @@ function toProgramEx(e, s, blocks, tags = []) {
 // ---------- Remplacement d'un exercice (machine prise, gêne) ----------
 // Remplaçants validés (swapIds) de l'exercice d'origine id, sans matériel absent, refus, antécédent ou morphologie incompatible,
 // ni exercice déjà dans la séance (used). prof = { equipment, refused, tags } ; equipment absent = tout le matériel. null : hors catalogue
-function variantsFor(id, used, { equipment, refused = [], tags = [] }, week, lib) {
+// unit : unité de l'exercice du programme (sinon celle du catalogue)
+function variantsFor(id, used, { equipment, refused = [], tags = [] }, week, lib, unit) {
   const byId = Object.fromEntries(lib.CATALOGUE.map(e => [e.id, e])), c = byId[id];
   if (!c) return null;
   const ok = e => (!equipment || e.equipment.some(a => a.every(q => equipment.includes(q)))) && !refused.includes(e.id) && !e.incompatibleWith.some(t => tags.includes(t)) && !(e.fromWeek > week);
-  return c.swapIds.map(x => byId[x]).filter(e => e && !used.includes(e.id) && ok(e));
+  // Jamais une variante d'une autre unité (reps / secondes)
+  return c.swapIds.map(x => byId[x]).filter(e => e && !used.includes(e.id) && ok(e) && (e.unit || null) === ((unit === undefined ? c.unit : unit) || null));
 }
 
 // Variante c (catalogue) à la place de l'exercice orig : séries, fourchette, séries en plus (extra) et bonus de l'origine,
@@ -553,7 +577,7 @@ function warmRest(pct, heavy) { return pct <= 0.55 ? 45 : pct <= 0.75 ? 60 : hea
 const WARM_HEAVY = [['10', 0.4], ['6', 0.65], ['3', 0.85]], WARM_SECOND = [['10', 0.5], ['5', 0.75]], WARM_ISO = [['10-12', 0.5]];
 function warmupFor(list, idx) {
   const e = list[idx];
-  if (e.cat === 'postural') return [];
+  if (e.cat === 'postural' || e.unit === 's') return [];
   let sets = e.big ? WARM_HEAVY : WARM_SECOND;
   if (e.iso && !e.big) {
     // Muscle chaud : déjà travaillé plus tôt dans la séance, en principal ou en secondaire
@@ -572,7 +596,8 @@ function warmKg(kg, pct, inc) {
 function e1rm(kg, reps) { return kg * (1 + reps / 30); }
 
 // Bas de la carte exercice : volume (kg x reps) et meilleur e1RM des séries faites
-function setStats(sets) {
+function setStats(sets, unit) {
+  if (unit === 's') return { volume: 0, best: 0 };
   const ok = doneSets(sets).filter(s => s.kg >= 0 && s.reps > 0);
   return { volume: ok.reduce((t, s) => t + s.kg * s.reps, 0), best: ok.length ? Math.max(...ok.map(s => e1rm(s.kg, s.reps))) : 0 };
 }
@@ -1036,4 +1061,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

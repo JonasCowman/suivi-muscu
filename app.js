@@ -63,7 +63,7 @@ function hintFor(e, sid, key = wk()) {
   const all = pastTimes(db.logs, e, sid, key, Date.now());
   const { past, efforts, guard: alert } = applyGuard(all, all.map(t => effortOf(t.sets, rirFor(progWeek(t.key), e, prevFatigue(t.key)))), guardOf(e, sid, key));
   const last = past[past.length - 1];
-  return progressionHint(last && last.sets, { range: rangeFor(progWeek(key), e), need: last ? setsFor(progWeek(last.key), e, prevFatigue(last.key)) : e.s, inc: incFor(e), light: light(key), past: past.map(t => t.sets), efforts, guard: alert, n: plannedSets(key, e) });
+  return progressionHint(last && last.sets, { range: rangeFor(progWeek(key), e), need: last ? setsFor(progWeek(last.key), e, prevFatigue(last.key)) : e.s, inc: incFor(e), light: light(key), past: past.map(t => t.sets), efforts, guard: alert, n: plannedSets(key, e), unit: e.unit });
 }
 
 function bestByWeek(exId) {
@@ -96,7 +96,7 @@ function viewNextWeek() {
   const started = wk() >= mondayOf(P.start);
   for (const s of P.sessions) {
     const known = !started || sessionDone(wk(), s.id);
-    h += `<h2>${esc(s.name)}</h2><div class="card">${known ? '' : '<div class="mut" style="padding-bottom:4px">Charges connues après ta séance de cette semaine.</div>'}${s.ex.map(e => { const rr = rangeFor(w, e); return `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${setsFor(w, e, f)} × ${rr[0]}-${rr[1]} · RIR ${esc(rirFor(w, e, f))}</span></div>${known ? `<div class="mut">${esc(hintFor(e, s.id, from).text)}</div>` : ''}</div>`; }).join('')}</div>`;
+    h += `<h2>${esc(s.name)}</h2><div class="card">${known ? '' : '<div class="mut" style="padding-bottom:4px">Charges connues après ta séance de cette semaine.</div>'}${s.ex.map(e => { const rr = rangeFor(w, e); return `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${setsFor(w, e, f)} × ${rr[0]}-${rr[1]}${e.unit === 's' ? ' s' : ` · RIR ${esc(rirFor(w, e, f))}`}</span></div>${known ? `<div class="mut">${esc(hintFor(e, s.id, from).text)}</div>` : ''}</div>`; }).join('')}</div>`;
   }
   return h + back;
 }
@@ -184,7 +184,7 @@ function viewWork() {
   for (const e of exs) {
     const n = plannedSets(key, e), r = rangeFor(w, e);
     const nDone = doneSets((log.ex[e.id] || []).slice(0, n)).length;
-    h += `<div class="card row" data-a="focus-ex" data-ex="${e.id}" style="cursor:pointer"><span class="dot ${nDone >= n ? 'done' : ''}"></span><div style="flex:1">${esc(e.n)}</div><span class="mut">${nDone}/${n} · ${n} x ${r[0]}-${r[1]}</span></div>`;
+    h += `<div class="card row" data-a="focus-ex" data-ex="${e.id}" style="cursor:pointer"><span class="dot ${nDone >= n ? 'done' : ''}"></span><div style="flex:1">${esc(e.n)}</div><span class="mut">${nDone}/${n} · ${n} x ${r[0]}-${r[1]}${e.unit === 's' ? ' s' : ''}</span></div>`;
   }
   h += `<button class="${log.done ? '' : 'ghost'}" style="width:100%;margin-top:8px" data-a="finish">${log.done ? 'Séance terminée ✓' : 'Terminer la séance'}</button>`;
   return h;
@@ -208,12 +208,13 @@ function viewFocus() {
   const al = guardOf(e, sid), names = esc(al.labels.join(', '));
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
-  h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}</span><span class="tag c">RIR visé ${rir}</span>${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}<span class="tag">Repos ${mmss(e.rest)}</span></div>`;
+  const sec = e.unit === 's';
+  h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${rir}</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}<span class="tag">Repos ${mmss(e.rest)}</span></div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   const note = db.notes[e.id] || '';
   h += `<details class="more"${note ? ' open' : ''}><summary>Note perso (réglages, banc, poulie)</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
   const lastTimes = pastTimes(db.logs, e, sid, key, Date.now()).slice(-3).reverse();
-  if (lastTimes.length) h += `<details class="more"><summary>Dernières séances</summary>${lastTimes.map(t => `<div style="padding:4px 0"><span class="mut">Sem. du ${shortDate(t.key)} :</span> ${t.sets.map(x => `${fmt(x.kg)} kg × ${x.reps}${x.stop ? ' (arrêt)' : isRir(x.rir) ? ` RIR ${x.rir === 5 ? '5+' : x.rir}` : ''}`).join(' · ')}</div>`).join('')}</details>`;
+  if (lastTimes.length) h += `<details class="more"><summary>Dernières séances</summary>${lastTimes.map(t => `<div style="padding:4px 0"><span class="mut">Sem. du ${shortDate(t.key)} :</span> ${t.sets.map(x => `${sec ? `${x.reps} s` : `${fmt(x.kg)} kg × ${x.reps}`}${x.stop ? ' (arrêt)' : isRir(x.rir) ? ` RIR ${x.rir === 5 ? '5+' : x.rir}` : ''}`).join(' · ')}</div>`).join('')}</details>`;
   const warm = warmupFor(exs, idx), wDone = (log.warm || {})[e.id] || [], wKg = sets[0] && sets[0].kg != null ? sets[0].kg : hint.kg;
   if (warm.length) {
     h += `<table class="sets"><caption class="mut">Échauffement</caption><tr><th>Série</th><th>Reps</th><th>Charge</th><th>Repos</th><th></th></tr>`;
@@ -222,14 +223,15 @@ function viewFocus() {
     });
     h += `</table>`;
   }
-  h += `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
-  for (let i = 0; i < n; i++) {
+  if (sec) h += timeRows(e, sets, n, cur, hint, r);
+  else h += `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
+  for (let i = 0; i < (sec ? 0 : n); i++) {
     const x = sets[i] || {};
     const kg = x.kg ?? sets.slice(0, i).reverse().find(p => p && p.kg != null)?.kg ?? hint.kg ?? '';
     h += `<div class="set-row ${i === cur ? 'cur' : ''}"><div class="sr-top"><span class="sr-n">S${i + 1}</span><input type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, série ${i + 1}"><span class="x" aria-hidden="true">×</span><input type="number" inputmode="numeric" min="0" placeholder="${hint.target ? hint.target[i] : r[0] + '-' + r[1]}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}"><select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR réel, série ${i + 1}">${['', 0, 1, 2, 3, 4, 5, 'stop'].map(v => `<option value="${v}"${v === (x.stop ? 'stop' : x.rir ?? '') ? ' selected' : ''}>${v === '' ? '–' : v === 5 ? '5+' : v === 'stop' ? 'Arrêt' : v}</option>`).join('')}</select><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}">${x.done ? '✓' : ''}</button></div></div>`;
   }
-  const st = setStats(sets.slice(0, n));
-  h += `${ui.err[e.id] ? `<div class="err">${esc(ui.err[e.id])}</div>` : ''}<div class="exsum">Volume total : <b>${fmt(st.volume)} kg</b> · e1RM max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`;
+  const st = setStats(sets.slice(0, n), e.unit);
+  h += `${ui.err[e.id] ? `<div class="err">${esc(ui.err[e.id])}</div>` : ''}${sec ? '' : `<div class="exsum">Volume total : <b>${fmt(st.volume)} kg</b> · e1RM max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`}`;
   const em = e.muscles || exMuscles(e.id);
   h += `<div class="row" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><div style="display:flex;gap:4px">${bodySvg(sex(), 'front', em, null, 46)}${bodySvg(sex(), 'back', em, null, 46)}</div><div style="flex:1"><div class="mut">Muscles travaillés</div>${Object.entries(em).map(([m, k]) => `<div${k < 1 ? ' class="mut"' : ''}>${esc(MUSCLES[m])}${k < 1 ? ' (secondaire)' : ''}</div>`).join('')}</div></div></div>`;
   h += `<div class="timer"><button data-a="rest-skip">Passer</button><div class="ring"><svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true"><circle cx="90" cy="90" r="80" fill="none" stroke="#242730" stroke-width="10"/><circle id="bigRing" cx="90" cy="90" r="80" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" stroke-dasharray="502.7" stroke-dashoffset="0" transform="rotate(-90 90 90)"/></svg><div class="ringtxt"><b id="bigT" data-rest="${e.rest}">${mmss(e.rest)}</b><span class="mut" id="bigL">Temps de repos</span></div></div><button data-a="rest-add">+30 s</button></div>`;
@@ -249,7 +251,7 @@ function viewSwap(e, s, log, w) {
   const origId = e.orig || e.id, eq = db.profile.equipment;
   if (e.orig) h += `<button class="swapback" data-a="swap-back">Revenir à l'exercice prévu : ${esc(s.ex.find(x => x.id === origId).n)}</button>`;
   // Exclus : exercices prévus et exercices du jour (un exercice remplacé aujourd'hui reste dans le programme)
-  const list = variantsFor(origId, [...s.ex, ...exsOf(s, log)].map(x => x.id), { equipment: eq, refused: db.profile.refused || [], tags: profTags() }, w, LIBRARY);
+  const list = variantsFor(origId, [...s.ex, ...exsOf(s, log)].map(x => x.id), { equipment: eq, refused: db.profile.refused || [], tags: profTags() }, w, LIBRARY, s.ex.find(x => x.id === origId).unit);
   if (!list) return h + `<div class="mut">Aucune variante connue pour cet exercice.</div></div>`;
   if (!list.length) return h + `<div class="mut">Aucune variante compatible avec ton matériel, tes refus et tes antécédents.</div></div>`;
   h += `<div class="mut" id="swapl">Choisis une variante :</div><div role="group" aria-labelledby="swapl">${list.map(c => {
@@ -294,6 +296,45 @@ function undoSwap() {
 
 // e1RM d'une série en cours de saisie (charge et reps connues)
 
+// Séries d'un exercice en durée : secondes, chronomètre ▶ / ■, « Arrêt », validation. Pas de kg ni de RIR (choix de l'utilisateur)
+function timeRows(e, sets, n, cur, hint, r) {
+  let h = `<div class="sethead t" aria-hidden="true"><span></span><span style="text-align:center">secondes</span><span></span><span></span><span></span></div>`;
+  for (let i = 0; i < n; i++) {
+    const x = sets[i] || {}, on = !!ui.hold && ui.hold.ex === e.id && ui.hold.i === i;
+    h += `<div class="set-row t ${i === cur ? 'cur' : ''}"><div class="sr-top"><span class="sr-n">S${i + 1}</span><input type="number" inputmode="numeric" min="0" max="600" placeholder="${hint.target ? hint.target[i] : r[0] + '-' + r[1]}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Durée tenue en secondes, série ${i + 1}">`;
+    h += `<button class="hold ${on ? 'on' : ''}" data-a="hold" data-ex="${e.id}" data-i="${i}" ${x.done ? 'disabled' : ''} aria-label="${on ? 'Arrêter' : 'Démarrer'} le chronomètre, série ${i + 1}">${on ? '■' : '▶'}</button>`;
+    h += `<select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="Série arrêtée exprès, série ${i + 1}"><option value=""${x.stop ? '' : ' selected'}>–</option><option value="stop"${x.stop ? ' selected' : ''}>Arrêt</option></select>`;
+    h += `<button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}">${x.done ? '✓' : ''}</button></div>`;
+    if (on) h += `<div class="holdbig" aria-hidden="true" id="holdT">${mmss(holdSec())}</div>`;
+    h += `</div>`;
+  }
+  return h + `<div id="holdsr" class="sr" aria-live="polite"></div>`;
+}
+
+// Chronomètre de série : calculé depuis l'heure de départ (juste même appli cachée), 600 s au plus
+const holdSec = () => (ui.hold ? Math.min(600, Math.floor((Date.now() - ui.hold.start) / 1000)) : 0);
+const sayHold = txt => setTimeout(() => { const el = $('#holdsr'); if (el) el.textContent = txt; }, 50);
+function startHold(exId, i) {
+  const x = (logFor(wk(), ui.sid).ex[exId] || [])[i] || {};
+  if (x.done) return;
+  stopHold();
+  ui.rest = null; // le chrono de série coupe le repos en cours
+  ui.hold = { ex: exId, i, start: Date.now(), sid: ui.sid };
+  render(); sayHold(`Chronomètre démarré, série ${i + 1}`);
+}
+// Arrête le chronomètre et range la durée dans la série (et dans le champ affiché). 0 s n'écrase pas une durée déjà notée
+function stopHold() {
+  const h = ui.hold;
+  if (!h) return null;
+  const sec = holdSec(), log = logFor(wk(), h.sid), x = setAt(log.ex[h.ex] || (log.ex[h.ex] = []), h.i);
+  ui.hold = null;
+  if (sec > 0 || x.reps == null) { x.reps = sec; x.kg = 0; }
+  const inp = document.querySelector(`[data-in="reps"][data-ex="${h.ex}"][data-i="${h.i}"]`);
+  if (inp) inp.value = x.reps;
+  save();
+  return { sec: x.reps, i: h.i };
+}
+
 // Charge d'une série W : kg et pourcentage, ou pourcentage seul si la charge n'est pas connue
 function warmLoad(e, kg, pct) {
   const v = warmKg(kg, pct, incFor(e)), p = Math.round(pct * 100) + ' %';
@@ -322,14 +363,17 @@ function setField(x, inp) {
 
 function toggleSet(exId, i) {
   const key = wk(), log = logFor(key, ui.sid);
-  const sets = log.ex[exId] || (log.ex[exId] = []);
+  if (ui.hold && ui.hold.ex === exId && ui.hold.i === i) stopHold();
+  const sets = log.ex[exId] || (log.ex[exId] = []), sec = (sessionState().exs.find(e => e.id === exId) || {}).unit === 's';
   const row = document.querySelectorAll(`[data-ex="${exId}"][data-i="${i}"]`);
   const x = setAt(sets, i);
   row.forEach(inp => { if (inp.dataset.in) setField(x, inp); });
   // Reps vides : l'objectif affiché (placeholder entier) est pris comme reps faites
   const repsIn = [...row].find(inp => inp.dataset.in === 'reps');
   if (!x.done && x.reps == null && repsIn && /^\d+$/.test(repsIn.placeholder)) x.reps = +repsIn.placeholder;
-  if (!x.done && !(x.kg >= 0 && x.reps > 0)) { ui.err[exId] = 'Saisis la charge et les reps avant de valider.'; return render(); }
+  if (sec) x.kg = 0;
+  if (!x.done && !(x.kg >= 0 && x.reps > 0)) { ui.err[exId] = sec ? 'Saisis la durée tenue avant de valider.' : 'Saisis la charge et les reps avant de valider.'; return render(); }
+  if (sec && x.reps > 600) { ui.err[exId] = 'Durée de 600 s au plus.'; return render(); }
   delete ui.err[exId];
   x.done = !x.done;
   if (x.done) {
@@ -349,6 +393,7 @@ function tick() {
     const e = $('#elapsed');
     if (e && log && log.start && !log.done) { const s = Math.floor((Date.now() - log.start) / 1000); e.textContent = `Séance en cours · ${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
   }
+  if (ui.hold) { const t = $('#holdT'); if (t) t.textContent = mmss(holdSec()); if (holdSec() >= 600) { stopHold(); render(); } }
   const big = $('#bigT'), left = ui.rest ? Math.max(0, Math.round((ui.rest.end - Date.now()) / 1000)) : 0;
   if (ui.rest && left === 0) { ui.rest = null; ui.restEnd = Date.now(); if (navigator.vibrate) navigator.vibrate([300, 150, 300]); beep(); }
   const over = !ui.rest && Date.now() - ui.restEnd < 15000; // "C'est reparti" reste affiché 15 s
@@ -807,11 +852,12 @@ function viewMuscleMap() {
 
 function viewStats() {
   const w = week(), key = wk();
-  const opts = P.sessions.flatMap(s => s.ex).filter((e, i, a) => a.findIndex(x => x.id === e.id) === i);
+  // Exercices en durée : pas de courbe de charge
+  const opts = P.sessions.flatMap(s => s.ex).filter((e, i, a) => !e.unit && a.findIndex(x => x.id === e.id) === i);
   // Exercices sortis du programme ayant une courbe (nom inconnu si leur programme a été remplacé avant l'ajout de oldEx)
   const olds = [...new Set(Object.values(db.logs).flatMap(l => Object.keys(l.ex)))].filter(id => !exById(id) && Object.keys(bestByWeek(id)).length).map(id => ({ id, n: (db.oldEx[id] || {}).n || id }));
   const option = e => `<option value="${e.id}" ${e.id === ui.chartEx ? 'selected' : ''}>${esc(e.n)}</option>`;
-  if (![...opts, ...olds].some(e => e.id === ui.chartEx)) ui.chartEx = ((P.keyLifts || []).find(exById)) || opts[0].id;
+  if (![...opts, ...olds].some(e => e.id === ui.chartEx)) ui.chartEx = ((P.keyLifts || []).find(exById)) || (opts[0] || {}).id;
   const data = bestByWeek(ui.chartEx), ws = Object.keys(data).sort();
   let h = `<h1>Progrès</h1>${viewMuscleMap()}<h2>Progression</h2><div class="card"><select data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${opts.map(option).join('')}${olds.length ? `<optgroup label="Anciens exercices">${olds.map(option).join('')}</optgroup>` : ''}</select>`;
   h += `<div class="row" style="margin:10px 0 4px"><span class="mut">Charge estimée sur 1 rep</span><b>${ws.length ? fmt(data[ws[ws.length - 1]]) + ' kg' : '—'}</b></div>${chart(ui.chartEx)}<div class="mut">Les pointillés marquent les semaines allégées.</div></div>`;
@@ -1063,6 +1109,8 @@ function showErr(id) { $('#err-' + id).textContent = ui.err[id]; }
 
 function render() {
   applyNext();
+  // Chronomètre de série oublié : arrêté (600 s au plus) dès qu'on quitte l'exercice
+  if (ui.hold && (ui.tab !== 'work' || !ui.focus || ui.open !== ui.hold.ex || ui.sid !== ui.hold.sid)) stopHold();
   const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : { dash: viewDash, work: viewWork, nutri: viewNutri, stats: viewStats, prof: viewProf }[ui.tab]();
   $('#view').innerHTML = v;
   document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
@@ -1294,6 +1342,7 @@ document.addEventListener('click', ev => {
   else if (a === 'swap-do') doSwap(t.dataset.v === 'always');
   else if (a === 'swap-back') undoSwap();
   else if (a === 'set') toggleSet(t.dataset.ex, +t.dataset.i);
+  else if (a === 'hold') { if (ui.hold && ui.hold.ex === t.dataset.ex && ui.hold.i === +t.dataset.i) { const r = stopHold(); render(); sayHold(`Chronomètre arrêté : ${r.sec} secondes`); } else startHold(t.dataset.ex, +t.dataset.i); }
   else if (a === 'finish') { const l = logFor(key, ui.sid); l.done = !l.done; l.date = today(); save(); if (l.done && allAnswered(l)) return celebrate(l); render(); if (l.done) window.scrollTo(0, 0); }
   else if (a === 'rest-add' && ui.rest) { ui.rest.end += 30000; ui.rest.total += 30; tick(); }
   else if (a === 'rest-skip') { ui.rest = null; tick(); }

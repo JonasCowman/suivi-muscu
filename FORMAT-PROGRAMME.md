@@ -67,7 +67,8 @@ Ils doivent couvrir toutes les semaines, de 1 à `weeks`, sans trou ni chevauche
 | `dow` | Facultatif. Jour de la semaine : 0 dimanche, 1 lundi … 6 samedi (sert à ouvrir la bonne séance le jour J). Sans `dow` : l'appli ouvre la première séance non faite de la semaine, et les conseils suivent cette séance |
 | `n` | Nom de l'exercice |
 | `s` | Nombre de séries (1 à 10) |
-| `r` | Fourchette de reps `[min, max]` |
+| `r` | Fourchette de reps `[min, max]` (1 à 100), ou de secondes avec `unit` (1 à 600) |
+| `unit` | Facultatif. `"s"` = exercice en durée (gainage) : secondes au lieu de reps, chronomètre sur chaque série, sans charge, RIR, échauffement ni courbe de charge. L'objectif suit la même règle que les reps (+1 s au total par séance, jusqu'au haut de la fourchette) |
 | `rest` | Repos en secondes |
 | `big` | Gros mouvement : sa fourchette suit `bigR` du mésocycle |
 | `iso` | Isolation : RIR `rirIso` (sinon `rirBig`) |
