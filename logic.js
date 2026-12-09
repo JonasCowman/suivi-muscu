@@ -24,6 +24,8 @@ const isDate = v => typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && !i
 // Lettres, chiffres, tirets : les identifiants servent de clés et d'attributs HTML
 const isId = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v) && !(v in {});
 
+const isWarm = x => isObj(x) && isInt(x.reps, 1, 30) && typeof x.pct === 'number' && x.pct >= 0.1 && x.pct <= 0.95 && isInt(x.rest, 0, 600);
+
 // Vérifie un programme importé. Renvoie la liste des erreurs (vide si valide). Ne plante jamais, quel que soit le fichier.
 function validateProgram(p) {
   const err = [];
@@ -67,6 +69,8 @@ function validateProgram(p) {
         for (const [k, list] of [['joints', JOINTS], ['patterns', PATTERNS]]) if (e[k] !== undefined && !(Array.isArray(e[k]) && e[k].every(x => Object.hasOwn(list, x)))) err.push(`${w} : "${k}" = liste parmi ${Object.keys(list).join(', ')}.`);
         // Superset : pair = lié à l'exercice suivant ; jamais sur le dernier, jamais deux de suite (2 exercices au plus)
         if (e.pair !== undefined && (e.pair !== true || j === s.ex.length - 1 || (s.ex[j + 1] || {}).pair === true)) err.push(`${w} : "pair" = true lie l'exercice au suivant (superset de 2), jamais sur le dernier ni sur deux exercices de suite.`);
+        // Échauffement perso : liste de séries W (0 à 6) ; absent = calcul automatique, [] = aucune. Jamais en durée
+        if (e.warm !== undefined && !(Array.isArray(e.warm) && e.unit !== 's' && e.warm.length <= 6 && e.warm.every(isWarm))) err.push(`${w} : "warm" = liste de 0 à 6 séries { "reps": 1 à 30, "pct": 0,1 à 0,95, "rest": 0 à 600 s }, jamais avec "unit".`);
         if (e.pairRest !== undefined && !(e.pair === true && isInt(e.pairRest, 10, 600))) err.push(`${w} : "pairRest" = repos après le superset en secondes (10 à 600), seulement avec "pair".`);
         if (e.cat !== undefined && e.cat !== 'postural') err.push(`${w} : "cat" = "postural" ou supprime le champ.`);
         if (e.inc !== undefined && !(typeof e.inc === 'number' && e.inc > 0 && e.inc <= 20)) err.push(`${w} : "inc" = hausse de charge en kg (plus de 0, 20 maximum).`);
@@ -535,6 +539,40 @@ function cleanLinked(p) {
   return p;
 }
 
+// ---------- Écran « Modifier le programme » (brouillon, validé à l'enregistrement) ----------
+// Fourchette modifiable : fixe, ni exercice lourd (bigR du mésocycle) ni fourchettes par semaine (ranges)
+const fixedRange = e => !e.big && !e.ranges;
+// Brouillon avec l'exercice i de la séance sid modifié. ch = { s, r, rest, warm } ; warm null = calcul automatique.
+// Exercice lié (linked) : séries et fourchette changent dans toutes ses séances, repos et échauffement dans celle-ci seulement. extra gardé
+function editEx(p, sid, i, ch) {
+  const q = JSON.parse(JSON.stringify(p)), e = q.sessions.find(s => s.id === sid).ex[i];
+  const all = (q.linked || []).includes(e.id) ? q.sessions.flatMap(s => s.ex.filter(x => x.id === e.id)) : [e];
+  for (const x of all) {
+    if ('s' in ch) x.s = ch.s;
+    if ('r' in ch && fixedRange(x)) x.r = [...ch.r];
+  }
+  if ('rest' in ch) e.rest = ch.rest;
+  if ('warm' in ch) { if (ch.warm === null) delete e.warm; else e.warm = ch.warm.map(w => ({ ...w })); }
+  return q;
+}
+// Déplace l'exercice i de la séance sid de d (-1 ou +1). Un superset touché (i ou sa destination) est d'abord séparé par setPair,
+// B retrouve son repos. Renvoie { p, split : noms des supersets séparés } ou null (hors limites, ou séparation refusée)
+function moveEx(p, sid, i, d) {
+  const n = (p.sessions.find(s => s.id === sid) || { ex: [] }).ex, j = i + d;
+  if (!n[i] || !n[j]) return null;
+  let q = p;
+  const split = [];
+  for (const a of [...new Set([i, j].map(k => pairInfo(n, k).a).filter(a => a >= 0))]) {
+    split.push(`${n[a].n} + ${n[a + 1].n}`);
+    q = setPair(q, sid, a, null);
+    if (!q) return null;
+  }
+  if (q === p) q = JSON.parse(JSON.stringify(p));
+  const ex = q.sessions.find(s => s.id === sid).ex;
+  [ex[i], ex[j]] = [ex[j], ex[i]];
+  return { p: q, split };
+}
+
 // Alerte « mets-toi en place » à 10 s de la fin du repos, une fois (de nouveau après +30 s) ; jamais pour un repos de 10 s ou moins
 const restWarn = (left, total, warned) => !warned && total > 10 && left > 0 && left <= 10;
 
@@ -644,7 +682,10 @@ function warmRest(pct, heavy) { return pct <= 0.55 ? 45 : pct <= 0.75 ? 60 : hea
 const WARM_HEAVY = [['10', 0.4], ['6', 0.65], ['3', 0.85]], WARM_SECOND = [['10', 0.5], ['5', 0.75]], WARM_ISO = [['10-12', 0.5]];
 function warmupFor(list, idx) {
   const e = list[idx];
-  if (e.cat === 'postural' || e.unit === 's') return [];
+  if (e.unit === 's') return [];
+  // Liste perso (écran Modifier le programme) : remplace le calcul, [] = aucune série W
+  if (Array.isArray(e.warm)) return e.warm.map(x => ({ reps: String(x.reps), pct: x.pct, rest: x.rest }));
+  if (e.cat === 'postural') return [];
   let sets = e.big ? WARM_HEAVY : WARM_SECOND;
   if (e.iso && !e.big) {
     // Muscle chaud : déjà travaillé plus tôt dans la séance, en principal ou en secondaire
@@ -1155,4 +1196,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

@@ -70,6 +70,7 @@ Ils doivent couvrir toutes les semaines, de 1 à `weeks`, sans trou ni chevauche
 | `s` | Nombre de séries (1 à 10) |
 | `r` | Fourchette de reps `[min, max]` (1 à 100), ou de secondes avec `unit` (1 à 600) |
 | `pair` | Facultatif. `true` = superset avec l'exercice suivant : les deux sur la même page, séries alternées (A1, B1, A2…), sans repos entre les deux, repos de l'exercice suivant après lui. Jamais sur le dernier exercice ni sur deux exercices de suite (2 exercices par superset) |
+| `warm` | Facultatif. Échauffement perso, remplace le calcul automatique : liste de 0 à 6 séries `{ "reps": 1 à 30, "pct": 0.1 à 0.95 (part de la charge de travail), "rest": 0 à 600 s }`. `[]` = aucune série d'échauffement ; champ absent = calcul automatique. Interdit avec `unit`. Réglable dans l'appli (Profil › Modifier le programme) |
 | `pairRest` | Facultatif, seulement avec `pair`. Repos après le superset, en secondes (10 à 600) ; sinon repos de l'exercice suivant, qui garde sa valeur si le superset est séparé. Réglable dans l'appli |
 | `unit` | Facultatif. `"s"` = exercice en durée (gainage) : secondes au lieu de reps, chronomètre sur chaque série, sans charge, RIR, échauffement ni courbe de charge. L'objectif suit la même règle que les reps (+1 s au total par séance, jusqu'au haut de la fourchette) |
 | `rest` | Repos en secondes |

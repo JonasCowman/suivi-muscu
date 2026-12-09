@@ -1171,6 +1171,47 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
   Object.assign(kEx[kI], { pair: true, pairRest: 75 });
   const mig = L.migrate({ v: 2, profile: { prenom: 'T', sexe: 'h', taille: 180 }, program: kept, logs: {} }, DEF).program;
   assert.deepStrictEqual([mig.linked, mig.sessions[0].ex[kI].pairRest], [['latpoulie', 'pecfly'], 75]);
+  // Écran « Modifier le programme » : exercice lié, séries et reps dans toutes ses séances, repos dans celle-ci seulement
+  const lIdx = sid => lk.sessions.find(s => s.id === sid).ex.findIndex(x => x.id === 'latpoulie');
+  const ed = L.editEx(lk, 'lundi', lIdx('lundi'), { s: 4, r: [10, 15], rest: 45 });
+  const lp = sid => ed.sessions.find(s => s.id === sid).ex[lIdx(sid)];
+  assert.deepStrictEqual([lp('lundi').s, lp('vendredi').s, lp('vendredi').r, lp('lundi').rest, lp('vendredi').rest], [4, 4, [10, 15], 45, lk.sessions.find(s => s.id === 'vendredi').ex[lIdx('vendredi')].rest]);
+  assert.strictEqual(L.linkable(ed, 'latpoulie'), true, 'lien gardé');
+  assert.deepStrictEqual(L.validateProgram(ed), []);
+  assert.strictEqual(lk.sessions[0].ex[lIdx('lundi')].s, 3, 'le programme de départ ne bouge pas (brouillon)');
+  const solo = L.editEx(DEF, 'lundi', lIdx('lundi'), { s: 4 });
+  assert.deepStrictEqual([solo.sessions[0].ex[lIdx('lundi')].s, solo.sessions.find(s => s.id === 'vendredi').ex[lIdx('vendredi')].s], [4, 3], 'non lié : cette séance seulement');
+  const dI = DEF.sessions[0].ex.findIndex(x => x.id === 'decline'), fI = DEF.sessions[0].ex.findIndex(x => x.id === 'pecfly');
+  assert.deepStrictEqual(L.editEx(DEF, 'lundi', dI, { r: [3, 5] }).sessions[0].ex[dI].r, DEF.sessions[0].ex[dI].r, 'exercice lourd : fourchette du mésocycle, non modifiable');
+  assert.deepStrictEqual(L.editEx(DEF, 'lundi', fI, { r: [3, 5] }).sessions[0].ex[fI].r, DEF.sessions[0].ex[fI].r, 'fourchettes par semaine : non modifiables');
+  const xt = { ...clone(DEF) }; xt.sessions[0].ex[lIdx('lundi')].extra = { from: 19, to: 23, s: 1 };
+  assert.deepStrictEqual(L.editEx(xt, 'lundi', lIdx('lundi'), { s: 2 }).sessions[0].ex[lIdx('lundi')].extra, { from: 19, to: 23, s: 1 }, 'extra gardé');
+  // Échauffement perso : absent = calcul auto, [] = aucune série W, interdit en durée
+  const wl = L.editEx(DEF, 'lundi', dI, { warm: [] }).sessions[0].ex;
+  assert.deepStrictEqual(L.warmupFor(wl, dI), [], 'warm vide : 0 série W');
+  assert.strictEqual(L.warmupFor(DEF.sessions[0].ex, dI).length, 3, 'sans warm : calcul auto (lourd)');
+  const wc = L.editEx(DEF, 'lundi', dI, { warm: [{ reps: 8, pct: 0.5, rest: 0 }] }).sessions[0].ex;
+  assert.deepStrictEqual(L.warmupFor(wc, dI), [{ reps: '8', pct: 0.5, rest: 0 }], 'liste perso, repos 0 s permis');
+  assert.ok(!('warm' in L.editEx({ sessions: [{ id: 'z', ex: wc }] }, 'z', dI, { warm: null }).sessions[0].ex[dI]), 'retour au calcul auto');
+  assert.deepStrictEqual(L.validateProgram({ ...clone(DEF), sessions: [{ ...DEF.sessions[0], ex: wc }, ...DEF.sessions.slice(1)] }), []);
+  const badW = w => L.validateProgram({ ...clone(DEF), sessions: [{ ...DEF.sessions[0], ex: wc.map((x, k) => (k === dI ? { ...x, ...w } : x)) }, ...DEF.sessions.slice(1)] }).some(m => /"warm"/.test(m));
+  assert.ok(badW({ warm: [{ reps: 31, pct: 0.5, rest: 60 }] }), 'reps W de 1 à 30');
+  assert.ok(badW({ warm: [{ reps: 5, pct: 1, rest: 60 }] }), '% de 0,1 à 0,95');
+  assert.ok(badW({ warm: Array(7).fill({ reps: 5, pct: 0.5, rest: 60 }) }), '6 séries W au plus');
+  assert.ok(badW({ unit: 's', r: [20, 40], warm: [] }), 'jamais avec unit: "s"');
+  assert.ok(!('warm' in L.swapEx(wc[dI], cat.chestpress)), 'Remplacer → Toujours : échauffement auto du nouvel exercice');
+  // Ordre : un déplacement qui touche un superset le sépare (setPair), B retrouve son repos
+  const cI = DEF.sessions[0].ex.findIndex(x => x.id === 'chestpress'), paired = L.setPair(DEF, 'lundi', cI, 30);
+  const mv = L.moveEx(paired, 'lundi', cI + 1, 1);
+  assert.deepStrictEqual(mv.split, [`${DEF.sessions[0].ex[cI].n} + ${DEF.sessions[0].ex[cI + 1].n}`]);
+  assert.ok(!mv.p.sessions[0].ex.some(x => x.pair || x.pairRest), 'superset séparé');
+  assert.deepStrictEqual(mv.p.sessions[0].ex.slice(cI, cI + 3).map(x => x.id), [DEF.sessions[0].ex[cI].id, DEF.sessions[0].ex[cI + 2].id, DEF.sessions[0].ex[cI + 1].id]);
+  assert.strictEqual(mv.p.sessions[0].ex[cI + 2].rest, DEF.sessions[0].ex[cI + 1].rest, 'repos de B restauré');
+  assert.deepStrictEqual(L.validateProgram(mv.p), []);
+  assert.strictEqual(L.moveEx(paired, 'lundi', cI - 1, 1).split.length, 1, 'arriver entre A et B : séparé aussi');
+  assert.deepStrictEqual(L.moveEx(DEF, 'lundi', 1, -1).split, [], 'sans superset : rien de séparé');
+  assert.strictEqual(L.moveEx(DEF, 'lundi', 0, -1), null, 'hors limites');
+  assert.strictEqual(DEF.sessions[0].ex[cI].pair, undefined, 'DEF intact');
   const sw2 = L.cleanLinked({ ...clone(sw), linked: ['latpoulie'] });
   assert.ok(!('linked' in sw2), 'liste vide retirée');
 }

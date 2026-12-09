@@ -233,7 +233,7 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two, ssr }) {
   let h = `<div class="${two ? 'ssh ss-' + tag.toLowerCase() : ''}"><div class="disp">${two ? `<span class="ssb ssb-${tag.toLowerCase()}">${tag}</span> ` : ''}${esc(e.n)}</div>`;
   if (e.orig) h += `<div class="mut">Remplace « ${esc(s.ex.find(x => x.id === e.orig).n)} » pour cette séance.</div>`;
   if (e.note) h += `<div class="warnchip">⚠ ${esc(e.note)}</div>`;
-  h += viewCfg(e, s, log, w, sid);
+  h += viewSwap(e, s, log, w);
   const al = guardOf(e, sid), names = esc(al.labels.join(', '));
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
@@ -298,74 +298,6 @@ function viewSwap(e, s, log, w) {
   }).join('')}</div>`;
   if (list.some(c => c.id === ui.swapPick)) h += `<div class="row" style="gap:8px;margin-top:8px"><button class="primary" style="flex:1" data-a="swap-do" data-v="once">Cette séance seulement</button><button style="flex:1" data-a="swap-do" data-v="always">Toujours</button></div>`;
   return h + `</div>`;
-}
-
-// Réglages de l'exercice, repliés pour ne pas charger le haut de la page : remplacer, superset, progression commune
-function viewCfg(e, s, log, w, sid) {
-  const open = ui.cfg === e.id || ui.swap === e.id;
-  const h = `<button class="ghost swapbtn" data-a="cfg" data-ex="${e.id}" aria-expanded="${open}">⚙ Réglages de l'exercice</button>`;
-  return open ? h + `<div class="swapbox cfgbox">${viewSwap(e, s, log, w)}${viewPair(e, s, log)}${viewLink(e, sid)}</div>` : h;
-}
-
-// Superset avec un voisin libre (jamais de triset), enregistré dans le programme. Bloqué si une série de l'un des deux est validée
-// ou si un remplacement du jour est actif (les indices du programme ne correspondraient plus à l'écran)
-function viewPair(e, s, log) {
-  let h = `<div class="cfgsec"><div class="cfgt">Superset</div>`;
-  const i = s.ex.findIndex(x => x.id === (e.orig || e.id)), busy = ids => ids.some(id => doneSets(log.ex[id]).length);
-  if (log.swap) return h + `<div class="mut">Un exercice est remplacé pour cette séance : superset modifiable à la prochaine séance.</div></div>`;
-  const { a, cands } = pairInfo(s.ex, i);
-  if (a >= 0) {
-    const A = s.ex[a], B = s.ex[a + 1];
-    h += `<div>${esc(A.n)} + ${esc(B.n)}, repos après ${esc(B.n)} : ${mmss(ssRest(A, B))}</div>`;
-    return h + (busy([A.id, B.id]) ? `<div class="mut">Série déjà validée : séparation possible à la prochaine séance.</div>` : `<button data-a="pair-off" data-v="${a}">Séparer le superset</button>`) + `</div>`;
-  }
-  if (!cands.length) return h + `<div class="mut">Aucun voisin libre : seuls deux exercices qui se suivent, hors superset, s'assemblent.</div></div>`;
-  h += cands.map(j => `<button class="swapopt ${ui.pairPick === j ? 'on' : ''}" data-a="pair-pick" data-v="${j}" aria-pressed="${ui.pairPick === j}">${ui.pairPick === j ? '✓ ' : ''}Avec ${esc(s.ex[j].n)}<span class="mut">${j < i ? 'juste avant' : 'juste après'}</span></button>`).join('');
-  if (cands.includes(ui.pairPick)) {
-    const A = s.ex[Math.min(i, ui.pairPick)], B = s.ex[Math.max(i, ui.pairPick)];
-    if (busy([A.id, B.id])) return h + `<div class="mut">Série déjà validée : superset possible à la prochaine séance.</div></div>`;
-    h += `<label class="mut" for="pairRest">Repos après ${esc(B.n)}, en secondes (sans pause entre les deux)</label><input type="number" id="pairRest" inputmode="numeric" min="10" max="600" value="${B.rest}">`;
-    if (ui.pairErr) h += `<div class="err" role="alert">${esc(ui.pairErr)}</div>`;
-    h += `<button class="primary" data-a="pair-do" data-v="${Math.min(i, ui.pairPick)}">Assembler en superset</button>`;
-  }
-  return h + `</div>`;
-}
-
-// Progression commune : seulement si l'exercice est dans une autre séance avec les mêmes réglages (choix de l'utilisateur)
-function viewLink(e, sid) {
-  const p = baseProgram(), twins = e.orig ? [] : linkTwins(p, e.id).filter(x => x.id !== sid);
-  if (!twins.length) return '';
-  const names = twins.map(x => `« ${esc(x.name)} »`).join(', ');
-  let h = `<div class="cfgsec"><div class="cfgt">Progression commune</div>`;
-  if (!linkable(p, e.id)) return h + `<div class="mut">Aussi dans ${names}, avec d'autres séries ou une autre fourchette : progression séparée.</div></div>`;
-  const on = (p.linked || []).includes(e.id);
-  return h + `<label class="cfgchk"><input type="checkbox" data-a="link" data-ex="${e.id}"${on ? ' checked' : ''}><span>Avec ${names}</span></label><div class="mut">L'objectif part de ta dernière séance de cet exercice, quelle que soit la séance.</div></div>`;
-}
-
-// Enregistre un programme modifié depuis la page exercice ; rien si validateProgram() le refuse
-function saveProgram(p) {
-  if (!p || validateProgram(p).length) return alert('Modification impossible : le programme obtenu ne serait pas valide.');
-  db.program = p; save(); applyProgram(); render();
-}
-
-function doPair(a, off) {
-  const { s, log } = sessionState(), ids = [s.ex[a], s.ex[a + 1]].map(x => x && x.id);
-  if (log.swap || !ids[1] || ids.some(id => doneSets(log.ex[id]).length)) return render();
-  let rest = null;
-  if (!off) {
-    rest = Number($('#pairRest').value);
-    if (!Number.isInteger(rest) || rest < 10 || rest > 600) { ui.pairErr = 'Repos : nombre entier de 10 à 600 secondes.'; return render(); }
-  }
-  ui.pairPick = null; ui.pairErr = '';
-  // ui.open reste sur l'exercice affiché : sa page est recalculée par sessionState() (A et B ensemble, ou séparés)
-  saveProgram(setPair(baseProgram(), s.id, a, rest));
-}
-
-function toggleLink(id) {
-  const p = JSON.parse(JSON.stringify(baseProgram())), list = new Set(p.linked || []);
-  if (list.has(id)) list.delete(id); else list.add(id);
-  p.linked = [...list];
-  saveProgram(cleanLinked(p));
 }
 
 // Applique le remplacement choisi. log.swap reste indexé sur l'exercice d'origine du programme (A → B → C : { A: C })
@@ -1051,11 +983,164 @@ function viewProgramCard() {
   const origin = P.generated ? 'créé dans l\'appli' : JSON.stringify(baseProgram()) === JSON.stringify(DEFAULT_PROGRAM) ? 'par défaut' : 'importé';
   let h = `<h2>Programme</h2><div class="card"><div style="font-weight:600">${esc(P.name)}</div><div class="mut">${P.weeks} semaines · ${P.sessions.length} séances par semaine · ${P.mesos.filter(m => !m.deload).length} mésocycles · ${origin}</div>`;
   h += `<div class="row" style="margin-top:10px"><button style="flex:1" data-a="prog-export">Télécharger (modèle)</button><button style="flex:1" data-a="prog-import">Importer</button><input type="file" accept="application/json,.json" id="progFile" hidden></div>`;
+  if (db.profile) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="pe-open">Modifier le programme ›</button>`;
   h += `<button style="width:100%;min-height:44px;margin-top:8px" data-a="gen-open">${db.profile ? 'Créer un programme' : 'Adapter à mon corps et ma salle'}</button>`;
   if (db.profile && db.prev) h += `<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="prog-prev">Revenir au programme précédent : ${esc(db.prev.program.name)}</button>`;
   if (ui.progOk) h += `<div class="banner info" style="margin:10px 0 0">${esc(ui.progOk)}</div>`;
   if (ui.progErr.length) h += `<div class="err">Programme refusé :<ul style="margin:4px 0;padding-left:18px">${ui.progErr.slice(0, 8).map(e => `<li>${esc(e)}</li>`).join('')}</ul>${ui.progErr.length > 8 ? `et ${ui.progErr.length - 8} autre(s) erreur(s).` : ''}</div>`;
   return h + `<div class="mut" style="margin-top:8px;font-size:13px">Pour un programme écrit à la main : télécharge le modèle, modifie-le (voir FORMAT-PROGRAMME.md), puis importe-le.</div></div>`;
+}
+
+// ---------- Modifier le programme (hors séance) ----------
+// ui.pe = { p : brouillon, orig : programme au départ (JSON), sid : séance ouverte, i : exercice ouvert, pick : voisin choisi pour un superset, msg, err }
+// Rien n'est enregistré avant « Enregistrer » (validateProgram) ; l'ancien programme va dans db.prev
+const peDirty = () => !!ui.pe && JSON.stringify(ui.pe.p) !== ui.pe.orig;
+function openPe() { const p = baseProgram(); ui.pe = { p: JSON.parse(JSON.stringify(p)), orig: JSON.stringify(p), sid: null, i: null, pick: null, msg: '', err: '' }; }
+
+function viewProgEdit() {
+  const pe = ui.pe, p = pe.p, s = p.sessions.find(x => x.id === pe.sid), dirty = peDirty();
+  let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="${s ? 'pe-sessions' : 'pe-close'}" aria-label="${s ? 'Retour aux séances' : 'Fermer sans enregistrer'}" style="padding:4px 10px;font-size:22px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${s ? esc(s.name) : 'Modifier le programme'}</h1></div>`;
+  h += `<div class="mut" style="margin-bottom:10px">${dirty ? 'Changements pas encore enregistrés.' : 'Hors séance : rien ne change avant « Enregistrer ».'}</div>`;
+  if (pe.msg) h += `<div class="banner info" role="status">${esc(pe.msg)}</div>`;
+  if (pe.err) h += `<div class="err" role="alert">${esc(pe.err)}</div>`;
+  if (!s) h += p.sessions.map(x => `<button class="card pe-ses" data-a="pe-ses" data-v="${x.id}"><span>${esc(x.name)}</span><span class="mut">${x.ex.length} exercices ›</span></button>`).join('');
+  else s.ex.forEach((e, k) => { h += peExRow(p, s, e, k); });
+  return h + `<div class="bottom"><button style="flex:1" data-a="pe-close">Annuler</button><button class="primary" style="flex:1" data-a="pe-save"${dirty ? '' : ' disabled'}>Enregistrer</button></div>`;
+}
+
+// Une ligne d'exercice : nom et résumé (ouvre la fiche), ↑ ↓
+function peExRow(p, s, e, k) {
+  const sec = e.unit === 's', r = fixedRange(e) ? e.r : rangeFor(week(), e), { a } = pairInfo(s.ex, k), open = ui.pe.i === k;
+  const tags = [a >= 0 ? `Superset ${a === k ? 'A' : 'B'}` : '', (p.linked || []).includes(e.id) ? 'Progression commune' : '', Array.isArray(e.warm) ? 'Échauffement perso' : ''].filter(Boolean);
+  let h = `<div class="card pe-ex${a >= 0 ? ' pe-ss' : ''}"><div class="row" style="gap:6px"><button class="pe-name" data-a="pe-ex" data-v="${k}" aria-expanded="${open}"><b>${esc(e.n)}</b><span class="mut">${e.s} × ${r[0]}-${r[1]}${sec ? ' s' : ''} · repos ${mmss(e.rest)}</span>${tags.length ? `<span class="pe-tags">${tags.map(t => `<span class="tag">${t}</span>`).join('')}</span>` : ''}</button>`;
+  h += `<button class="pe-mv" data-a="pe-move" data-v="${k}" data-d="-1"${k ? '' : ' disabled'} aria-label="Monter ${esc(e.n)}">↑</button><button class="pe-mv" data-a="pe-move" data-v="${k}" data-d="1"${k < s.ex.length - 1 ? '' : ' disabled'} aria-label="Descendre ${esc(e.n)}">↓</button></div>`;
+  return h + (open ? peExForm(p, s, e, k) : '') + `</div>`;
+}
+
+const peNum = (k, v, min, max, label, extra = '') => `<label class="pe-f"><span>${label}</span><input type="number" inputmode="numeric" data-pe="${k}" min="${min}" max="${max}" value="${v}"${extra}></label>`;
+
+// Fiche d'un exercice : séries, reps, repos, superset, progression commune, échauffement
+function peExForm(p, s, e, k) {
+  const sec = e.unit === 's', twins = linkTwins(p, e.id).filter(x => x.id !== s.id), linked = (p.linked || []).includes(e.id);
+  let h = `<div class="swapbox"><div class="cfgsec"><div class="row" style="gap:8px">${peNum('s', e.s, 1, 10, 'Séries')}${peNum('rest', e.rest, 10, 600, 'Repos (s)')}</div>`;
+  if (e.extra) h += `<div class="mut">+${e.extra.s} série${e.extra.s > 1 ? 's' : ''} des semaines ${e.extra.from} à ${e.extra.to} (bloc 4), gardée${e.extra.s > 1 ? 's' : ''}.</div>`;
+  if (fixedRange(e)) h += `<div class="row" style="gap:8px">${peNum('r0', e.r[0], sec ? 5 : 1, sec ? 600 : 100, sec ? 'Secondes min' : 'Reps min')}${peNum('r1', e.r[1], sec ? 5 : 1, sec ? 600 : 100, sec ? 'Secondes max' : 'Reps max')}</div>`;
+  else { const r = rangeFor(week(), e); h += `<div class="mut">Fourchette selon le mésocycle : ${r[0]}-${r[1]} en ce moment, non modifiable.</div>`; }
+  if (linked) h += `<div class="mut">Séries et reps aussi appliquées à ${twins.map(x => `« ${esc(x.name)} »`).join(', ')}.</div>`;
+  h += `</div>` + pePair(s, k) + (twins.length ? peLink(p, e, twins) : '') + peWarm(s, e, k);
+  return h + `</div>`;
+}
+
+// Superset avec un voisin libre (jamais de triset) ; repos après B réglable, B garde le sien (« Séparer » le rend)
+function pePair(s, k) {
+  const { a, cands } = pairInfo(s.ex, k);
+  let h = `<div class="cfgsec"><div class="cfgt">Superset</div>`;
+  if (a >= 0) {
+    const A = s.ex[a], B = s.ex[a + 1];
+    return h + `<div>${esc(A.n)} + ${esc(B.n)}, repos après ${esc(B.n)} : ${mmss(ssRest(A, B))}</div><button data-a="pe-unpair" data-v="${a}">Séparer le superset</button></div>`;
+  }
+  if (!cands.length) return h + `<div class="mut">Aucun voisin libre : rapproche deux exercices avec ↑ ↓ (hors superset) pour les assembler.</div></div>`;
+  h += cands.map(j => `<button class="swapopt ${ui.pe.pick === j ? 'on' : ''}" data-a="pe-pick" data-v="${j}" aria-pressed="${ui.pe.pick === j}">${ui.pe.pick === j ? '✓ ' : ''}Avec ${esc(s.ex[j].n)}<span class="mut">${j < k ? 'juste avant' : 'juste après'}</span></button>`).join('');
+  if (cands.includes(ui.pe.pick)) {
+    const lo = Math.min(k, ui.pe.pick), B = s.ex[lo + 1];
+    h += `<label class="mut" for="peRest">Repos après ${esc(B.n)}, en secondes (sans pause entre les deux)</label><input type="number" id="peRest" inputmode="numeric" min="10" max="600" value="${B.rest}"><button class="primary" data-a="pe-pair" data-v="${lo}">Assembler en superset</button>`;
+  }
+  return h + `</div>`;
+}
+
+// Progression commune, recalculée sur le brouillon
+function peLink(p, e, twins) {
+  const names = twins.map(x => `« ${esc(x.name)} »`).join(', ');
+  let h = `<div class="cfgsec"><div class="cfgt">Progression commune</div>`;
+  if (!linkable(p, e.id)) return h + `<div class="mut">Aussi dans ${names}, avec d'autres séries ou une autre fourchette : progression séparée.</div></div>`;
+  return h + `<label class="cfgchk"><input type="checkbox" data-a="pe-link" data-ex="${e.id}"${(p.linked || []).includes(e.id) ? ' checked' : ''}><span>Avec ${names}</span></label><div class="mut">L'objectif part de ta dernière séance de cet exercice, quelle que soit la séance.</div></div>`;
+}
+
+// Échauffement : calcul automatique (tes règles) ou liste perso ; jamais pour un exercice en durée
+function peWarm(s, e, k) {
+  let h = `<div class="cfgsec"><div class="cfgt">Échauffement</div>`;
+  if (e.unit === 's') return h + `<div class="mut">Pas d'échauffement pour un exercice en durée.</div></div>`;
+  if (!Array.isArray(e.warm)) {
+    const auto = warmupFor(s.ex, k);
+    return h + `<div class="mut">Calcul automatique : ${auto.length ? auto.map(x => `${x.reps} reps à ${Math.round(x.pct * 100)} %, repos ${mmss(x.rest)}`).join(' · ') : 'aucune série W ici'}.</div><button data-a="pe-warm-own">Personnaliser l'échauffement</button></div>`;
+  }
+  if (!e.warm.length) h += `<div class="mut">Aucune série d'échauffement.</div>`;
+  e.warm.forEach((x, j) => {
+    h += `<div class="pe-w" role="group" aria-label="Série d'échauffement ${j + 1}"><span class="sr-n">W${j + 1}</span>${peNum('wr', x.reps, 1, 30, 'Reps', ` data-w="${j}"`)}${peNum('wp', Math.round(x.pct * 100), 10, 95, '% charge', ` data-w="${j}"`)}${peNum('wt', x.rest, 0, 600, 'Repos (s)', ` data-w="${j}"`)}<button class="pe-del" data-a="pe-warm-del" data-w="${j}" aria-label="Supprimer la série d'échauffement ${j + 1}">×</button></div>`;
+  });
+  if (e.warm.length < 6) h += `<button data-a="pe-warm-add">+ Ajouter une série d'échauffement</button>`;
+  return h + `<button class="ghost" data-a="pe-warm-auto">Revenir au calcul automatique</button></div>`;
+}
+
+// Brouillon modifié : ui.pe.p remplacé, message effacé
+function peSet(p, msg = '') { if (p) { ui.pe.p = p; ui.pe.err = ''; } ui.pe.msg = msg; render(); }
+
+// Saisie d'un champ de la fiche (au changement) : bornes de saisie, min ≤ max, sinon message et rien ne change
+function peInput(i) {
+  const pe = ui.pe, s = pe.p.sessions.find(x => x.id === pe.sid), e = s.ex[pe.i], v = Number(i.value), k = i.dataset.pe, sec = e.unit === 's';
+  const lim = { s: [1, 10, 'Séries : de 1 à 10.'], rest: [10, 600, 'Repos : de 10 à 600 secondes.'], r0: sec ? [5, 600, 'Secondes : de 5 à 600.'] : [1, 100, 'Reps : de 1 à 100.'], wr: [1, 30, 'Reps d\'échauffement : de 1 à 30.'], wp: [10, 95, 'Charge d\'échauffement : de 10 à 95 %.'], wt: [0, 600, 'Repos d\'échauffement : de 0 à 600 secondes.'] };
+  lim.r1 = lim.r0;
+  const [lo, hi, msg] = lim[k];
+  if (!Number.isInteger(v) || v < lo || v > hi) { pe.err = msg; return render(); }
+  let ch;
+  if (k === 'r0' || k === 'r1') {
+    const r = k === 'r0' ? [v, e.r[1]] : [e.r[0], v];
+    if (r[0] > r[1]) { pe.err = `${sec ? 'Secondes' : 'Reps'} : le minimum doit être inférieur ou égal au maximum.`; return render(); }
+    ch = { r };
+  } else if (k[0] === 'w') {
+    const warm = e.warm.map(x => ({ ...x })), x = warm[+i.dataset.w];
+    x[{ wr: 'reps', wp: 'pct', wt: 'rest' }[k]] = k === 'wp' ? v / 100 : v;
+    ch = { warm };
+  } else ch = { [k]: v };
+  peSet(editEx(pe.p, pe.sid, pe.i, ch));
+}
+
+function peClick(a, t) {
+  const pe = ui.pe, s = pe.p.sessions.find(x => x.id === pe.sid), e = s && s.ex[pe.i];
+  if (a === 'pe-close') { if (!peDirty() || confirm('Quitter sans enregistrer tes changements ?')) { ui.pe = null; render(); } }
+  else if (a === 'pe-sessions') { Object.assign(pe, { sid: null, i: null, pick: null, msg: '', err: '' }); render(); }
+  else if (a === 'pe-ses') { Object.assign(pe, { sid: t.dataset.v, i: null, pick: null, msg: '', err: '' }); window.scrollTo(0, 0); render(); }
+  else if (a === 'pe-ex') { const k = +t.dataset.v; Object.assign(pe, { i: pe.i === k ? null : k, pick: null, msg: '', err: '' }); render(); }
+  else if (a === 'pe-move') {
+    const k = +t.dataset.v, d = +t.dataset.d, r = moveEx(pe.p, pe.sid, k, d);
+    if (!r) return;
+    if (pe.i === k) pe.i = k + d; else if (pe.i === k + d) pe.i = k;
+    pe.pick = null;
+    peSet(r.p, r.split.length ? `Superset séparé : ${r.split.join(', ')}.` : '');
+    // Le bouton suit l'exercice déplacé : le focus aussi (clavier, lecteur d'écran)
+    const b = document.querySelector(`[data-a=pe-move][data-v="${k + d}"][data-d="${d}"]`) || document.querySelector(`[data-a=pe-ex][data-v="${k + d}"]`);
+    if (b) b.focus();
+  }
+  else if (a === 'pe-pick') { pe.pick = +t.dataset.v; render(); }
+  else if (a === 'pe-pair') {
+    const rest = Number($('#peRest').value);
+    if (!Number.isInteger(rest) || rest < 10 || rest > 600) { pe.err = 'Repos du superset : de 10 à 600 secondes.'; return render(); }
+    const q = setPair(pe.p, pe.sid, +t.dataset.v, rest);
+    pe.pick = null;
+    if (!q) { pe.err = 'Superset impossible : le programme obtenu ne serait pas valide.'; return render(); }
+    peSet(q);
+  }
+  else if (a === 'pe-unpair') peSet(setPair(pe.p, pe.sid, +t.dataset.v, null) || null, 'Superset séparé.');
+  else if (a === 'pe-link') {
+    const q = JSON.parse(JSON.stringify(pe.p)), list = new Set(q.linked || []);
+    if (list.has(t.dataset.ex)) list.delete(t.dataset.ex); else list.add(t.dataset.ex);
+    q.linked = [...list];
+    peSet(cleanLinked(q));
+  }
+  else if (a === 'pe-warm-own') peSet(editEx(pe.p, pe.sid, pe.i, { warm: warmupFor(s.ex, pe.i).map(x => ({ reps: parseInt(x.reps, 10), pct: x.pct, rest: x.rest })) }));
+  else if (a === 'pe-warm-add') { const last = e.warm[e.warm.length - 1] || { reps: 10, pct: 0.5, rest: 60 }; peSet(editEx(pe.p, pe.sid, pe.i, { warm: [...e.warm, { ...last }] })); }
+  else if (a === 'pe-warm-del') peSet(editEx(pe.p, pe.sid, pe.i, { warm: e.warm.filter((x, j) => j !== +t.dataset.w) }));
+  else if (a === 'pe-warm-auto') peSet(editEx(pe.p, pe.sid, pe.i, { warm: null }));
+  else if (a === 'pe-save') {
+    if (!peDirty()) return;
+    const err = validateProgram(pe.p);
+    if (err.length) { pe.err = 'Programme refusé : ' + err[0]; return render(); }
+    // L'ancien programme reste repris par « Revenir au programme précédent » ; le cycle suivant (db.next) n'est pas touché
+    db.prev = { program: baseProgram(), start: db.profile.start };
+    db.program = pe.p; ui.pe = null;
+    ui.progOk = 'Programme modifié. « Revenir au programme précédent » annule ces changements.'; ui.progErr = [];
+    save(); applyProgram(); render();
+  }
 }
 
 // ---------- Créer un programme ----------
@@ -1254,10 +1339,10 @@ function render() {
   applyNext();
   // Chronomètre de série oublié : arrêté (600 s au plus) dès qu'on quitte l'exercice
   if (ui.hold && (ui.tab !== 'work' || !ui.focus || ui.sid !== ui.hold.sid || !curPage().includes(ui.hold.ex))) stopHold();
-  const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : { dash: viewDash, work: viewWork, nutri: viewNutri, stats: viewStats, prof: viewProf }[ui.tab]();
+  const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : ui.pe ? viewProgEdit() : { dash: viewDash, work: viewWork, nutri: viewNutri, stats: viewStats, prof: viewProf }[ui.tab]();
   $('#view').innerHTML = v;
   document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
-  document.body.classList.toggle('focus', ui.blocked || !db.profile || (ui.tab === 'work' && !!ui.focus));
+  document.body.classList.toggle('focus', ui.blocked || !db.profile || !!ui.pe || (ui.tab === 'work' && !!ui.focus));
   tick(); keepAwake();
 }
 
@@ -1265,8 +1350,10 @@ document.addEventListener('click', ev => {
   const t = ev.target.closest('[data-tab],[data-a]');
   unlockAudio();
   if (!t || ui.blocked) return;
-  if (t.dataset.tab) { stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
+  if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
+  if (ui.pe && a.startsWith('pe-')) return peClick(a, t);
+  if (a === 'pe-open') { openPe(); window.scrollTo(0, 0); return render(); }
   if (a === 'oiseau') { const d = db.daily[today()] || (db.daily[today()] = {}); d.oiseau = !d.oiseau; save(); render(); }
   else if (a === 'open-session' || a === 'pick') { ui.sid = t.dataset.sid; ui.open = null; ui.focus = false; ui.tab = 'work'; window.scrollTo(0, 0); render(); }
   else if (a === 'focus-ex' || a === 'start') { if (t.dataset.ex) ui.open = t.dataset.ex; ui.focus = true; window.scrollTo(0, 0); render(); }
@@ -1498,10 +1585,6 @@ document.addEventListener('click', ev => {
     window.scrollTo(0, 0); render();
   }
   else if (a === 'warm') toggleWarm(t.dataset.ex, +t.dataset.w);
-  else if (a === 'cfg') { const id = t.dataset.ex, open = ui.cfg === id || ui.swap === id; ui.cfg = open ? null : id; ui.swap = null; ui.swapPick = null; ui.pairPick = null; ui.pairErr = ''; render(); }
-  else if (a === 'pair-pick') { ui.pairPick = +t.dataset.v; ui.pairErr = ''; render(); }
-  else if (a === 'pair-do' || a === 'pair-off') doPair(+t.dataset.v, a === 'pair-off');
-  else if (a === 'link') toggleLink(t.dataset.ex);
   else if (a === 'swap-open') { ui.swap = ui.swap === t.dataset.ex ? null : t.dataset.ex; ui.swapPick = null; render(); }
   else if (a === 'swap-pick') { ui.swapPick = t.dataset.v; render(); }
   else if (a === 'swap-do') doSwap(t.dataset.v === 'always');
@@ -1667,6 +1750,7 @@ document.addEventListener('keydown', ev => {
 
 document.addEventListener('change', ev => {
   const i = ev.target;
+  if (ui.pe && i.dataset.pe) return peInput(i);
   if ('gs' in i.dataset) ui.gen.start = i.value;
   if (i.dataset.g) {
     const g = ui.gen, put = (list, v) => i.checked ? [...list, v] : list.filter(x => x !== v), box = k => [...document.querySelectorAll(`[data-g=${k}]`)];
