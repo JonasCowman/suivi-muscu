@@ -1112,6 +1112,62 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
   assert.strictEqual(L.swapEx(lun[iA], cat.dchalteres).pair, true, 'toujours : pair gardé');
   assert.ok(!('pair' in L.swapEx(lun[iA + 1], cat.dchalteres)), 'B ne devient pas A');
   L.setProgram(DEF);
+  // Assemblage depuis l'appli : voisins libres seulement, jamais de triset ; repos après B dans pairRest, repos de B intact
+  const X3 = [{ id: 'a' }, { id: 'b', pair: true }, { id: 'c' }, { id: 'd' }];
+  assert.deepStrictEqual(L.pairInfo(X3, 0), { a: -1, cands: [] }, 'voisin déjà en superset : refusé');
+  assert.deepStrictEqual(L.pairInfo(X3, 2), { a: 1, cands: [] }, 'B : superset existant');
+  assert.deepStrictEqual(L.pairInfo(X3, 3), { a: -1, cands: [] });
+  assert.deepStrictEqual(L.pairInfo([{ id: 'a' }, { id: 'b' }, { id: 'c' }], 1).cands, [0, 2]);
+  const sid = DEF.sessions[0].id, bRest = DEF.sessions[0].ex[iA + 1].rest;
+  const on = L.setPair(DEF, sid, iA, 75), onEx = on.sessions[0].ex;
+  assert.deepStrictEqual([onEx[iA].pair, onEx[iA].pairRest, onEx[iA + 1].rest], [true, 75, bRest]);
+  assert.strictEqual(L.ssRest(onEx[iA], onEx[iA + 1]), 75);
+  assert.ok(!('pairRest' in L.setPair(DEF, sid, iA, bRest).sessions[0].ex[iA]), 'repos égal à celui de B : pas de pairRest');
+  const off = L.setPair(on, sid, iA, null).sessions[0].ex;
+  assert.ok(!('pair' in off[iA]) && !('pairRest' in off[iA]) && off[iA + 1].rest === bRest, 'Séparer : repos de B revenu');
+  assert.strictEqual(L.setPair(DEF, sid, DEF.sessions[0].ex.length - 1, 60), null, 'dernier exercice : refusé');
+  assert.strictEqual(L.swapEx(onEx[iA], cat.dchalteres).pairRest, 75, 'remplacement : repos du superset gardé');
+  assert.ok(L.validateProgram({ ...clone(DEF), sessions: [{ ...DEF.sessions[0], ex: [{ ...DEF.sessions[0].ex[0], pairRest: 60 }, ...DEF.sessions[0].ex.slice(1)] }, ...DEF.sessions.slice(1)] }).some(x => /pairRest/.test(x)), 'pairRest sans pair refusé');
+}
+
+// Progression commune : même exercice dans deux séances, objectif d'après la dernière fois, quelle que soit la séance
+{
+  assert.deepStrictEqual(L.linkTwins(DEF, 'latpoulie').map(s => s.id), ['lundi', 'vendredi']);
+  assert.strictEqual(L.linkable(DEF, 'latpoulie'), true);
+  assert.strictEqual(L.linkable(DEF, 'decline'), false, 'une seule séance');
+  const lk = { ...clone(DEF), linked: ['latpoulie', 'pecfly'] };
+  assert.deepStrictEqual(L.validateProgram(lk), []);
+  const diff = clone(lk); diff.sessions.find(s => s.id === 'vendredi').ex.find(e => e.id === 'latpoulie').s = 4;
+  assert.ok(L.validateProgram(diff).some(x => /"linked"/.test(x)), 'séries différentes : lien refusé');
+  assert.ok(L.validateProgram({ ...clone(DEF), linked: ['latpoulie', 'latpoulie'] }).some(x => /"linked"/.test(x)), 'doublon refusé');
+  assert.ok(L.validateProgram({ ...clone(DEF), linked: 'latpoulie' }).length, 'pas une liste : refusé');
+  // Exemple de l'utilisateur : A 8-8-9, puis B vise 8-9-9 (même semaine), puis A vise 9-9-9 (semaine suivante)
+  const S = (...r) => r.map(reps => ({ kg: 40, reps, done: true }));
+  const e = { id: 'latpoulie' }, hint = (logs, sid, key, now) => {
+    const past = L.pastTimes(logs, e, sid, key, now);
+    return L.progressionHint(past[past.length - 1].sets, { range: [6, 12], need: 3, inc: 2.5, light: false, past: past.map(t => t.sets), n: 3 }).target;
+  };
+  const W1 = '2026-11-30', W2 = '2026-12-07';
+  const logs = { [W1 + '|lundi']: { start: 10, ex: { latpoulie: S(8, 8, 9) } } };
+  L.setProgram(lk);
+  assert.deepStrictEqual(hint(logs, 'vendredi', W1, 20), [8, 9, 9], 'B suit A de la même semaine');
+  logs[W1 + '|vendredi'] = { start: 20, ex: { latpoulie: S(8, 9, 9) } };
+  assert.deepStrictEqual(hint(logs, 'lundi', W2, 30), [9, 9, 9], 'A suit B');
+  // B en cours, déjà commencée : elle ne se lit pas elle-même, ordre réel des séances de la semaine
+  assert.deepStrictEqual(L.pastTimes(logs, e, 'vendredi', W1, 25).map(t => t.k), [W1 + '|lundi'], 'séance en cours exclue');
+  logs[W1 + '|mardi'] = { start: 15, ex: { latpoulie: S(9, 9, 9) } };
+  assert.deepStrictEqual(L.pastTimes(logs, e, 'vendredi', W1, 25).map(t => t.k), [W1 + '|lundi', W1 + '|mardi'], 'ordre chronologique');
+  assert.deepStrictEqual(L.pastTimes(logs, e, 'lundi', W2, 30).map(t => t.k), [W1 + '|lundi', W1 + '|mardi', W1 + '|vendredi']);
+  // Sans lien : même séance seulement (règle d'origine)
+  L.setProgram(DEF);
+  assert.deepStrictEqual(L.pastTimes(logs, e, 'lundi', W2, 30).map(t => t.k), [W1 + '|lundi'], 'non lié : inchangé');
+  // Remplacement « Toujours » dans une des séances : le lien est retiré, les autres restent
+  const sw = clone(lk), ven = sw.sessions.find(s => s.id === 'vendredi').ex, k = ven.findIndex(x => x.id === 'latpoulie');
+  ven[k] = L.swapEx(ven[k], cat.lathalteres);
+  assert.deepStrictEqual(L.cleanLinked(sw).linked, ['pecfly']);
+  assert.deepStrictEqual(L.validateProgram(sw), []);
+  const sw2 = L.cleanLinked({ ...clone(sw), linked: ['latpoulie'] });
+  assert.ok(!('linked' in sw2), 'liste vide retirée');
 }
 
 (async () => {

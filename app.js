@@ -205,7 +205,8 @@ function viewFocus() {
   h += `<div class="mut" id="elapsed">${log.start ? '' : 'Pas commencée'}</div><div class="bar" style="margin:6px 0 14px"><div style="width:${pct}%"></div></div>`;
   h += `<div class="card">`;
   if (two) h += `<div class="sslab">Superset · enchaîne sans pause, repos après ${esc(info[1].e.n)}</div>`;
-  for (const x of info) h += exHead(x, { s, log, w, f, sid, key, two });
+  const ssr = two ? ssRest(info[0].e, info[1].e) : 0;
+  for (const x of info) h += exHead(x, { s, log, w, f, sid, key, two, ssr });
   for (const x of info) h += warmTable(x, exs, log);
   if (!two) h += info[0].e.unit === 's' ? `<div class="sethead t" aria-hidden="true"><span></span><span style="text-align:center">secondes</span><span></span><span></span><span></span></div>` : `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
   for (const [k, i] of order) h += setRow(info[k], i, !!cur && cur[0] === k && cur[1] === i, two);
@@ -218,7 +219,7 @@ function viewFocus() {
   const em = {};
   for (const x of info) for (const [m, k] of Object.entries(x.e.muscles || exMuscles(x.e.id))) em[m] = Math.max(em[m] || 0, k);
   h += `<div class="row" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><div style="display:flex;gap:4px">${bodySvg(sex(), 'front', em, null, 46)}${bodySvg(sex(), 'back', em, null, 46)}</div><div style="flex:1"><div class="mut">Muscles travaillés</div>${Object.entries(em).map(([m, k]) => `<div${k < 1 ? ' class="mut"' : ''}>${esc(MUSCLES[m])}${k < 1 ? ' (secondaire)' : ''}</div>`).join('')}</div></div></div>`;
-  const rest = info[info.length - 1].e.rest;
+  const rest = two ? ssr : info[0].e.rest;
   h += `<div class="timer"><button data-a="rest-skip">Passer</button><div class="ring"><svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true"><circle cx="90" cy="90" r="80" fill="none" stroke="#242730" stroke-width="10"/><circle id="bigRing" cx="90" cy="90" r="80" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" stroke-dasharray="502.7" stroke-dashoffset="0" transform="rotate(-90 90 90)"/></svg><div class="ringtxt"><b id="bigT" data-rest="${rest}">${mmss(rest)}</b><span class="mut" id="bigL">Temps de repos</span></div></div><button data-a="rest-add">+30 s</button></div>`;
   const last = pi === pages.length - 1;
   h += `<div class="bottom"><button data-a="next-set" style="flex:1">${cur ? 'Terminer la série' : two ? 'Superset terminé ✓' : 'Exercice terminé ✓'}</button><button class="primary" data-a="next-ex" style="flex:1">${last ? 'Terminer la séance' : 'Suivant'}</button></div>`;
@@ -227,16 +228,16 @@ function viewFocus() {
 
 // En-tête d'un exercice de la page : nom, consignes, remplacement, alertes, objectif, note perso, dernières séances.
 // Superset : badge A/B, note et dernières séances repliées (S1 reste près du haut)
-function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two }) {
+function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two, ssr }) {
   const sec = e.unit === 's';
   let h = `<div class="${two ? 'ssh ss-' + tag.toLowerCase() : ''}"><div class="disp">${two ? `<span class="ssb ssb-${tag.toLowerCase()}">${tag}</span> ` : ''}${esc(e.n)}</div>`;
   if (e.orig) h += `<div class="mut">Remplace « ${esc(s.ex.find(x => x.id === e.orig).n)} » pour cette séance.</div>`;
   if (e.note) h += `<div class="warnchip">⚠ ${esc(e.note)}</div>`;
-  h += viewSwap(e, s, log, w);
+  h += viewCfg(e, s, log, w, sid);
   const al = guardOf(e, sid), names = esc(al.labels.join(', '));
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
-  h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))}</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(e.rest)}</span>`}</div>`;
+  h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))}</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   const note = db.notes[e.id] || '';
   h += `<details class="more"${note && !two ? ' open' : ''}><summary>Note perso${two ? '' : ' (réglages, banc, poulie)'}</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
@@ -299,6 +300,74 @@ function viewSwap(e, s, log, w) {
   return h + `</div>`;
 }
 
+// Réglages de l'exercice, repliés pour ne pas charger le haut de la page : remplacer, superset, progression commune
+function viewCfg(e, s, log, w, sid) {
+  const open = ui.cfg === e.id || ui.swap === e.id;
+  const h = `<button class="ghost swapbtn" data-a="cfg" data-ex="${e.id}" aria-expanded="${open}">⚙ Réglages de l'exercice</button>`;
+  return open ? h + `<div class="swapbox cfgbox">${viewSwap(e, s, log, w)}${viewPair(e, s, log)}${viewLink(e, sid)}</div>` : h;
+}
+
+// Superset avec un voisin libre (jamais de triset), enregistré dans le programme. Bloqué si une série de l'un des deux est validée
+// ou si un remplacement du jour est actif (les indices du programme ne correspondraient plus à l'écran)
+function viewPair(e, s, log) {
+  let h = `<div class="cfgsec"><div class="cfgt">Superset</div>`;
+  const i = s.ex.findIndex(x => x.id === (e.orig || e.id)), busy = ids => ids.some(id => doneSets(log.ex[id]).length);
+  if (log.swap) return h + `<div class="mut">Un exercice est remplacé pour cette séance : superset modifiable à la prochaine séance.</div></div>`;
+  const { a, cands } = pairInfo(s.ex, i);
+  if (a >= 0) {
+    const A = s.ex[a], B = s.ex[a + 1];
+    h += `<div>${esc(A.n)} + ${esc(B.n)}, repos après ${esc(B.n)} : ${mmss(ssRest(A, B))}</div>`;
+    return h + (busy([A.id, B.id]) ? `<div class="mut">Série déjà validée : séparation possible à la prochaine séance.</div>` : `<button data-a="pair-off" data-v="${a}">Séparer le superset</button>`) + `</div>`;
+  }
+  if (!cands.length) return h + `<div class="mut">Aucun voisin libre : seuls deux exercices qui se suivent, hors superset, s'assemblent.</div></div>`;
+  h += cands.map(j => `<button class="swapopt ${ui.pairPick === j ? 'on' : ''}" data-a="pair-pick" data-v="${j}" aria-pressed="${ui.pairPick === j}">${ui.pairPick === j ? '✓ ' : ''}Avec ${esc(s.ex[j].n)}<span class="mut">${j < i ? 'juste avant' : 'juste après'}</span></button>`).join('');
+  if (cands.includes(ui.pairPick)) {
+    const A = s.ex[Math.min(i, ui.pairPick)], B = s.ex[Math.max(i, ui.pairPick)];
+    if (busy([A.id, B.id])) return h + `<div class="mut">Série déjà validée : superset possible à la prochaine séance.</div></div>`;
+    h += `<label class="mut" for="pairRest">Repos après ${esc(B.n)}, en secondes (sans pause entre les deux)</label><input type="number" id="pairRest" inputmode="numeric" min="10" max="600" value="${B.rest}">`;
+    if (ui.pairErr) h += `<div class="err" role="alert">${esc(ui.pairErr)}</div>`;
+    h += `<button class="primary" data-a="pair-do" data-v="${Math.min(i, ui.pairPick)}">Assembler en superset</button>`;
+  }
+  return h + `</div>`;
+}
+
+// Progression commune : seulement si l'exercice est dans une autre séance avec les mêmes réglages (choix de l'utilisateur)
+function viewLink(e, sid) {
+  const p = baseProgram(), twins = e.orig ? [] : linkTwins(p, e.id).filter(x => x.id !== sid);
+  if (!twins.length) return '';
+  const names = twins.map(x => `« ${esc(x.name)} »`).join(', ');
+  let h = `<div class="cfgsec"><div class="cfgt">Progression commune</div>`;
+  if (!linkable(p, e.id)) return h + `<div class="mut">Aussi dans ${names}, avec d'autres séries ou une autre fourchette : progression séparée.</div></div>`;
+  const on = (p.linked || []).includes(e.id);
+  return h + `<label class="cfgchk"><input type="checkbox" data-a="link" data-ex="${e.id}"${on ? ' checked' : ''}><span>Avec ${names}</span></label><div class="mut">L'objectif part de ta dernière séance de cet exercice, quelle que soit la séance.</div></div>`;
+}
+
+// Enregistre un programme modifié depuis la page exercice ; rien si validateProgram() le refuse
+function saveProgram(p) {
+  if (!p || validateProgram(p).length) return alert('Modification impossible : le programme obtenu ne serait pas valide.');
+  db.program = p; save(); applyProgram(); render();
+}
+
+function doPair(a, off) {
+  const { s, log } = sessionState(), ids = [s.ex[a], s.ex[a + 1]].map(x => x && x.id);
+  if (log.swap || !ids[1] || ids.some(id => doneSets(log.ex[id]).length)) return render();
+  let rest = null;
+  if (!off) {
+    rest = Number($('#pairRest').value);
+    if (!Number.isInteger(rest) || rest < 10 || rest > 600) { ui.pairErr = 'Repos : nombre entier de 10 à 600 secondes.'; return render(); }
+  }
+  ui.pairPick = null; ui.pairErr = '';
+  // ui.open reste sur l'exercice affiché : sa page est recalculée par sessionState() (A et B ensemble, ou séparés)
+  saveProgram(setPair(baseProgram(), s.id, a, rest));
+}
+
+function toggleLink(id) {
+  const p = JSON.parse(JSON.stringify(baseProgram())), list = new Set(p.linked || []);
+  if (list.has(id)) list.delete(id); else list.add(id);
+  p.linked = [...list];
+  saveProgram(cleanLinked(p));
+}
+
 // Applique le remplacement choisi. log.swap reste indexé sur l'exercice d'origine du programme (A → B → C : { A: C })
 function doSwap(always) {
   const { s, log, exs } = sessionState(), e = exs.find(x => x.id === ui.swap), c = CATALOGUE.find(x => x.id === ui.swapPick);
@@ -309,6 +378,7 @@ function doSwap(always) {
     const p = JSON.parse(JSON.stringify(db.program)), ps = p.sessions.find(x => x.id === s.id);
     ps.ex[ps.ex.findIndex(x => x.id === origId)] = swapEx(orig, c, profTags());
     if (p.keyLifts) p.keyLifts = [...new Set(p.keyLifts.map(k => (k === origId ? c.id : k)))];
+    cleanLinked(p); // exercice resté seul ou réglages devenus différents : plus de progression commune
     // Programme invalide : il serait illisible au prochain lancement, rien n'est enregistré
     if (validateProgram(p).length) return alert('Remplacement impossible : le programme obtenu ne serait pas valide.');
     db.oldEx = { ...db.oldEx, ...oldExFrom(db.logs, P, p) };
@@ -406,7 +476,8 @@ function toggleSet(exId, i) {
     const { pages } = sessionState(), pg = pages.find(p => p.some(e => e.id === exId)), isA = pg.length === 2 && pg[0].id === exId;
     // Repos du superset = celui de B, même si A est validée après B ; A seule (B sans cette série) : son propre repos
     const nB = isA ? plannedSets(key, pg[1]) : 0;
-    if (!(isA && ssNoRest(true, i, nB, log.ex[pg[1].id]))) startRest((isA && i < nB ? pg[1] : pg.find(e => e.id === exId)).rest);
+    // Repos du superset : pairRest de A, sinon celui de B (ssRest) ; A seule (B sans cette série) : son propre repos
+    if (!(isA && ssNoRest(true, i, nB, log.ex[pg[1].id]))) startRest(pg.length === 2 && (!isA || i < nB) ? ssRest(pg[0], pg[1]) : pg[0].rest);
   }
   save(); render();
 }
@@ -1427,6 +1498,10 @@ document.addEventListener('click', ev => {
     window.scrollTo(0, 0); render();
   }
   else if (a === 'warm') toggleWarm(t.dataset.ex, +t.dataset.w);
+  else if (a === 'cfg') { const id = t.dataset.ex, open = ui.cfg === id || ui.swap === id; ui.cfg = open ? null : id; ui.swap = null; ui.swapPick = null; ui.pairPick = null; ui.pairErr = ''; render(); }
+  else if (a === 'pair-pick') { ui.pairPick = +t.dataset.v; ui.pairErr = ''; render(); }
+  else if (a === 'pair-do' || a === 'pair-off') doPair(+t.dataset.v, a === 'pair-off');
+  else if (a === 'link') toggleLink(t.dataset.ex);
   else if (a === 'swap-open') { ui.swap = ui.swap === t.dataset.ex ? null : t.dataset.ex; ui.swapPick = null; render(); }
   else if (a === 'swap-pick') { ui.swapPick = t.dataset.v; render(); }
   else if (a === 'swap-do') doSwap(t.dataset.v === 'always');
