@@ -1166,6 +1166,11 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
   ven[k] = L.swapEx(ven[k], cat.lathalteres);
   assert.deepStrictEqual(L.cleanLinked(sw).linked, ['pecfly']);
   assert.deepStrictEqual(L.validateProgram(sw), []);
+  // Rechargement : migrate() garde linked et pairRest
+  const kept = clone(lk), kEx = kept.sessions[0].ex, kI = kEx.findIndex(x => x.id === 'latpoulie');
+  Object.assign(kEx[kI], { pair: true, pairRest: 75 });
+  const mig = L.migrate({ v: 2, profile: { prenom: 'T', sexe: 'h', taille: 180 }, program: kept, logs: {} }, DEF).program;
+  assert.deepStrictEqual([mig.linked, mig.sessions[0].ex[kI].pairRest], [['latpoulie', 'pecfly'], 75]);
   const sw2 = L.cleanLinked({ ...clone(sw), linked: ['latpoulie'] });
   assert.ok(!('linked' in sw2), 'liste vide retirée');
 }
