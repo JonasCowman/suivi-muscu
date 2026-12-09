@@ -1186,6 +1186,18 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
   assert.deepStrictEqual(L.editEx(DEF, 'lundi', fI, { r: [3, 5] }).sessions[0].ex[fI].r, DEF.sessions[0].ex[fI].r, 'fourchettes par semaine : non modifiables');
   const xt = { ...clone(DEF) }; xt.sessions[0].ex[lIdx('lundi')].extra = { from: 19, to: 23, s: 1 };
   assert.deepStrictEqual(L.editEx(xt, 'lundi', lIdx('lundi'), { s: 2 }).sessions[0].ex[lIdx('lundi')].extra, { from: 19, to: 23, s: 1 }, 'extra gardé');
+  // Bornes de saisie de l'écran
+  assert.strictEqual(L.editCheck('s', 10), null);
+  assert.match(L.editCheck('s', 11), /1 à 10/);
+  assert.match(L.editCheck('s', 2.5), /Séries/, 'entier seulement');
+  assert.match(L.editCheck('rest', 5), /10 à 600/);
+  assert.strictEqual(L.editCheck('r0', 4, false), null);
+  assert.match(L.editCheck('r0', 4, true), /5 à 600/, 'durée : 5 s au moins');
+  assert.match(L.editCheck('r', [12, 8], false), /minimum/);
+  assert.strictEqual(L.editCheck('r', [8, 8], false), null);
+  assert.strictEqual(L.editCheck('wt', 0), null, 'repos W de 0 s permis');
+  assert.match(L.editCheck('wp', 96), /95 %/);
+  assert.match(L.editCheck('wr', 31), /1 à 30/);
   // Échauffement perso : absent = calcul auto, [] = aucune série W, interdit en durée
   const wl = L.editEx(DEF, 'lundi', dI, { warm: [] }).sessions[0].ex;
   assert.deepStrictEqual(L.warmupFor(wl, dI), [], 'warm vide : 0 série W');

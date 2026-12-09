@@ -1001,22 +1001,24 @@ function viewProgEdit() {
   const pe = ui.pe, p = pe.p, s = p.sessions.find(x => x.id === pe.sid), dirty = peDirty();
   let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="${s ? 'pe-sessions' : 'pe-close'}" aria-label="${s ? 'Retour aux séances' : 'Fermer sans enregistrer'}" style="padding:4px 10px;font-size:22px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${s ? esc(s.name) : 'Modifier le programme'}</h1></div>`;
   h += `<div class="mut" style="margin-bottom:10px">${dirty ? 'Changements pas encore enregistrés.' : 'Hors séance : rien ne change avant « Enregistrer ».'}</div>`;
-  if (pe.msg) h += `<div class="banner info" role="status">${esc(pe.msg)}</div>`;
-  if (pe.err) h += `<div class="err" role="alert">${esc(pe.err)}</div>`;
   if (!s) h += p.sessions.map(x => `<button class="card pe-ses" data-a="pe-ses" data-v="${x.id}"><span>${esc(x.name)}</span><span class="mut">${x.ex.length} exercices ›</span></button>`).join('');
   else s.ex.forEach((e, k) => { h += peExRow(p, s, e, k); });
+  // Messages dans une zone fixe au-dessus des boutons : visibles quel que soit l'endroit de la liste
+  h += `<div id="peNote" class="pe-note" aria-live="polite">${peNote()}</div>`;
   return h + `<div class="bottom"><button style="flex:1" data-a="pe-close">Annuler</button><button class="primary" style="flex:1" data-a="pe-save"${dirty ? '' : ' disabled'}>Enregistrer</button></div>`;
 }
 
 // Une ligne d'exercice : nom et résumé (ouvre la fiche), ↑ ↓
 function peExRow(p, s, e, k) {
-  const sec = e.unit === 's', r = fixedRange(e) ? e.r : rangeFor(week(), e), { a } = pairInfo(s.ex, k), open = ui.pe.i === k;
+  const { a } = pairInfo(s.ex, k), open = ui.pe.i === k;
   const tags = [a >= 0 ? `Superset ${a === k ? 'A' : 'B'}` : '', (p.linked || []).includes(e.id) ? 'Progression commune' : '', Array.isArray(e.warm) ? 'Échauffement perso' : ''].filter(Boolean);
-  let h = `<div class="card pe-ex${a >= 0 ? ' pe-ss' : ''}"><div class="row" style="gap:6px"><button class="pe-name" data-a="pe-ex" data-v="${k}" aria-expanded="${open}"><b>${esc(e.n)}</b><span class="mut">${e.s} × ${r[0]}-${r[1]}${sec ? ' s' : ''} · repos ${mmss(e.rest)}</span>${tags.length ? `<span class="pe-tags">${tags.map(t => `<span class="tag">${t}</span>`).join('')}</span>` : ''}</button>`;
+  let h = `<div class="card pe-ex${a >= 0 ? ' pe-ss' : ''}"><div class="row" style="gap:6px"><button class="pe-name" data-a="pe-ex" data-v="${k}" aria-expanded="${open}"><b>${esc(e.n)}</b><span class="mut" id="peSum${k}">${peSum(e)}</span>${tags.length ? `<span class="pe-tags">${tags.map(t => `<span class="tag">${t}</span>`).join('')}</span>` : ''}</button>`;
   h += `<button class="pe-mv" data-a="pe-move" data-v="${k}" data-d="-1"${k ? '' : ' disabled'} aria-label="Monter ${esc(e.n)}">↑</button><button class="pe-mv" data-a="pe-move" data-v="${k}" data-d="1"${k < s.ex.length - 1 ? '' : ' disabled'} aria-label="Descendre ${esc(e.n)}">↓</button></div>`;
   return h + (open ? peExForm(p, s, e, k) : '') + `</div>`;
 }
 
+const peNote = () => (ui.pe.err ? `<div class="err" role="alert">${esc(ui.pe.err)}</div>` : ui.pe.msg ? `<div class="banner info">${esc(ui.pe.msg)}</div>` : '');
+const peSum = e => { const r = fixedRange(e) ? e.r : rangeFor(week(), e); return `${e.s} × ${r[0]}-${r[1]}${e.unit === 's' ? ' s' : ''} · repos ${mmss(e.rest)}`; };
 const peNum = (k, v, min, max, label, extra = '') => `<label class="pe-f"><span>${label}</span><input type="number" inputmode="numeric" data-pe="${k}" min="${min}" max="${max}" value="${v}"${extra}></label>`;
 
 // Fiche d'un exercice : séries, reps, repos, superset, progression commune, échauffement
@@ -1073,26 +1075,36 @@ function peWarm(s, e, k) {
 }
 
 // Brouillon modifié : ui.pe.p remplacé, message effacé
-function peSet(p, msg = '') { if (p) { ui.pe.p = p; ui.pe.err = ''; } ui.pe.msg = msg; render(); }
+// Message d'information effacé après 5 s (il passe au-dessus de la liste) ; une erreur reste jusqu'à la correction
+function peSet(p, msg = '') {
+  if (p) { ui.pe.p = p; ui.pe.err = ''; }
+  ui.pe.msg = msg; render();
+  if (msg) setTimeout(() => { if (ui.pe && ui.pe.msg === msg) { ui.pe.msg = ''; const n = $('#peNote'); if (n) n.innerHTML = peNote(); } }, 5000);
+}
 
 // Saisie d'un champ de la fiche (au changement) : bornes de saisie, min ≤ max, sinon message et rien ne change
 function peInput(i) {
   const pe = ui.pe, s = pe.p.sessions.find(x => x.id === pe.sid), e = s.ex[pe.i], v = Number(i.value), k = i.dataset.pe, sec = e.unit === 's';
-  const lim = { s: [1, 10, 'Séries : de 1 à 10.'], rest: [10, 600, 'Repos : de 10 à 600 secondes.'], r0: sec ? [5, 600, 'Secondes : de 5 à 600.'] : [1, 100, 'Reps : de 1 à 100.'], wr: [1, 30, 'Reps d\'échauffement : de 1 à 30.'], wp: [10, 95, 'Charge d\'échauffement : de 10 à 95 %.'], wt: [0, 600, 'Repos d\'échauffement : de 0 à 600 secondes.'] };
-  lim.r1 = lim.r0;
-  const [lo, hi, msg] = lim[k];
-  if (!Number.isInteger(v) || v < lo || v > hi) { pe.err = msg; return render(); }
+  // Pas de nouveau rendu à la saisie : le toucher sur le champ ou le bouton suivant serait perdu. Valeur refusée : remise, message
+  const fail = m => { pe.err = m; pe.msg = ''; i.value = i.defaultValue; $('#peNote').innerHTML = peNote(); };
+  const bad = editCheck(k, v, sec);
+  if (bad) return fail(bad);
   let ch;
   if (k === 'r0' || k === 'r1') {
     const r = k === 'r0' ? [v, e.r[1]] : [e.r[0], v];
-    if (r[0] > r[1]) { pe.err = `${sec ? 'Secondes' : 'Reps'} : le minimum doit être inférieur ou égal au maximum.`; return render(); }
+    const badR = editCheck('r', r, sec);
+    if (badR) return fail(badR);
     ch = { r };
   } else if (k[0] === 'w') {
     const warm = e.warm.map(x => ({ ...x })), x = warm[+i.dataset.w];
     x[{ wr: 'reps', wp: 'pct', wt: 'rest' }[k]] = k === 'wp' ? v / 100 : v;
     ch = { warm };
   } else ch = { [k]: v };
-  peSet(editEx(pe.p, pe.sid, pe.i, ch));
+  // shortcut: textes dépendants des autres séances (progression commune possible ou non) mis à jour au prochain toucher d'un bouton
+  pe.p = editEx(pe.p, pe.sid, pe.i, ch); pe.err = ''; pe.msg = ''; i.defaultValue = i.value;
+  $('#peNote').innerHTML = '';
+  $('#peSum' + pe.i).textContent = peSum(pe.p.sessions.find(x => x.id === pe.sid).ex[pe.i]);
+  $('[data-a=pe-save]').disabled = !peDirty();
 }
 
 function peClick(a, t) {
@@ -1132,7 +1144,8 @@ function peClick(a, t) {
   else if (a === 'pe-warm-del') peSet(editEx(pe.p, pe.sid, pe.i, { warm: e.warm.filter((x, j) => j !== +t.dataset.w) }));
   else if (a === 'pe-warm-auto') peSet(editEx(pe.p, pe.sid, pe.i, { warm: null }));
   else if (a === 'pe-save') {
-    if (!peDirty()) return;
+    // Valeur refusée pendant ce même toucher (le champ quitté) : on n'enregistre pas, le message reste visible
+    if (!peDirty() || pe.err) return;
     const err = validateProgram(pe.p);
     if (err.length) { pe.err = 'Programme refusé : ' + err[0]; return render(); }
     // L'ancien programme reste repris par « Revenir au programme précédent » ; le cycle suivant (db.next) n'est pas touché
@@ -1140,6 +1153,8 @@ function peClick(a, t) {
     db.program = pe.p; ui.pe = null;
     ui.progOk = 'Programme modifié. « Revenir au programme précédent » annule ces changements.'; ui.progErr = [];
     save(); applyProgram(); render();
+    const card = $('[data-a=pe-open]');
+    if (card) card.scrollIntoView({ block: 'center' });
   }
 }
 

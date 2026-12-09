@@ -27,7 +27,7 @@ Un programme est un fichier JSON. Le plus simple : dans l'appli, onglet **Profil
 | `weeks` | oui | Nombre de semaines (1 à 104) |
 | `daily` | non | Tâche quotidienne cochable sur le Dashboard (supprime le champ si inutile) |
 | `keyLifts` | non | Identifiants des exercices suivis dans « Objectifs de charge » |
-| `linked` | non | Exercices à progression commune : l'objectif part de la dernière séance de l'exercice, quelle que soit la séance (semaine en cours comprise). Chacun doit être dans au moins 2 séances avec les mêmes `s`, `r`, `ranges`, `extra`, `bonus` et `unit`. Réglable dans l'appli (page exercice, Réglages) |
+| `linked` | non | Exercices à progression commune : l'objectif part de la dernière séance de l'exercice, quelle que soit la séance (semaine en cours comprise). Chacun doit être dans au moins 2 séances avec les mêmes `s`, `r`, `ranges`, `extra`, `bonus` et `unit`. Réglable dans l'appli (Profil › Modifier le programme) |
 | `rirLight` | non | RIR affiché les semaines allégées (texte, par défaut `"3-4"`) |
 | `advice` | non | Conseils écrits, affichés sur le Dashboard les jours de séance : `[{ "t": "Mobilité de cheville avant la séance", "s": ["jambes"] }]`. `t` : 200 caractères au plus ; `s` : identifiants des séances concernées, facultatif (toutes sinon). 20 conseils au plus |
 | `rirWeeks` | non | RIR imposé aux polyarticulaires certaines semaines (ex. `"1": "3"` en semaine 1, même écriture que `rirBig`) |
@@ -71,7 +71,7 @@ Ils doivent couvrir toutes les semaines, de 1 à `weeks`, sans trou ni chevauche
 | `r` | Fourchette de reps `[min, max]` (1 à 100), ou de secondes avec `unit` (1 à 600) |
 | `pair` | Facultatif. `true` = superset avec l'exercice suivant : les deux sur la même page, séries alternées (A1, B1, A2…), sans repos entre les deux, repos de l'exercice suivant après lui. Jamais sur le dernier exercice ni sur deux exercices de suite (2 exercices par superset) |
 | `warm` | Facultatif. Échauffement perso, remplace le calcul automatique : liste de 0 à 6 séries `{ "reps": 1 à 30, "pct": 0.1 à 0.95 (part de la charge de travail), "rest": 0 à 600 s }`. `[]` = aucune série d'échauffement ; champ absent = calcul automatique. Interdit avec `unit`. Réglable dans l'appli (Profil › Modifier le programme) |
-| `pairRest` | Facultatif, seulement avec `pair`. Repos après le superset, en secondes (10 à 600) ; sinon repos de l'exercice suivant, qui garde sa valeur si le superset est séparé. Réglable dans l'appli |
+| `pairRest` | Facultatif, seulement avec `pair`. Repos après le superset, en secondes (10 à 600) ; sinon repos de l'exercice suivant, qui garde sa valeur si le superset est séparé. Réglable dans l'appli (Profil › Modifier le programme) |
 | `unit` | Facultatif. `"s"` = exercice en durée (gainage) : secondes au lieu de reps, chronomètre sur chaque série, sans charge, RIR, échauffement ni courbe de charge. L'objectif suit la même règle que les reps (+1 s au total par séance, jusqu'au haut de la fourchette) |
 | `rest` | Repos en secondes |
 | `big` | Gros mouvement : sa fourchette suit `bigR` du mésocycle |
