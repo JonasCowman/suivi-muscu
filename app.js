@@ -489,10 +489,15 @@ function renderMacroRings(t, g) {
   }).join('')}</div>`;
 }
 
-// Totaux et cible du jour (cyclage ON / OFF compris)
+// Heure de la séance : réglée pour ce jour, sinon celle du profil, sinon le soir
+const profTime = () => db.profile.trainTime || 'soir';
+const dayTime = date => { const v = (db.daily[date] || {}).trainTime; return Object.hasOwn(TRAIN_TIMES, v) ? v : profTime(); };
+
+// Totaux, cible du jour (cyclage ON / OFF compris) et budget des repas
 function nutriDay(date) {
-  const t = dayNutrition(db.foodLogs[date] || []), base = db.macroGoal || {}, goal = db.profile.nutriGoal, day = dayMode(date);
-  return { t, base, goal, day, g: dailyTargets(base, { isTraining: day.training, goal, sessions: P.sessions.length, light: day.light }) };
+  const t = dayNutrition(db.foodLogs[date] || []), base = db.macroGoal || {}, goal = db.profile.nutriGoal, day = dayMode(date), trainTime = dayTime(date);
+  const g = dailyTargets(base, { isTraining: day.training, goal, sessions: P.sessions.length, light: day.light });
+  return { t, base, goal, day, trainTime, g, budgets: mealBudgets(g, db.mealSplit, { isTraining: day.training, light: day.light, trainTime }) };
 }
 
 // Illustration du repas (images de app/img, fond de la couleur des cartes), décorative : le nom est écrit à côté
@@ -510,12 +515,12 @@ function viewNutri() {
   if (n.adding) return viewNutriAdd();
   if (n.edit) return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="edit-cancel" aria-label="Retour">←</button><h1 style="margin:0">Modifier${n.edit.quick ? '' : ' · ' + mealSelect(n.meal || n.edit.meal)}</h1></div><div class="card">${n.edit.quick ? viewQuick() : viewFoodSheet()}</div>`;
   if (n.mealView) return viewMeal(n.mealView);
-  const { t, base, goal, day, g } = nutriDay(n.day), budgets = mealBudgets(g, db.mealSplit || MEAL_SPLIT);
+  const { t, base, goal, day, trainTime, g, budgets } = nutriDay(n.day);
   let h = `<h1>Nutrition</h1><div class="row" style="margin:6px 0 10px"><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="-1" aria-label="Jour précédent">‹</button><b style="text-align:center">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</b><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="1" aria-label="Jour suivant">›</button></div>`;
   if (n.day !== today()) h += `<button class="ghost" style="width:100%;min-height:44px;margin-bottom:10px" data-a="nday" data-d="0">Revenir à aujourd'hui</button>`;
   const cyc = goal && base.kcal;
   // Réglage de la diète : seulement dans Profil › Nutrition, sans lien depuis cet onglet (choix de l'utilisateur, 13/12/2026)
-  if (cyc) h += `<div class="row" style="margin-bottom:10px"><button class="${day.training && !day.light ? 'on-sel' : ''}" style="min-height:44px" data-a="train-toggle" aria-pressed="${day.training}">${day.training ? 'Jour ON' : 'Jour OFF'}${day.manual ? ' · à la main' : ''}</button></div>`;
+  if (cyc) h += `<div class="row" style="margin-bottom:10px"><button class="${day.training && !day.light ? 'on-sel' : ''}" style="min-height:44px" data-a="train-toggle" aria-pressed="${day.training}">${day.training ? 'Jour ON' : 'Jour OFF'}${day.manual ? ' · à la main' : ''}</button>${day.training && !day.light && !db.mealSplit ? `<button style="min-height:44px" data-a="time-cycle" aria-label="Heure de la séance : ${TRAIN_TIMES[trainTime]}. Toucher pour changer">Séance · ${TRAIN_TIMES[trainTime]}</button>` : ''}</div>`;
   // Résumé : arc des calories restantes, mangées à gauche, séance (cyclage) à droite
   const left = g.kcal ? g.kcal - t.kcal : null, L = Math.PI * 80, pct = g.kcal ? Math.min(1, t.kcal / g.kcal) : 0;
   const seance = !cyc ? '—' : day.light ? `Allégée${g.delta ? ` · ${g.delta} kcal` : ''}` : day.training ? `+${g.delta} kcal` : `Repos · ${g.delta} kcal`;
@@ -533,7 +538,7 @@ function viewNutri() {
 function viewNutriGoals(base, goal) {
   const sp = db.mealSplit || MEAL_SPLIT;
   let h = viewNutriCalc() + `<div style="margin-top:12px"><div class="mut">${goal ? 'Tes cibles de base (moyenne de la semaine), modifiables à la main.' : 'Tes cibles par jour, laisse vide pour aucune.'}</div><div class="grid2" style="margin-top:8px">${[['kcal', 'Calories (kcal)'], ['p', 'Protéines (g)'], ['c', 'Glucides (g)'], ['f', 'Lipides (g)']].map(([k, l]) => `<label class="mut">${l}<input type="number" inputmode="numeric" min="0" data-goal="${k}" value="${base[k] ?? ''}"></label>`).join('')}</div>`;
-  h += `<div class="mut" style="margin-top:12px">Part de chaque repas (%), total 100. Par défaut 30 / 35 / 25 / 10.</div><div class="grid2" style="margin-top:8px">${Object.entries(MEALS).map(([m, l]) => `<label class="mut">${l}<input type="number" inputmode="numeric" min="0" max="100" data-split="${m}" value="${sp[m]}"></label>`).join('')}</div>`;
+  h += `<div class="mut" style="margin-top:12px">${db.mealSplit ? 'Répartition à la main : chaque repas reçoit la même part des calories et de chaque macro, tous les jours.' : 'Répartition automatique : glucides, protéines et lipides répartis selon l\'heure de ta séance un jour ON, ou selon le jour de repos. Changer les parts ci-dessous passe en répartition à la main.'}</div>${db.mealSplit ? '<button style="width:100%;min-height:44px;margin-top:8px" data-a="split-auto">Revenir au timing automatique</button>' : ''}<div class="mut" style="margin-top:12px">Part de chaque repas (%), total 100. Par défaut 30 / 35 / 25 / 10.</div><div class="grid2" style="margin-top:8px">${Object.entries(MEALS).map(([m, l]) => `<label class="mut">${l}<input type="number" inputmode="numeric" min="0" max="100" data-split="${m}" value="${sp[m]}"></label>`).join('')}</div>`;
   return h + `<div class="err" id="err-goals" role="alert">${esc(ui.err.goals || '')}</div><button class="primary" style="width:100%;min-height:44px;margin-top:10px" data-a="goal-save">Enregistrer les objectifs</button></div>`;
 }
 
@@ -553,7 +558,7 @@ function viewDayExtras(t, g) {
 }
 
 function viewMeal(m) {
-  const n = ui.nutri, { t, g } = nutriDay(n.day), meal = t.meals[m], bud = mealBudgets(g, db.mealSplit || MEAL_SPLIT)[m];
+  const n = ui.nutri, { t, budgets } = nutriDay(n.day), meal = t.meals[m], bud = budgets[m];
   let h = `<div class="row" style="justify-content:flex-start;margin-bottom:8px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="nutri-back" aria-label="Retour à la journée">←</button><h1 style="margin:0;flex:1">${MEALS[m]}</h1>${mealIcon(m, 96)}</div><div class="mut" style="margin-bottom:10px">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</div>`;
   h += `<div class="card q4"><div><b>${meal.kcal} kcal</b><span>Calories</span></div><div><b>${fmt(meal.c)} g</b><span>Glucides</span></div><div><b>${fmt(meal.p)} g</b><span>Protéines</span></div><div><b>${fmt(meal.f)} g</b><span>Lipides</span></div></div>`;
   h += `<h2>Valeurs nutritives</h2><div class="card">${[['kcal', 'Calories', ' kcal', 'var(--acc)'], ['c', 'Glucides', ' g', 'var(--acc)'], ['p', 'Protéines', ' g', 'var(--ok)'], ['f', 'Lipides', ' g', 'var(--macro-f)']].map(([k, l, u, col]) => `<div style="margin-bottom:10px"><div class="row"><span>${l}</span><span class="mut">${fmt(meal[k])}${bud[k] ? ` / ${bud[k]}` : ''}${u}</span></div>${hbar(meal[k], bud[k], col)}</div>`).join('')}`;
@@ -649,12 +654,12 @@ function dayMode(date) {
 // Calcul des cibles depuis le profil (chiffres choisis par l'utilisateur, métabolisme de base : Mifflin-St Jeor)
 function viewNutriCalc() {
   const pr = db.profile, n = ui.nutri, sel = (k, list, v) => `<select data-np="${k}" style="${FIELD}"><option value="">–</option>${Object.entries(list).map(([x, l]) => `<option value="${x}"${x === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
-  let h = `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="disp">Calculer mes cibles</div><div class="mut">D'après ton sexe, ta taille, ton dernier poids (Progrès › Mensurations) et ton âge.</div>`;
-  h += `<label class="mut" style="display:block;margin-top:8px">Objectif${sel('goal', NUTRI_GOALS, pr.nutriGoal)}</label><div class="grid2" style="margin-top:8px"><label class="mut">Activité hors muscu${sel('activity', ACTIVITY, pr.activity)}</label><label class="mut">Âge<input type="number" inputmode="numeric" min="14" max="100" data-np="age" value="${pr.age ?? ''}"></label></div>`;
+  let h = `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="disp">Calculer mes cibles</div><div class="mut">D'après ton sexe, ta taille, ton dernier poids (Progrès › Mensurations), ton âge et tes ${P.sessions.length} séances/semaine.</div>`;
+  h += `<label class="mut" style="display:block;margin-top:8px">Objectif${sel('goal', NUTRI_GOALS, pr.nutriGoal)}</label><div class="grid2" style="margin-top:8px"><label class="mut">Activité hors muscu${sel('activity', ACTIVITY, pr.activity)}</label><label class="mut">Âge<input type="number" inputmode="numeric" min="14" max="100" data-np="age" value="${pr.age ?? ''}"></label></div><label class="mut" style="display:block;margin-top:8px">Heure habituelle de la séance<select data-np="trainTime" style="${FIELD}">${Object.entries(TRAIN_TIMES).map(([x, l]) => `<option value="${x}"${x === (pr.trainTime || 'soir') ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`;
   h += `<div class="err" id="err-calc" role="alert">${esc(ui.err.calc || '')}</div><button style="width:100%;min-height:44px;margin-top:8px" data-a="nutri-calc">Calculer mes cibles</button>`;
   if (n.calc) {
-    const c = n.calc, d = on => dailyTargets(c, { isTraining: on, goal: pr.nutriGoal, sessions: P.sessions.length }).kcal;
-    h += `<div class="metric" style="margin-top:10px" aria-live="polite"><div class="mut">Métabolisme de base ${c.bmr} kcal · dépense du jour ${c.tdee} kcal</div><div style="margin-top:4px"><b style="display:inline">${c.kcal} kcal</b> · ${macroLine(c)}</div><div class="mut" style="margin-top:4px">Jour ON ${d(true)} kcal · jour OFF ${d(false)} kcal (${P.sessions.length} séances par semaine)</div></div><button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="nutri-apply">Appliquer ces cibles</button>`;
+    const c = n.calc, d = on => { const x = dailyTargets(c, { isTraining: on, goal: pr.nutriGoal, sessions: P.sessions.length }); return `${x.kcal} kcal · ${macroLine(x)}`; };
+    h += `<div class="metric" style="margin-top:10px" aria-live="polite"><div class="mut">Métabolisme de base ${c.bmr} kcal · dépense du jour ${c.tdee} kcal</div><div style="margin-top:4px"><b style="display:inline">${c.kcal} kcal</b> · ${macroLine(c)}</div><div class="mut" style="margin-top:4px">${P.sessions.length} séances/semaine</div><div class="mut" style="margin-top:4px">Jour ON : ${d(true)}</div><div class="mut" style="margin-top:4px">Jour OFF : ${d(false)}</div></div><button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="nutri-apply">Appliquer ces cibles</button>`;
   }
   return h + `</div>`;
 }
@@ -1505,6 +1510,12 @@ document.addEventListener('click', ev => {
     if (!m.training === m.auto) delete d.trainingOverride; else d.trainingOverride = !m.training;
     save(); render();
   }
+  else if (a === 'time-cycle') {
+    const n = ui.nutri, d = db.daily[n.day] || (db.daily[n.day] = {}), keys = Object.keys(TRAIN_TIMES), next = keys[(keys.indexOf(dayTime(n.day)) + 1) % keys.length];
+    if (next === profTime()) delete d.trainTime; else d.trainTime = next;
+    save(); render();
+  }
+  else if (a === 'split-auto') { db.mealSplit = null; save(); render(); }
   else if (a === 'nutri-calc') {
     const pr = db.profile, v = k => $(`[data-np=${k}]`).value, age = +v('age'), last = [...db.mesures].reverse().find(m => m.poids);
     if (Object.hasOwn(NUTRI_GOALS, v('goal'))) pr.nutriGoal = v('goal');
@@ -1513,7 +1524,7 @@ document.addEventListener('click', ev => {
     save();
     ui.err.calc = !Object.hasOwn(NUTRI_GOALS, v('goal')) ? 'Choisis ton objectif.' : !Object.hasOwn(ACTIVITY, v('activity')) ? 'Choisis ton activité hors muscu.' : !isInt(age, 14, 100) ? 'Indique ton âge (14 à 100 ans).' : !last ? 'Ajoute ton poids dans Progrès › Mensurations.' : '';
     if (ui.err.calc) { ui.nutri.calc = null; return render(); }
-    ui.nutri.calc = calcBaseNutrition({ sexe: pr.sexe, poids: last.poids, taille: pr.taille, age, activity: pr.activity, goal: pr.nutriGoal }); render();
+    ui.nutri.calc = calcBaseNutrition({ sexe: pr.sexe, poids: last.poids, taille: pr.taille, age, activity: pr.activity, goal: pr.nutriGoal, sessions: P.sessions.length }); render();
   }
   else if (a === 'nutri-apply') { const c = ui.nutri.calc; db.macroGoal = cleanGoal({ kcal: c.kcal, p: c.p, c: c.c, f: c.f, bmr: c.bmr, tdee: c.tdee }); ui.nutri.calc = null; save(); render(); }
   else if (a === 'goal-save') {
@@ -1807,8 +1818,8 @@ document.addEventListener('change', ev => {
   }
   // Objectif et activité gardés dès qu'ils sont choisis (le cyclage en dépend), âge aussi
   if (i.dataset.np) {
-    const k = i.dataset.np, pr = db.profile, list = { goal: NUTRI_GOALS, activity: ACTIVITY }[k];
-    if (list) { if (Object.hasOwn(list, i.value)) pr[k === 'goal' ? 'nutriGoal' : 'activity'] = i.value; else delete pr[k === 'goal' ? 'nutriGoal' : 'activity']; save(); ui.nutri.calc = null; render(); }
+    const k = i.dataset.np, pr = db.profile, list = { goal: NUTRI_GOALS, activity: ACTIVITY, trainTime: TRAIN_TIMES }[k], key = k === 'goal' ? 'nutriGoal' : k;
+    if (list) { if (Object.hasOwn(list, i.value)) pr[key] = i.value; else delete pr[key]; save(); if (k !== 'trainTime') ui.nutri.calc = null; render(); }
     else if (isInt(+i.value, 14, 100)) { pr.age = +i.value; save(); }
   }
   if ('nm' in i.dataset) { const n = ui.nutri; if (n.adding) n.adding = i.value; else n.meal = i.value; render(); $('[data-nm]').focus(); }

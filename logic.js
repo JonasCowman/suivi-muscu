@@ -849,14 +849,37 @@ function cleanMealSplit(s) {
   return Object.keys(MEALS).reduce((t, m) => t + s[m], 0) === 100 ? Object.fromEntries(Object.keys(MEALS).map(m => [m, s[m]])) : null;
 }
 
-// Budget de chaque repas : cible du jour x part du repas, arrondi ; le repas le plus gros absorbe l'arrondi (total = cible du jour)
-function mealBudgets(targets, split = MEAL_SPLIT) {
-  const out = Object.fromEntries(Object.keys(MEALS).map(m => [m, {}])), big = Object.keys(MEALS).reduce((a, m) => (split[m] > split[a] ? m : a));
-  for (const k of ['kcal', 'p', 'c', 'f']) {
-    if (!(targets[k] > 0)) continue;
-    let rest = targets[k];
-    for (const m of Object.keys(MEALS)) if (m !== big) { out[m][k] = Math.round(targets[k] * split[m] / 100); rest -= out[m][k]; }
-    out[big][k] = rest;
+// Part de chaque macro par repas, en %, selon l'heure de la séance (jour ON) ou un jour de repos : choix de l'utilisateur (13/12/2026, pas de source)
+const TRAIN_TIMES = { matin: 'Matin', midi: 'Midi', soir: 'Soir' };
+const MACRO_SPLITS = {
+  off: { p: { matin: 25, midi: 30, collation: 17, soir: 28 }, c: { matin: 15, midi: 25, collation: 10, soir: 50 }, f: { matin: 35, midi: 30, collation: 20, soir: 15 } },
+  matin: { p: { matin: 28, midi: 28, collation: 16, soir: 28 }, c: { matin: 35, midi: 25, collation: 25, soir: 15 }, f: { matin: 15, midi: 35, collation: 5, soir: 45 } },
+  midi: { p: { matin: 25, midi: 32, collation: 16, soir: 27 }, c: { matin: 30, midi: 35, collation: 15, soir: 20 }, f: { matin: 15, midi: 20, collation: 25, soir: 40 } },
+  soir: { p: { matin: 25, midi: 28, collation: 17, soir: 30 }, c: { matin: 20, midi: 22, collation: 25, soir: 33 }, f: { matin: 30, midi: 35, collation: 5, soir: 30 } },
+};
+
+// Partage une valeur entre les repas selon une part en % ; le repas à la plus grosse part absorbe l'arrondi (total exact)
+function splitValue(out, k, total, split) {
+  const big = Object.keys(MEALS).reduce((a, m) => (split[m] > split[a] ? m : a));
+  let rest = total;
+  for (const m of Object.keys(MEALS)) if (m !== big) { out[m][k] = Math.round(total * split[m] / 100); rest -= out[m][k]; }
+  out[big][k] = rest;
+}
+
+// Budget de chaque repas. Part réglée à la main, ou sans contexte du jour ni les 3 macros : même part pour tout (cible x part).
+// Sinon (13/12/2026) : chaque macro selon l'heure de la séance (ou jour de repos), kcal des repas = leurs macros, total = cible du jour.
+function mealBudgets(targets, customSplit = null, ctx = null) {
+  const out = Object.fromEntries(Object.keys(MEALS).map(m => [m, {}]));
+  if (customSplit || !ctx || !(targets.p > 0 && targets.c >= 0 && targets.f > 0)) {
+    for (const k of ['kcal', 'p', 'c', 'f']) if (targets[k] > 0) splitValue(out, k, targets[k], customSplit || MEAL_SPLIT);
+    return out;
+  }
+  const mode = ctx.isTraining && !ctx.light && Object.hasOwn(MACRO_SPLITS, ctx.trainTime) ? ctx.trainTime : 'off';
+  for (const k of ['p', 'c', 'f']) splitValue(out, k, targets[k], MACRO_SPLITS[mode][k]);
+  for (const m of Object.keys(MEALS)) out[m].kcal = Math.round(out[m].p * 4 + out[m].c * 4 + out[m].f * 9);
+  if (targets.kcal > 0) {
+    const big = Object.keys(MEALS).reduce((a, m) => (out[m].kcal > out[a].kcal ? m : a));
+    out[big].kcal += targets.kcal - Object.values(out).reduce((t, x) => t + x.kcal, 0);
   }
   return out;
 }
@@ -1084,17 +1107,22 @@ function parseOffProduct(code, json) {
 }
 
 // Cibles caloriques (choix de l'utilisateur, 29/11/2026, sauf Mifflin-St Jeor, formule publiée en 1990)
-const NUTRI_GOALS = { bulk: 'Prise de masse', cut: 'Sèche', maintain: 'Maintien' };
-const ACTIVITY = { '1.35': 'Sédentaire', '1.5': 'Modéré', '1.65': 'Actif' };
+const NUTRI_GOALS = { bulk: 'Prise de masse', cut: 'Sèche', maintain: 'Maintien / Recomp' };
+const ACTIVITY = { '1.35': 'Sédentaire', '1.5': 'Modéré', '1.65': 'Actif' }; // étalonnés sur REF_SESSIONS séances par semaine
 const CYCLE_ON = { maintain: 0.10, bulk: 0.12, cut: 0.15 }; // hausse des kcal un jour d'entraînement
+// Choix de l'utilisateur (13/12/2026, pas de source) : +/- 0,035 au coefficient d'activité par séance d'écart à 4 ;
+// lipides cyclés : -12 % au plus un jour ON, +15 % au plus un jour OFF, jamais sous 78 % de la cible ni 40 g
+const REF_SESSIONS = 4, SESSION_FACTOR = 0.035;
+const FAT_CYCLE = { down: 0.12, up: 0.15, floorRatio: 0.78 };
 
-// Métabolisme de base (Mifflin-St Jeor), dépense du jour, cible et macros en grammes. null s'il manque une donnée.
-function calcBaseNutrition({ sexe, poids, taille, age, activity, goal }) {
+// Métabolisme de base (Mifflin-St Jeor), dépense du jour (selon les séances par semaine), cible et macros en grammes. null s'il manque une donnée.
+function calcBaseNutrition({ sexe, poids, taille, age, activity, goal, sessions = REF_SESSIONS }) {
   if (!(poids > 0 && taille > 0 && age > 0 && Object.hasOwn(ACTIVITY, String(activity)) && Object.hasOwn(NUTRI_GOALS, goal))) return null;
-  const bmr = 10 * poids + 6.25 * taille - 5 * age + (sexe === 'f' ? -161 : 5), tdee = bmr * Number(activity);
+  const s = inRange(sessions, 0, 7) ? sessions : REF_SESSIONS;
+  const bmr = 10 * poids + 6.25 * taille - 5 * age + (sexe === 'f' ? -161 : 5), tdee = bmr * (Number(activity) + (s - REF_SESSIONS) * SESSION_FACTOR);
   const p = Math.round((goal === 'cut' ? 2.2 : 2.0) * poids), f = Math.round((goal === 'cut' ? 0.8 : goal === 'bulk' ? 1.0 : 0.9) * poids);
-  // Cible jamais sous le plancher du jour : calories et macros restent cohérentes (glucides ≥ 50 g)
-  const kcal = Math.round(Math.max(goal === 'bulk' ? tdee + 250 : goal === 'cut' ? tdee - 400 : tdee, dayFloor({ bmr, p, f }, goal)));
+  // Cible jamais sous le plancher de la semaine : calories et macros restent cohérentes (glucides ≥ 50 g)
+  const kcal = Math.round(Math.max(goal === 'bulk' ? tdee + 250 : goal === 'cut' ? tdee - 400 : tdee, dayFloor({ bmr, p, f }, goal, true)));
   return { bmr: Math.round(bmr), tdee: Math.round(tdee), kcal, p, c: Math.round((kcal - (p * 4 + f * 9)) / 4), f };
 }
 
@@ -1105,23 +1133,37 @@ function isTrainingDay(date, logs, sessions) {
 }
 
 // Plancher d'un jour (choix de l'utilisateur, 06/12/2026) : protéines + lipides + 50 g de glucides ;
-// en sèche, aussi 1,1 x métabolisme de base (s'il est connu : cibles calculées)
-function dayFloor({ bmr, p, f }, goal) {
+// en sèche, aussi 1,1 x métabolisme de base en moyenne de la semaine, 0,95 x pour un jour de repos seul (13/12/2026)
+function dayFloor({ bmr, p, f }, goal, weekly = false) {
   const mac = p > 0 && f > 0 ? p * 4 + f * 9 + 50 * 4 : 0;
-  return goal === 'cut' && bmr > 0 ? Math.max(1.1 * bmr, mac) : mac;
+  return goal === 'cut' && bmr > 0 ? Math.max((weekly ? 1.1 : 0.95) * bmr, mac) : mac;
 }
 
-// Cible du jour (choix de l'utilisateur, 29/11 puis 06/12/2026) : un jour de repos baisse, sans passer sous le plancher
+// Cible du jour (choix de l'utilisateur, 29/11, 06/12 puis 13/12/2026) : un jour de repos baisse, sans passer sous le plancher
 // ni de plus de 15 % ; la hausse des jours d'entraînement est recalculée pour que la semaine retombe sur la cible.
-// Écart porté par les glucides. Semaine allégée : sans cyclage, dépense du jour en prise de masse (si connue), sinon la cible.
+// Lipides : baisse un jour ON, hausse un jour OFF, semaine à l'équilibre. Protéines fixes, glucides = le reste de l'écart.
+// Semaine allégée : sans cyclage, dépense du jour en prise de masse (si connue), sinon la cible.
 function dailyTargets(base, { isTraining, goal, sessions, light }) {
   const on = CYCLE_ON[goal], k = base.kcal;
   if (!on || !k) return { ...base, delta: 0 };
-  const day = kcal => { const delta = Math.round(kcal) - k, out = { ...base, kcal: k + delta, delta }; if (base.c) out.c = Math.max(0, Math.round(base.c + delta / 4)); return out; };
+  const day = (kcal, f = base.f) => {
+    const delta = Math.round(kcal) - k, deltaF = base.f > 0 ? Math.round(f) - base.f : 0, out = { ...base, kcal: k + delta, delta, deltaF };
+    if (base.f > 0) out.f = base.f + deltaF;
+    if (typeof base.c === 'number') out.c = Math.max(0, Math.round(base.c + (delta - deltaF * 9) / 4));
+    return out;
+  };
   if (light) return day(goal === 'bulk' && base.tdee ? base.tdee : k);
   if (!(sessions > 0 && sessions < 7)) return day(k);
-  const rest = 7 - sessions, down = Math.min(sessions * k * on / rest, Math.max(0, k - dayFloor(base, goal)), k * 0.15);
-  return day(isTraining ? k + down * rest / sessions : k - down);
+  const rest = 7 - sessions;
+  let fOn = base.f, fOff = base.f;
+  if (base.f > 0) {
+    const minF = Math.max(40, Math.round(base.f * FAT_CYCLE.floorRatio)), maxDownF = Math.min(base.f * FAT_CYCLE.down, Math.max(0, base.f - minF));
+    const upF = Math.min(maxDownF * sessions / rest, base.f * FAT_CYCLE.up);
+    fOn = base.f - upF * rest / sessions; fOff = base.f + upF;
+  }
+  const floorOff = dayFloor({ bmr: base.bmr, p: base.p, f: fOff }, goal, false);
+  const down = Math.min(sessions * k * on / rest, Math.max(0, k - floorOff), k * 0.15);
+  return isTraining ? day(k + down * rest / sessions, fOn) : day(k - down, fOff);
 }
 
 // Recherche par nom ou marque, sans accents ni majuscules ; code-barres exact aussi.
@@ -1159,6 +1201,7 @@ function migrate(d, defaultProgram, today) {
     if (isObj(d.profile.morpho)) profile.morpho = cleanMorpho(d.profile.morpho);
     if (Object.hasOwn(NUTRI_GOALS, d.profile.nutriGoal)) profile.nutriGoal = d.profile.nutriGoal;
     if (Object.hasOwn(ACTIVITY, String(d.profile.activity))) profile.activity = String(d.profile.activity);
+    if (Object.hasOwn(TRAIN_TIMES, d.profile.trainTime)) profile.trainTime = d.profile.trainTime;
     if (isInt(d.profile.age, 14, 100)) profile.age = d.profile.age;
   } else if (d.height || Object.keys(d.logs).length) profile = { prenom: '', sexe: 'h', taille: height, start: null, trackedZones: [] };
   // Profil sans programme enregistré : copie figée, pour qu'un futur programme par défaut ne remplace jamais le sien
@@ -1203,4 +1246,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

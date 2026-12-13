@@ -855,8 +855,9 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   // Cyclage équilibré sur la semaine : jour ON +10 % en maintien, jour OFF calculé, écart sur les glucides
   const base = { kcal: 2670, p: 160, c: 346, f: 72 };
   const on = L.dailyTargets(base, { isTraining: true, goal: 'maintain', sessions: 4 }), off = L.dailyTargets(base, { isTraining: false, goal: 'maintain', sessions: 4 });
-  assert.deepStrictEqual([on.kcal, on.c, on.p, on.f], [2937, 413, 160, 72]);
-  assert.deepStrictEqual([off.kcal, off.c], [2314, 257]);
+  // Lipides (13/12/2026) : 72 - 8,4 = 64 un jour ON, 72 + 11,25 = 83 un jour OFF ; glucides = le reste de l'écart
+  assert.deepStrictEqual([on.kcal, on.c, on.p, on.f], [2937, 431, 160, 64]);
+  assert.deepStrictEqual([off.kcal, off.c, off.f], [2314, 232, 83]);
   assert.strictEqual(4 * on.kcal + 3 * off.kcal, 7 * base.kcal, 'semaine iso-calorique');
   for (const [goal, n] of [['bulk', 3], ['cut', 5], ['maintain', 2]]) {
     const a = L.dailyTargets(base, { isTraining: true, goal, sessions: n }).kcal, b = L.dailyTargets(base, { isTraining: false, goal, sessions: n }).kcal;
@@ -873,16 +874,17 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   // Plan du 06/12/2026 (choix de l'utilisateur) : plancher du jour, cyclage borné, semaine allégée plate
   const cut = L.calcBaseNutrition({ ...h, goal: 'cut' }), cyc = (b, n, goal, light) => [true, false].map(t => L.dailyTargets(b, { isTraining: t, goal, sessions: n, light }));
   const [c4on, c4off] = cyc(cut, 4, 'cut');
-  assert.deepStrictEqual([c4on.kcal, c4off.kcal], [2504, 1958], 'sèche 4 séances : repos bloqué à 1,1 x 1780, hausse recalculée');
+  assert.deepStrictEqual([c4on.kcal, c4off.kcal], [2525, 1930], 'sèche 4 séances : repos limité à -15 %, au-dessus de 0,95 x 1780 (13/12/2026)');
   assert.strictEqual(4 * c4on.kcal + 3 * c4off.kcal, 7 * 2270, 'sèche 4 séances : moyenne de la semaine exacte');
   const [c6on, c6off] = cyc(cut, 6, 'cut');
-  assert.deepStrictEqual([c6on.kcal, c6off.kcal], [2322, 1958], 'sèche 6 séances : pas de chute du jour de repos');
-  assert.strictEqual(6 * c6on.kcal + c6off.kcal, 7 * 2270, 'sèche 6 séances : moyenne exacte');
+  assert.deepStrictEqual([c6on.kcal, c6off.kcal], [2327, 1930], 'sèche 6 séances : pas de chute du jour de repos');
+  assert.ok(Math.abs(6 * c6on.kcal + c6off.kcal - 7 * 2270) <= 3, 'sèche 6 séances : moyenne de la semaine à l\'arrondi près');
   for (const n of [0, 7]) assert.deepStrictEqual(cyc(cut, n, 'cut').map(x => x.kcal), [2270, 2270], `${n} séance(s) : sans cyclage, sans NaN`);
   const fem = L.calcBaseNutrition({ sexe: 'f', poids: 55, taille: 165, age: 30, activity: '1.35', goal: 'cut' });
   assert.strictEqual(fem.kcal, 1397, 'petit gabarit : cible au plancher 1,1 x 1270,25');
   assert.ok(fem.c >= 50 && Math.abs(fem.p * 4 + fem.c * 4 + fem.f * 9 - fem.kcal) <= 2, 'petit gabarit : glucides ≥ 50 g, macros = calories');
-  assert.deepStrictEqual(cyc(fem, 4, 'cut').map(x => x.kcal), [1397, 1397], 'petit gabarit : cyclage coupé au plancher');
+  assert.deepStrictEqual(cyc(fem, 4, 'cut').map(x => x.kcal), [1540, 1207], 'petit gabarit : jour de repos jusqu\'à 0,95 x 1270,25, semaine à 1,1 x');
+  assert.deepStrictEqual(cyc(fem, 4, 'cut').map(x => x.f), [40, 49], 'petit gabarit : lipides jamais sous 40 g');
   for (const [goal, n] of [['cut', 4], ['bulk', 3], ['maintain', 5], ['cut', 6], ['bulk', 6]]) {
     const b = L.calcBaseNutrition({ ...h, goal });
     for (const d of cyc(b, n, goal)) assert.ok(d.c >= 50 && Math.abs(d.p * 4 + d.c * 4 + d.f * 9 - d.kcal) <= 4, `${goal} ${n} séances : glucides ≥ 50 g, macros = calories`);
@@ -890,6 +892,26 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.deepStrictEqual(cyc(L.calcBaseNutrition({ ...h, goal: 'bulk' }), 4, 'bulk', true).map(x => x.kcal), [2670, 2670], 'semaine allégée en prise de masse : dépense du jour');
   assert.deepStrictEqual(cyc(cut, 4, 'cut', true).map(x => x.kcal), [2270, 2270], 'semaine allégée en sèche : cible plate');
   assert.deepStrictEqual(cyc({ kcal: 2900, p: 160, c: 380, f: 80 }, 4, 'bulk', true).map(x => x.kcal), [2900, 2900], 'cibles à la main, semaine allégée : cible plate');
+  // Moteur du 13/12/2026 (choix de l'utilisateur, pas de source) : profil fictif de référence, 4 séances
+  const ref = { sexe: 'h', poids: 83, taille: 183, age: 36, activity: '1.35' }, mac = x => [x.kcal, x.p, x.c, x.f];
+  const expRef = { maintain: [[2428, 166, 272, 75], [2671, 166, 351, 67], [2104, 166, 166, 86]], cut: [[2028, 183, 176, 66], [2256, 183, 249, 59], [1724, 183, 78, 76]],
+    // Prise de masse : lipides 74 / 95 (hausse du jour OFF plafonnée à 15 % de 83 = 12,45 g), et non 73 / 96 du texte d'origine
+    bulk: [[2678, 166, 317, 83], [2979, 166, 413, 74], [2276, 166, 190, 95]] };
+  for (const [goal, [b, on1, off1]] of Object.entries(expRef)) {
+    const x = L.calcBaseNutrition({ ...ref, goal, sessions: 4 });
+    assert.deepStrictEqual([mac(x), ...cyc(x, 4, goal).map(mac)], [b, on1, off1], `profil de référence, ${goal}`);
+  }
+  for (const goal of ['maintain', 'cut', 'bulk']) for (const n of [2, 3, 4, 5, 6]) {
+    const x = L.calcBaseNutrition({ ...ref, goal, sessions: n }), [a, b] = cyc(x, n, goal);
+    for (const k of ['kcal', 'p', 'c', 'f']) assert.ok(Math.abs((n * a[k] + (7 - n) * b[k]) / 7 - x[k]) <= 1, `${goal}, ${n} séances : moyenne de la semaine sur la cible (${k})`);
+  }
+  const td = n => L.calcBaseNutrition({ ...ref, goal: 'maintain', sessions: n }).tdee;
+  assert.ok(td(2) < td(4) && td(6) > td(4), 'dépense selon le nombre de séances');
+  assert.strictEqual(td(4), L.calcBaseNutrition({ ...ref, goal: 'maintain' }).tdee, '4 séances par défaut');
+  assert.strictEqual(td(9), td(4), 'nombre de séances invalide : 4');
+  const lb = L.calcBaseNutrition({ ...ref, goal: 'bulk' });
+  for (const x of cyc(lb, 4, 'bulk', true)) assert.deepStrictEqual([x.kcal, x.f, x.deltaF], [lb.tdee, lb.f, 0], 'semaine allégée : pas de cyclage des lipides, dépense en prise de masse');
+  assert.strictEqual(L.NUTRI_GOALS.maintain, 'Maintien / Recomp');
   assert.deepStrictEqual(L.cleanGoal({ kcal: 2270, p: 176, c: 248, f: 64, bmr: 1780, tdee: 2670 }), { kcal: 2270, p: 176, c: 248, f: 64, bmr: 1780, tdee: 2670 }, 'métabolisme et dépense gardés avec les cibles');
 
   // Jour d'entraînement : séance commencée ce jour-là, ou jour prévu par le programme
@@ -904,6 +926,8 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.deepStrictEqual([pr.nutriGoal, pr.activity, pr.age], ['cut', '1.5', 30]);
   const bad = L.migrate({ v: 2, logs: {}, profile: { prenom: 'Test', nutriGoal: 'x', activity: 3, age: 7 } }, DEF).profile;
   assert.deepStrictEqual([bad.nutriGoal, bad.activity, bad.age], [undefined, undefined, undefined]);
+  for (const [v, exp] of [['matin', 'matin'], ['soir', 'soir'], ['nuit', undefined], [3, undefined], ['__proto__', undefined]])
+    assert.strictEqual(L.migrate({ v: 2, logs: {}, profile: { prenom: 'Test', trainTime: v } }, DEF).profile.trainTime, exp, `heure de séance ${v}`);
 }
 
 // Recherche par mots : pertinence, et résultats d'Open Food Facts (produits fictifs)
@@ -946,6 +970,18 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.deepStrictEqual(L.mealBudgets({}).matin, {}, 'sans cible : pas de budget');
   const own = { matin: 25, midi: 25, soir: 40, collation: 10 };
   assert.strictEqual(L.mealBudgets({ kcal: 2001 }, own).soir.kcal, 2001 - 500 - 500 - 200, 'le plus gros repas absorbe l\'arrondi');
+  // Répartition selon l'heure de la séance (choix de l'utilisateur, 13/12/2026)
+  const day = { kcal: 2671, p: 166, c: 351, f: 67 }, sum = (b, k) => Object.values(b).reduce((t, x) => t + x[k], 0);
+  for (const [ctx, mode] of [[{ isTraining: true, trainTime: 'matin' }, 'matin'], [{ isTraining: true, trainTime: 'midi' }, 'midi'], [{ isTraining: true, trainTime: 'soir' }, 'soir'], [{ isTraining: false, trainTime: 'matin' }, 'off'], [{ isTraining: true, light: true, trainTime: 'matin' }, 'off'], [{ isTraining: true, trainTime: 'nuit' }, 'off']]) {
+    const b = L.mealBudgets(day, null, ctx);
+    for (const k of ['kcal', 'p', 'c', 'f']) assert.strictEqual(sum(b, k), day[k], `${mode} : total exact (${k})`);
+    for (const m of Object.keys(b)) assert.ok(['kcal', 'p', 'c', 'f'].every(k => b[m][k] >= 0), `${mode} : jamais négatif`);
+    const most = Object.keys(b).reduce((a, m) => (b[m].c > b[a].c ? m : a));
+    assert.strictEqual(most, mode === 'off' ? 'soir' : mode, `${mode} : glucides surtout ${mode === 'off' ? 'au dîner' : 'autour de la séance'}`);
+  }
+  assert.deepStrictEqual(L.mealBudgets(day, own, { isTraining: true, trainTime: 'matin' }), L.mealBudgets(day, own), 'part réglée à la main : prioritaire');
+  assert.deepStrictEqual(L.mealBudgets(day, null, null), L.mealBudgets(day), 'sans contexte : part par défaut');
+  assert.deepStrictEqual(L.mealBudgets({ kcal: 2000 }, null, { isTraining: true, trainTime: 'soir' }).midi, { kcal: 700 }, 'sans les 3 macros : part par défaut');
   assert.deepStrictEqual(L.cleanMealSplit(own), own);
   assert.strictEqual(L.cleanMealSplit({ ...own, soir: 41 }), null, 'total différent de 100');
   assert.strictEqual(L.cleanMealSplit({ matin: 50, midi: 50 }), null);
