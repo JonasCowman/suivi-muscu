@@ -685,8 +685,12 @@ function nutriResults() {
   const past = empty && n.adding && !n.recipe ? pastMeals(db.foodLogs, n.day, n.adding) : [];
   let h = past.length ? `<h2>Reprendre un repas</h2>${past.map(x => `<button style="width:100%;min-height:44px;margin-top:6px;text-align:left" data-a="meal-copy" data-d="${x.date}">${MEALS[n.adding]} ${x.date === addDays(n.day, -1) ? 'de la veille' : 'du ' + esc(frDate(x.date))}<br><span class="mut">${x.entries.length} aliment${x.entries.length > 1 ? 's' : ''} · ${x.kcal} kcal</span></button>`).join('')}` : '';
   if (empty && list.length) h += '<h2>Récents</h2>';
-  h += list.map(f => item(f, `data-a="food-pick" data-id="${f.id}"`, f.recipe ? '<span class="tag c">Recette</span>' : db.foods[f.id] ? '<span class="tag ok">En mémoire</span>' : '<span class="tag">Ciqual</span>')).join('');
-  if (n.remote) h += n.remote.filter(f => !allFoods()[f.id]).map(f => item(f, `data-a="food-pick-off" data-id="${f.id}"`, '<span class="tag">Open Food Facts</span>')).join('');
+  // Filtre marque : puces tirées des résultats affichés (téléphone, Ciqual, Open Food Facts), sans nouvelle recherche
+  const remote = (n.remote || []).filter(f => !allFoods()[f.id]), brands = empty ? [] : brandsOf([...list, ...remote]);
+  const b = brands.find(x => normName(x) === normName(n.brand || '')) || null;
+  if (brands.length) h += `<div class="chips" role="group" aria-label="Filtrer par marque">${[null, ...brands].map(x => `<button style="min-height:44px"${x === b ? ' class="on" aria-pressed="true"' : ' aria-pressed="false"'} data-a="brand" data-b="${esc(x || '')}">${x ? esc(x) : 'Toutes'}</button>`).join('')}</div>`;
+  h += byBrand(list, b).map(f => item(f, `data-a="food-pick" data-id="${f.id}"`, f.recipe ? '<span class="tag c">Recette</span>' : db.foods[f.id] ? '<span class="tag ok">En mémoire</span>' : '<span class="tag">Ciqual</span>')).join('');
+  h += byBrand(remote, b).map(f => item(f, `data-a="food-pick-off" data-id="${f.id}"`, '<span class="tag">Open Food Facts</span>')).join('');
   if (n.searchMsg) h += `<div class="mut" role="status" style="margin-top:6px">${esc(n.searchMsg)}</div>`;
   if (n.seed && n.seed.name) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:6px" data-a="food-new">Créer « ${esc(n.seed.name)} » manuellement</button>`;
   else if (q && !list.length && !n.remote) h += `<div class="mut" style="margin-top:6px">Rien en mémoire. Touche « Rechercher » pour Open Food Facts, ou « + Aliment manuel ».</div>`;
@@ -802,7 +806,7 @@ function gramsChanged(v) {
 }
 const mealSelect = cur => `<span class="hselw"><select class="hsel" data-nm aria-label="Repas">${Object.entries(MEALS).map(([m, l]) => `<option value="${m}"${m === cur ? ' selected' : ''}>${l}</option>`).join('')}</select></span>`;
 
-function openFood(f) { if (searchAbort) { searchAbort.abort(); searchAbort = null; } Object.assign(ui.nutri, { rename: null, setSv: null, por: !!f.serving, grams: f.serving ? 1 : 100, food: f, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.grams; render(); }
+function openFood(f) { if (searchAbort) { searchAbort.abort(); searchAbort = null; } Object.assign(ui.nutri, { rename: null, setSv: null, por: !!f.serving, grams: f.serving ? 1 : 100, food: f, form: null, q: '', brand: null, msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.grams; render(); }
 
 // Code-barres : aliment du téléphone d'abord (hors ligne), sinon Open Food Facts (seul appel réseau de l'appli), gardé ensuite
 async function lookupBarcode(code) {
@@ -1503,7 +1507,7 @@ document.addEventListener('click', ev => {
     if (e) { const i = db.foodLogs[n.day].indexOf(e), x = { ...rescale(e, n.food, g), meal: t.dataset.meal }; if (n.por && n.food.serving) x.por = +n.grams; else delete x.por; db.foodLogs[n.day][i] = x; }
     Object.assign(n, { edit: null, food: null, meal: null }); save(); render();
   }
-  else if (a === 'meal-add') { stopScan(); Object.assign(ui.nutri, { adding: t.dataset.m, atab: 'search', quick: null, meal: null, food: null, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.quick; window.scrollTo(0, 0); render(); }
+  else if (a === 'meal-add') { stopScan(); Object.assign(ui.nutri, { adding: t.dataset.m, atab: 'search', quick: null, meal: null, food: null, form: null, q: '', brand: null, msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.quick; window.scrollTo(0, 0); render(); }
   else if (a === 'add-back') { stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null }); window.scrollTo(0, 0); render(); }
   else if (a === 'train-toggle') {
     const n = ui.nutri, d = db.daily[n.day] || (db.daily[n.day] = {}), m = dayMode(n.day);
@@ -1550,6 +1554,7 @@ document.addEventListener('click', ev => {
     if (f) { db.foods[f.id] = f; save(); openFood(f); }
   }
   else if (a === 'food-pick') openFood(allFoods()[t.dataset.id]);
+  else if (a === 'brand') { ui.nutri.brand = t.dataset.b || null; $('#nres').innerHTML = nutriResults(); [...document.querySelectorAll('[data-a=brand]')].find(x => x.dataset.b === t.dataset.b)?.focus(); }
   else if (a === 'food-new') { Object.assign(ui.nutri, { form: { ...(ui.nutri.seed || {}) }, msg: '', seed: null }); delete ui.err.food; render(); }
   else if (a === 'food-cancel') { ui.nutri.form = null; ui.nutri.msg = ''; render(); }
   else if (a === 'food-save') {
@@ -1774,7 +1779,7 @@ document.addEventListener('input', ev => {
     const r = ui.nutri.recipe, v = i.value.trim();
     if ('rn' in i.dataset) r.name = i.value; else r['rw' in i.dataset ? 'weight' : 'portions'] = v === '' ? undefined : +v;
     $('#rsum').innerHTML = recipeSummary();
-  } else if ('nq' in i.dataset) { Object.assign(ui.nutri, { q: i.value, remote: null, searchMsg: '', seed: null }); $('#nres').innerHTML = nutriResults(); }
+  } else if ('nq' in i.dataset) { Object.assign(ui.nutri, { q: i.value, brand: null, remote: null, searchMsg: '', seed: null }); $('#nres').innerHTML = nutriResults(); }
   else if ('ng' in i.dataset) gramsChanged(i.value);
   else if ('zl' in i.dataset) ui.zone.label = i.value;
   else if (i.dataset.s) draft('s')[i.dataset.s] = i.value;

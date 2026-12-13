@@ -697,6 +697,14 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.deepStrictEqual(L.BASE_FOODS.ciqual_17270, { id: 'ciqual_17270', name: "Huile d'olive vierge extra", kcal: 899, p: 0.3, c: 0, f: 99.9, su: 0, fi: 0, ag: 15.2, sel: 0 }, 'valeurs en plus lues dans la table');
   assert.strictEqual(L.searchFoods({ m9: { ...food, id: 'm9', name: 'Riz maison' }, ...L.BASE_FOODS }, 'riz')[0].id, 'm9', 'aliment du téléphone avant la table');
 
+  // Filtre marque (13/12/2026) : marques fréquentes d'abord, sans accents ni majuscules, puces seulement s'il y a de quoi trier
+  const bf = [{ name: 'a', brand: 'Danone' }, { name: 'b', brand: 'Carrefour' }, { name: 'c', brand: 'DANONE' }, { name: 'd' }];
+  assert.deepStrictEqual(L.brandsOf(bf), ['Danone', 'Carrefour'], 'Danone (2) avant Carrefour (1), DANONE = Danone');
+  assert.deepStrictEqual(L.brandsOf([bf[0], bf[2]]), [], 'une seule marque, rien à trier');
+  assert.deepStrictEqual(L.brandsOf([bf[0], bf[3]]), ['Danone'], 'une marque et un aliment sans marque');
+  assert.deepStrictEqual(L.byBrand(bf, 'danone').map(f => f.name), ['a', 'c']);
+  assert.strictEqual(L.byBrand(bf, null).length, 4, 'aucune marque choisie : tout');
+
   // Journal : total, repas, sous-totaux
   const e = (meal, kcal, p) => ({ id: 'e' + kcal, foodId: 'm1', name: 'Aliment test', grams: 100, meal, kcal, p, c: 1, f: 1 });
   const day = L.dayNutrition([e('matin', 300, 10.05), e('matin', 200, 5), e('soir', 450, 30)]);
