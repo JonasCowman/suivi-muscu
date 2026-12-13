@@ -27,7 +27,7 @@ function neutralProgram(sexe) { return generateProgram({ equipment: Object.keys(
 function baseProgram() { return db.program || (db.profile ? DEFAULT_PROGRAM : neutralProgram(ui.setup.sexe)); }
 const applyProgram = () => setProgram(baseProgram(), db.profile && db.profile.start);
 
-const ui = { tab: 'dash', sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] }, nutri: { day: today(), q: '', food: null, grams: '', meal: null, form: null, msg: '', remote: null, searchMsg: '', seed: null, mealView: null, adding: null, from: null, edit: null, lib: false, lq: '', recipe: null, recipePick: false } };
+const ui = { tab: 'dash', sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] }, nutri: { day: today(), q: '', food: null, grams: '', meal: null, form: null, msg: '', remote: null, searchMsg: '', seed: null, mealView: null, adding: null, edit: null, lib: false, lq: '', recipe: null, recipePick: false } };
 applyProgram();  // après ui : le programme neutre suit le sexe choisi au premier lancement
 const sex = () => (db.profile && db.profile.sexe) || 'h';
 const frDate = d => new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -1487,14 +1487,14 @@ document.addEventListener('click', ev => {
     }
     const meal = n.adding, list = db.foodLogs[n.day] || (db.foodLogs[n.day] = []);
     list.push({ id: 'e' + Date.now().toString(36), quick: true, meal, ...q });
-    Object.assign(n, { quick: null, adding: null, mealView: n.from === 'meal' ? meal : null }); save(); render(); window.scrollTo(0, 0);
+    Object.assign(n, { quick: null, adding: null, mealView: meal }); save(); render(); window.scrollTo(0, 0);
   }
   else if (a === 'meal-copy') {
     const n = ui.nutri, meal = n.adding, src = (db.foodLogs[t.dataset.d] || []).filter(e => e.meal === meal), stamp = Date.now().toString(36);
     if (!src.length) return;
     const list = db.foodLogs[n.day] || (db.foodLogs[n.day] = []);
     src.forEach((e, i) => list.push({ ...e, id: `e${stamp}${i}`, meal }));
-    Object.assign(n, { adding: null, mealView: n.from === 'meal' ? meal : null }); save(); render(); window.scrollTo(0, 0);
+    Object.assign(n, { adding: null, mealView: meal }); save(); render(); window.scrollTo(0, 0);
   }
   else if (a === 'entry-save') {
     const n = ui.nutri, g = qtyGrams(), e = (db.foodLogs[n.day] || []).find(x => x.id === n.edit.id);
@@ -1503,7 +1503,7 @@ document.addEventListener('click', ev => {
     if (e) { const i = db.foodLogs[n.day].indexOf(e), x = { ...rescale(e, n.food, g), meal: t.dataset.meal }; if (n.por && n.food.serving) x.por = +n.grams; else delete x.por; db.foodLogs[n.day][i] = x; }
     Object.assign(n, { edit: null, food: null, meal: null }); save(); render();
   }
-  else if (a === 'meal-add') { stopScan(); Object.assign(ui.nutri, { adding: t.dataset.m, atab: 'search', quick: null, meal: null, from: ui.nutri.mealView ? 'meal' : 'day', food: null, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.quick; window.scrollTo(0, 0); render(); }
+  else if (a === 'meal-add') { stopScan(); Object.assign(ui.nutri, { adding: t.dataset.m, atab: 'search', quick: null, meal: null, food: null, form: null, q: '', msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.quick; window.scrollTo(0, 0); render(); }
   else if (a === 'add-back') { stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null }); window.scrollTo(0, 0); render(); }
   else if (a === 'train-toggle') {
     const n = ui.nutri, d = db.daily[n.day] || (db.daily[n.day] = {}), m = dayMode(n.day);
@@ -1601,8 +1601,8 @@ document.addEventListener('click', ev => {
     if (ui.err.grams) return showErr('grams');
     const list = db.foodLogs[n.day] || (db.foodLogs[n.day] = []);
     list.push({ id: 'e' + Date.now().toString(36), foodId: n.food.id, name: n.food.name, grams: g, ...(n.por && n.food.serving ? { por: +n.grams } : {}), meal: t.dataset.meal, ...scaleMacros(n.food, g) });
-    // Retour d'où l'on vient : la journée ou le repas
-    Object.assign(n, { food: null, meal: null, adding: null, mealView: n.from === 'meal' ? t.dataset.meal : null }); save(); render(); window.scrollTo(0, 0);
+    // Toujours la page du repas : « + Ajouter » y est sous la main pour l'aliment suivant
+    Object.assign(n, { food: null, meal: null, adding: null, mealView: t.dataset.meal }); save(); render(); window.scrollTo(0, 0);
   }
   else if (a === 'entry-del') {
     const n = ui.nutri, list = db.foodLogs[n.day] || [], e = list.find(x => x.id === t.dataset.id);

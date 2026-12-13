@@ -838,6 +838,13 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   }
 }
 
+// Bug du 13/12/2026 : un ajout lancé par le « + » de la journée renvoyait à la journée au lieu du repas
+{
+  const app = require('fs').readFileSync(__dirname + '/app.js', 'utf8');
+  assert.ok(!app.includes("n.from === 'meal'"), 'après un ajout, toujours la page du repas');
+  assert.strictEqual((app.match(/adding: null, mealView: (meal|t\.dataset\.meal) \}/g) || []).length, 3, 'ajout, ajout rapide et reprise de repas ouvrent le repas');
+}
+
 // ---------- Cibles caloriques (chiffres choisis par l'utilisateur le 29/11/2026, profils fictifs) ----------
 {
   const h = { sexe: 'h', poids: 80, taille: 180, age: 30, activity: '1.5' };
