@@ -895,7 +895,7 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   // Moteur du 13/12/2026 (choix de l'utilisateur, pas de source) : profil fictif de référence, 4 séances
   const ref = { sexe: 'h', poids: 83, taille: 183, age: 36, activity: '1.35' }, mac = x => [x.kcal, x.p, x.c, x.f];
   const expRef = { maintain: [[2428, 166, 272, 75], [2671, 166, 351, 67], [2104, 166, 166, 86]], cut: [[2028, 183, 176, 66], [2256, 183, 249, 59], [1724, 183, 78, 76]],
-    // Prise de masse : lipides 74 / 95 (hausse du jour OFF plafonnée à 15 % de 83 = 12,45 g), et non 73 / 96 du texte d'origine
+    // Prise de masse : lipides 74 / 95 (hausse du jour OFF plafonnée à 15 % de 83 = 12,45 g), et non 73 / 96 du texte d'origine (confirmé par l'utilisateur le 13/12/2026)
     bulk: [[2678, 166, 317, 83], [2979, 166, 413, 74], [2276, 166, 190, 95]] };
   for (const [goal, [b, on1, off1]] of Object.entries(expRef)) {
     const x = L.calcBaseNutrition({ ...ref, goal, sessions: 4 });
