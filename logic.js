@@ -887,13 +887,15 @@ const r1 = v => Math.round(v * 10) / 10;
 const num = v => (typeof v === 'string' && v.trim() !== '' ? Number(v.replace(',', '.')) : v);
 const inRange = (v, a, b) => typeof v === 'number' && Number.isFinite(v) && v >= a && v <= b;
 
-// Aliment, valeurs pour 100 g : { id, name, brand?, kcal, p, c, f, serving? }. null s'il est incomplet ou hors bornes.
+// Aliment, valeurs pour 100 g : { id, name, brand?, kcal, p, c, f, serving?, liq? }. null s'il est incomplet ou hors bornes.
+// liq : liquide (13/12/2026), valeurs pour 100 ml et quantités (grams, serving) en ml, sans conversion
 function cleanFood(f, id = f && f.id) {
   if (!isObj(f) || !isId(id) || !isText(f.name)) return null;
   const v = { kcal: num(f.kcal), p: num(f.p), c: num(f.c), f: num(f.f) };
   if (!inRange(v.kcal, 0, 1000) || !['p', 'c', 'f'].every(k => inRange(v[k], 0, 100))) return null;
   const out = { id, name: f.name.trim().slice(0, 80), kcal: Math.round(v.kcal), p: r1(v.p), c: r1(v.c), f: r1(v.f) };
   if (isText(f.brand)) out.brand = f.brand.trim().slice(0, 80);
+  if (f.liq === true && !f.recipe) out.liq = true;
   const sv = num(f.serving);
   if (inRange(sv, 1, 2000)) out.serving = Math.round(sv);
   for (const k of EXTRA) { const v = num(f[k]); if (inRange(v, 0, 100)) out[k] = r1(v); }
@@ -909,7 +911,7 @@ const cleanExtra = (e, max) => Object.fromEntries(EXTRA.filter(k => inRange(e[k]
 function cleanRecipe(r) {
   if (!isObj(r) || !Array.isArray(r.items) || !r.items.length || r.items.length > 50) return null;
   const items = r.items.filter(i => isObj(i) && isId(i.foodId) && isText(i.name) && inRange(i.grams, 1, 5000) && ['kcal', 'p', 'c', 'f'].every(k => inRange(i[k], 0, 50000)))
-    .map(i => ({ foodId: i.foodId, name: i.name.trim().slice(0, 80), grams: i.grams, kcal: i.kcal, p: i.p, c: i.c, f: i.f, ...cleanExtra(i, 50000) }));
+    .map(i => ({ foodId: i.foodId, name: i.name.trim().slice(0, 80), grams: i.grams, ...(i.liq === true ? { liq: true } : {}), kcal: i.kcal, p: i.p, c: i.c, f: i.f, ...cleanExtra(i, 50000) }));
   if (!items.length) return null;
   const out = { items };
   if (inRange(r.weight, 1, 20000)) out.weight = r.weight;
@@ -918,6 +920,7 @@ function cleanRecipe(r) {
 }
 
 // Aliment tiré d'une recette : valeurs pour 100 g du plat (poids cuit, sinon somme des ingrédients), portion = poids / portions.
+// Ingrédient liquide : 1 ml compté comme 1 g dans la somme (choix de l'utilisateur, 13/12/2026)
 // null si le nom manque ou si les valeurs sortent des bornes d'un aliment
 function recipeFood(id, name, recipe) {
   const rc = cleanRecipe(recipe);
@@ -999,7 +1002,7 @@ const cleanFoods = foods => {
 
 // kcal et macros pour un grammage : kcal à l'entier, macros à 0,1 g. Valeurs en plus connues : à 0,01 g
 function scaleMacros(food, grams) {
-  const k = grams / 100, out = { kcal: Math.round(food.kcal * k), p: r1(food.p * k), c: r1(food.c * k), f: r1(food.f * k) };
+  const k = grams / 100, out = { kcal: Math.round(food.kcal * k), p: r1(food.p * k), c: r1(food.c * k), f: r1(food.f * k), ...(food.liq ? { liq: true } : {}) };
   for (const x of EXTRA) if (typeof food[x] === 'number') out[x] = Math.round(food[x] * k * 100) / 100;
   return out;
 }
@@ -1007,7 +1010,7 @@ function scaleMacros(food, grams) {
 // Entrée ou ingrédient recalculé : les anciennes valeurs en plus sont retirées avant, pour ne pas garder une valeur que l'aliment n'a plus
 function rescale(e, food, grams) {
   const out = { ...e };
-  for (const k of EXTRA) delete out[k];
+  for (const k of [...EXTRA, 'liq']) delete out[k];
   return { ...out, grams, ...scaleMacros(food, grams) };
 }
 
@@ -1024,7 +1027,7 @@ function cleanFoodLogs(logs) {
     if (!isDate(d) || !Array.isArray(list)) continue;
     const quick = e => { const q = isObj(e) && e.quick === true && isId(e.id) && Object.hasOwn(MEALS, e.meal) ? cleanQuick(e) : null; return q && { id: e.id, quick: true, meal: e.meal, ...q }; };
     const ok = list.map(e => (isObj(e) && e.quick === true ? quick(e) : e)).filter(e => e && (e.quick || (isObj(e) && isId(e.id) && isId(e.foodId) && isText(e.name) && Object.hasOwn(MEALS, e.meal) && inRange(e.grams, 1, 5000) && ['kcal', 'p', 'c', 'f'].every(k => inRange(e[k], 0, 50000)))))
-      .map(e => e.quick ? e : ({ id: e.id, foodId: e.foodId, name: e.name.trim().slice(0, 80), grams: e.grams, ...(inRange(e.por, 0.01, 5000) ? { por: e.por } : {}), meal: e.meal, kcal: e.kcal, p: e.p, c: e.c, f: e.f, ...cleanExtra(e, 50000) }));
+      .map(e => e.quick ? e : ({ id: e.id, foodId: e.foodId, name: e.name.trim().slice(0, 80), grams: e.grams, ...(inRange(e.por, 0.01, 5000) ? { por: e.por } : {}), ...(e.liq === true ? { liq: true } : {}), meal: e.meal, kcal: e.kcal, p: e.p, c: e.c, f: e.f, ...cleanExtra(e, 50000) }));
     if (ok.length) out[d] = ok;
   }
   return out;
@@ -1053,7 +1056,7 @@ function cleanGoal(g) {
 // Aliment d'une entrée du journal, pour la modifier : l'aliment connu, sinon ses valeurs pour 100 g déduites de l'entrée
 function entryFood(entry, foods) {
   if (foods[entry.foodId]) return foods[entry.foodId];
-  const k = 100 / entry.grams, out = { id: entry.foodId, name: entry.name, kcal: entry.kcal * k, p: entry.p * k, c: entry.c * k, f: entry.f * k };
+  const k = 100 / entry.grams, out = { id: entry.foodId, name: entry.name, kcal: entry.kcal * k, p: entry.p * k, c: entry.c * k, f: entry.f * k, ...(entry.liq ? { liq: true } : {}) };
   for (const x of EXTRA) if (typeof entry[x] === 'number') out[x] = entry[x] * k;
   return out;
 }
@@ -1103,7 +1106,9 @@ function parseOffProduct(code, json) {
   const brand = (Array.isArray(pr.brands) ? pr.brands[0] : typeof pr.brands === 'string' ? pr.brands.split(',')[0] : '');
   // Sel absent : sodium x 2,5 (règlement UE 1169/2011, annexe I)
   const na = get('sodium_100g'), sel = get('salt_100g') ?? (na !== undefined ? na * 2.5 : undefined);
-  return cleanFood({ name, brand: typeof brand === 'string' ? brand.replace(/^[a-z]{2}:/, '') : undefined, kcal, p: get('proteins_100g'), c: get('carbohydrates_100g'), f: get('fat_100g'), su: get('sugars_100g'), fi: get('fiber_100g'), ag: get('saturated-fat_100g'), sel, serving: pr.serving_quantity }, String(code));
+  // Liquide : quantité du produit en ml (Open Food Facts range alors les valeurs de l'étiquette, pour 100 ml, dans les champs _100g)
+  const liq = pr.product_quantity_unit === 'ml' || (!pr.product_quantity_unit && typeof pr.quantity === 'string' && /\d\s*(ml|cl|l)\b/i.test(pr.quantity));
+  return cleanFood({ name, brand: typeof brand === 'string' ? brand.replace(/^[a-z]{2}:/, '') : undefined, liq, kcal, p: get('proteins_100g'), c: get('carbohydrates_100g'), f: get('fat_100g'), su: get('sugars_100g'), fi: get('fiber_100g'), ag: get('saturated-fat_100g'), sel, serving: pr.serving_quantity }, String(code));
 }
 
 // Cibles caloriques (choix de l'utilisateur, 29/11/2026, sauf Mifflin-St Jeor, formule publiée en 1990)

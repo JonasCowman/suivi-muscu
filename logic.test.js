@@ -790,8 +790,28 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.strictEqual(L.parseOffProduct('1', 'pas un objet'), null);
   assert.strictEqual(L.parseOffProduct('3000000000001', off({ 'energy-kcal_100g': 50, proteins_100g: 1, carbohydrates_100g: 1, fat_100g: 1 }, { product_name: '' })).name, 'Produit 3000000000001', 'sans nom : code affiché');
 
+  // Liquides (choix de l'utilisateur, 13/12/2026) : valeurs pour 100 ml, quantités en ml, jamais converties
+  const lq = { ...food, id: 'm2', name: 'Boisson fictive', kcal: 42, p: 0, c: 10.6, f: 0, liq: true };
+  assert.strictEqual(L.cleanFood(lq).liq, true, 'liquide gardé');
+  assert.strictEqual('liq' in L.cleanFood({ ...lq, liq: 'oui' }), false, 'seul true compte');
+  assert.deepStrictEqual(L.scaleMacros(lq, 330), { kcal: 139, p: 0, c: 35, f: 0, liq: true }, '330 ml : valeurs pour 100 ml × 3,3, sans conversion');
+  assert.strictEqual(L.parseOffProduct('3000000000002', off({ 'energy-kcal_100g': 42, proteins_100g: 0, carbohydrates_100g: 10.6, fat_100g: 0 }, { product_quantity_unit: 'ml' })).liq, true, 'quantité en ml : liquide');
+  assert.strictEqual(L.parseOffProduct('3000000000002', off({ 'energy-kcal_100g': 42, proteins_100g: 0, carbohydrates_100g: 10.6, fat_100g: 0 }, { quantity: '33 cl' })).liq, true, 'sans unité, « 33 cl » : liquide');
+  assert.strictEqual('liq' in L.parseOffProduct('3000000000002', off({ 'energy-kcal_100g': 42, proteins_100g: 0, carbohydrates_100g: 10.6, fat_100g: 0 }, { product_quantity_unit: 'g', quantity: '1 l' })), false, 'unité g : solide');
+  const lqe = { id: 'e1', foodId: 'm2', name: 'Boisson fictive', grams: 250, meal: 'matin', ...L.scaleMacros(lq, 250) };
+  assert.strictEqual(L.cleanFoodLogs({ '2026-12-13': [lqe] })['2026-12-13'][0].liq, true, 'entrée liquide relue');
+  const fixed = L.correctFood({ m2: { ...lq, liq: undefined } }, { '2026-12-13': [{ ...lqe, liq: undefined }] }, L.cleanFood(lq));
+  assert.strictEqual(fixed.foodLogs['2026-12-13'][0].liq, true, 'boisson corrigée en liquide : ses entrées passent en ml');
+  assert.strictEqual('liq' in L.rescale(lqe, food, 250), false, 'aliment redevenu solide : plus de ml');
+  assert.strictEqual(L.entryFood(lqe, {}).liq, true, 'aliment supprimé : reste liquide');
+  // Recette : 200 ml comptés comme 200 g dans le poids du plat (choix de l'utilisateur)
+  const rl = L.recipeFood('r1', 'Porridge', { items: [{ foodId: 'm2', name: 'Boisson fictive', grams: 200, ...L.scaleMacros(lq, 200) }, { foodId: 'm1', name: 'Aliment test', grams: 50, ...L.scaleMacros(food, 50) }] });
+  assert.strictEqual(rl.recipe.items[0].liq, true, 'ingrédient liquide gardé');
+  assert.strictEqual(rl.kcal, Math.round((84 + 175) * 100 / 250), 'poids = 200 ml + 50 g = 250 g');
+  assert.strictEqual('liq' in rl, false, 'une recette reste en grammes');
+
   // Recherche sans accents, par marque ou par code
-  const foods = { m1: { ...food, name: 'Crème dessert', brand: 'Marque' }, '3000000000001': { ...food, id: '3000000000001', name: 'Autre' } };
+  const foods ={ m1: { ...food, name: 'Crème dessert', brand: 'Marque' }, '3000000000001': { ...food, id: '3000000000001', name: 'Autre' } };
   assert.deepStrictEqual(L.searchFoods(foods, 'creme').map(f => f.id), ['m1']);
   assert.deepStrictEqual(L.searchFoods(foods, 'MARQUE').map(f => f.id), ['m1']);
   assert.deepStrictEqual(L.searchFoods(foods, '3000000000001').map(f => f.id), ['3000000000001']);
