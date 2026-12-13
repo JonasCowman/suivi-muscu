@@ -853,9 +853,9 @@ function cleanMealSplit(s) {
 const TRAIN_TIMES = { matin: 'Matin', midi: 'Midi', soir: 'Soir' };
 const MACRO_SPLITS = {
   off: { p: { matin: 25, midi: 30, collation: 17, soir: 28 }, c: { matin: 15, midi: 25, collation: 10, soir: 50 }, f: { matin: 35, midi: 30, collation: 20, soir: 15 } },
-  matin: { p: { matin: 28, midi: 28, collation: 16, soir: 28 }, c: { matin: 35, midi: 25, collation: 25, soir: 15 }, f: { matin: 15, midi: 35, collation: 5, soir: 45 } },
+  matin: { p: { matin: 28, midi: 28, collation: 16, soir: 28 }, c: { matin: 30, midi: 30, collation: 20, soir: 20 }, f: { matin: 15, midi: 35, collation: 10, soir: 40 } },
   midi: { p: { matin: 25, midi: 32, collation: 16, soir: 27 }, c: { matin: 30, midi: 35, collation: 15, soir: 20 }, f: { matin: 15, midi: 20, collation: 25, soir: 40 } },
-  soir: { p: { matin: 25, midi: 28, collation: 17, soir: 30 }, c: { matin: 20, midi: 22, collation: 25, soir: 33 }, f: { matin: 30, midi: 35, collation: 5, soir: 30 } },
+  soir: { p: { matin: 25, midi: 28, collation: 17, soir: 30 }, c: { matin: 20, midi: 22, collation: 25, soir: 33 }, f: { matin: 30, midi: 30, collation: 10, soir: 30 } },
 };
 
 // Partage une valeur entre les repas selon une part en % ; le repas à la plus grosse part absorbe l'arrondi (total exact)
@@ -1133,9 +1133,11 @@ function isTrainingDay(date, logs, sessions) {
 }
 
 // Plancher d'un jour (choix de l'utilisateur, 06/12/2026) : protéines + lipides + 50 g de glucides ;
-// en sèche, aussi 1,1 x métabolisme de base en moyenne de la semaine, 0,95 x pour un jour de repos seul (13/12/2026)
-function dayFloor({ bmr, p, f }, goal, weekly = false) {
+// en sèche, aussi 1,1 x métabolisme de base en moyenne de la semaine, 0,95 x pour un jour de repos seul ;
+// en prise de masse, un jour de repos jamais sous la dépense du jour (13/12/2026)
+function dayFloor({ bmr, tdee, p, f }, goal, weekly = false) {
   const mac = p > 0 && f > 0 ? p * 4 + f * 9 + 50 * 4 : 0;
+  if (goal === 'bulk' && !weekly && tdee > 0) return Math.max(tdee, mac);
   return goal === 'cut' && bmr > 0 ? Math.max((weekly ? 1.1 : 0.95) * bmr, mac) : mac;
 }
 
@@ -1161,7 +1163,7 @@ function dailyTargets(base, { isTraining, goal, sessions, light }) {
     const upF = Math.min(maxDownF * sessions / rest, base.f * FAT_CYCLE.up);
     fOn = base.f - upF * rest / sessions; fOff = base.f + upF;
   }
-  const floorOff = dayFloor({ bmr: base.bmr, p: base.p, f: fOff }, goal, false);
+  const floorOff = dayFloor({ bmr: base.bmr, tdee: base.tdee, p: base.p, f: fOff }, goal, false);
   const down = Math.min(sessions * k * on / rest, Math.max(0, k - floorOff), k * 0.15);
   return isTraining ? day(k + down * rest / sessions, fOn) : day(k - down, fOff);
 }

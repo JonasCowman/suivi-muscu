@@ -896,7 +896,8 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   const ref = { sexe: 'h', poids: 83, taille: 183, age: 36, activity: '1.35' }, mac = x => [x.kcal, x.p, x.c, x.f];
   const expRef = { maintain: [[2428, 166, 272, 75], [2671, 166, 351, 67], [2104, 166, 166, 86]], cut: [[2028, 183, 176, 66], [2256, 183, 249, 59], [1724, 183, 78, 76]],
     // Prise de masse : lipides 74 / 95 (hausse du jour OFF plafonnée à 15 % de 83 = 12,45 g), et non 73 / 96 du texte d'origine (confirmé par l'utilisateur le 13/12/2026)
-    bulk: [[2678, 166, 317, 83], [2979, 166, 413, 74], [2276, 166, 190, 95]] };
+    // jour OFF au plancher de la dépense (2428), hausse du jour ON recalculée : 250 x 3 / 4 (13/12/2026)
+    bulk: [[2678, 166, 317, 83], [2866, 166, 384, 74], [2428, 166, 228, 95]] };
   for (const [goal, [b, on1, off1]] of Object.entries(expRef)) {
     const x = L.calcBaseNutrition({ ...ref, goal, sessions: 4 });
     assert.deepStrictEqual([mac(x), ...cyc(x, 4, goal).map(mac)], [b, on1, off1], `profil de référence, ${goal}`);
@@ -909,6 +910,10 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.ok(td(2) < td(4) && td(6) > td(4), 'dépense selon le nombre de séances');
   assert.strictEqual(td(4), L.calcBaseNutrition({ ...ref, goal: 'maintain' }).tdee, '4 séances par défaut');
   assert.strictEqual(td(9), td(4), 'nombre de séances invalide : 4');
+  for (const p of [ref, h, { sexe: 'f', poids: 52, taille: 160, age: 28, activity: '1.35' }]) for (const n of [1, 2, 3, 4, 5, 6]) {
+    const x = L.calcBaseNutrition({ ...p, goal: 'bulk', sessions: n });
+    assert.ok(cyc(x, n, 'bulk')[1].kcal >= x.tdee, `prise de masse, ${n} séances : jour de repos jamais sous la dépense`);
+  }
   const lb = L.calcBaseNutrition({ ...ref, goal: 'bulk' });
   for (const x of cyc(lb, 4, 'bulk', true)) assert.deepStrictEqual([x.kcal, x.f, x.deltaF], [lb.tdee, lb.f, 0], 'semaine allégée : pas de cyclage des lipides, dépense en prise de masse');
   assert.strictEqual(L.NUTRI_GOALS.maintain, 'Maintien / Recomp');
@@ -979,6 +984,8 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
     const most = Object.keys(b).reduce((a, m) => (b[m].c > b[a].c ? m : a));
     assert.strictEqual(most, mode === 'off' ? 'soir' : mode, `${mode} : glucides surtout ${mode === 'off' ? 'au dîner' : 'autour de la séance'}`);
   }
+  for (const t of ['matin', 'soir']) assert.strictEqual(L.mealBudgets(day, null, { isTraining: true, trainTime: t }).collation.f, 7, `séance ${t} : collation à 10 % des lipides (67 g)`);
+  assert.deepStrictEqual(L.mealBudgets(day, null, { isTraining: true, trainTime: 'matin' }).midi.c, 105, 'séance du matin : glucides lissés, 30 % au déjeuner');
   assert.deepStrictEqual(L.mealBudgets(day, own, { isTraining: true, trainTime: 'matin' }), L.mealBudgets(day, own), 'part réglée à la main : prioritaire');
   assert.deepStrictEqual(L.mealBudgets(day, null, null), L.mealBudgets(day), 'sans contexte : part par défaut');
   assert.deepStrictEqual(L.mealBudgets({ kcal: 2000 }, null, { isTraining: true, trainTime: 'soir' }).midi, { kcal: 700 }, 'sans les 3 macros : part par défaut');
