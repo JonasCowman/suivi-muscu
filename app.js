@@ -19,13 +19,15 @@ if (raw) {
   // Données présentes mais illisibles : gardées de côté, jamais écrasées par un nouveau profil ou une restauration
   if (d) db = d; else if (!localStorage.getItem(KEY + '-secours')) localStorage.setItem(KEY + '-secours', raw);
 }
-// Mémoire du téléphone pleine : les photos des aliments partent, jamais les séances ni le journal
+// Mémoire du téléphone pleine : les photos des aliments partent, jamais les séances ni le journal.
+// imgUrl (vignette distante d'un résultat) n'est jamais écrit
+const stored = () => JSON.stringify(db, (k, v) => (k === 'imgUrl' ? undefined : v));
 const save = () => {
-  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {
+  try { localStorage.setItem(KEY, stored()); } catch (e) {
     const foods = Object.values(db.foods || {});
     if (!foods.some(f => f.img)) throw e;
     foods.forEach(f => { delete f.img; });
-    localStorage.setItem(KEY, JSON.stringify(db));
+    localStorage.setItem(KEY, stored());
     alert('Mémoire du téléphone pleine : photos des aliments retirées. Tes données sont gardées.');
   }
 };
@@ -515,7 +517,7 @@ const hbar = (v, goal, col = 'var(--acc)') => `<div class="hbar"><div style="wid
 // Unité d'un aliment, d'une entrée ou d'un ingrédient : ml si liquide (13/12/2026), sinon g
 const unitOf = x => x && x.liq ? 'ml' : 'g';
 // Photo d'un aliment : copie gardée, sinon vignette Open Food Facts des résultats (adresse déjà contrôlée par offImgUrl)
-const pic = (f, px) => { const src = f.img || f.imgUrl; return src ? `<img src="${esc(src)}" alt="" width="${px}" height="${px}" loading="lazy" style="float:right;object-fit:contain;border-radius:6px;background:#fff;margin-left:8px">` : ''; };
+const pic = (f, px) => { const src = f.img || f.imgUrl; return src ? `<img src="${esc(src)}" alt="" width="${px}" height="${px}" loading="lazy" onerror="this.remove()" style="float:right;object-fit:contain;border-radius:6px;background:#fff;margin-left:8px">` : ''; };
 const qtyText = e => `${e.por ? `${fmt(e.por)} portion${e.por > 1 ? 's' : ''} · ` : ''}${fmt(e.grams)} ${unitOf(e)}`;
 const entryRow = e => `<div class="row" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><button class="ghost" style="flex:1;text-align:left;border:none;padding:6px 0;min-height:44px" data-a="entry-edit" data-id="${e.id}" aria-label="Modifier ${esc(e.name)}, ${e.quick ? 'ajout rapide' : qtyText(e)}"><span style="display:block">${esc(e.name)}${e.quick ? ' <span class="tag">rapide</span>' : ''}</span><span class="mut" style="display:block">${e.quick ? '' : qtyText(e) + ' · '}${e.kcal} kcal · ${macroLine(e)} ›</span></button><button class="ghost" style="min-width:44px;min-height:44px" data-a="entry-del" data-id="${e.id}" aria-label="Retirer ${esc(e.name)}">×</button></div>`;
 
@@ -592,7 +594,7 @@ function viewPaste() {
 }
 function viewShareIn() {
   const f = ui.nutri.shareIn, same = Object.values(db.foods).some(x => x.name.toLowerCase() === f.name.toLowerCase());
-  let h = `<h1>${f.recipe ? 'Recette reçue' : 'Aliment reçu'}</h1><div class="card"><div class="disp">${esc(f.name)}</div>${f.brand ? `<div class="mut">${esc(f.brand)}</div>` : ''}<div style="margin-top:6px">${f.kcal} kcal / 100 g · ${macroLine(f)}</div>`;
+  let h = `<h1>${f.recipe ? 'Recette reçue' : 'Aliment reçu'}</h1><div class="card"><div class="disp">${esc(f.name)}</div>${f.brand ? `<div class="mut">${esc(f.brand)}</div>` : ''}<div style="margin-top:6px">${f.kcal} kcal / 100 ${unitOf(f)} · ${macroLine(f)}</div>`;
   if (f.serving) h += `<div class="mut">Portion : ${f.serving} ${unitOf(f)}</div>`;
   if (f.recipe) h += `<div class="mut" style="margin-top:10px">Ingrédients${f.recipe.portions ? ` · ${f.recipe.portions} portion${f.recipe.portions > 1 ? 's' : ''}` : ''}</div><ul style="margin:4px 0 0;padding-left:20px">${f.recipe.items.map(i => `<li>${esc(i.name)} · ${fmt(i.grams)} ${unitOf(i)}</li>`).join('')}</ul>`;
   if (same) h += `<div class="mut" style="margin-top:10px">Tu as déjà un aliment de ce nom : celui-ci sera ajouté à côté, sans le remplacer.</div>`;
@@ -826,16 +828,16 @@ function openFood(f) { if (searchAbort) { searchAbort.abort(); searchAbort = nul
 // Photo choisie : petite copie (vignette 100 px, 14 Ko au plus) gardée avec l'aliment, pour l'afficher hors ligne.
 // Échec (hors ligne, trop grosse, refus du serveur) : l'aliment reste sans photo, l'ajout n'attend jamais
 async function keepPhoto(f) {
+  // imgUrl gardé pendant le téléchargement : la fiche affiche la vignette si elle est redessinée entre-temps
   const url = f.imgUrl;
-  delete f.imgUrl;
-  if (!url || f.img) return;
+  if (!url || f.img) { delete f.imgUrl; return; }
   const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4000);
   try {
     const r = await fetch(url, { signal: ctl.signal }), b = r.ok ? await r.blob() : null;
     if (!b || b.size > 14000) return;
     const d = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = ko; fr.readAsDataURL(b); });
     if (isImg(d) && db.foods[f.id]) { db.foods[f.id].img = d; save(); }
-  } catch {} finally { clearTimeout(timer); }
+  } catch {} finally { clearTimeout(timer); delete f.imgUrl; }
 }
 
 async function lookupBarcode(code) {
