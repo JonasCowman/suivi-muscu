@@ -887,7 +887,14 @@ const r1 = v => Math.round(v * 10) / 10;
 const num = v => (typeof v === 'string' && v.trim() !== '' ? Number(v.replace(',', '.')) : v);
 const inRange = (v, a, b) => typeof v === 'number' && Number.isFinite(v) && v >= a && v <= b;
 
-// Aliment, valeurs pour 100 g : { id, name, brand?, kcal, p, c, f, serving?, liq? }. null s'il est incomplet ou hors bornes.
+// Photo d'un produit Open Food Facts (choix de l'utilisateur, 13/12/2026) : petite copie gardée sur le téléphone (data:image, 20 000 caractères au plus),
+// jamais une adresse internet (une sauvegarde ou un partage ne doit rien faire charger)
+const IMG_MAX = 20000;
+const isImg = v => typeof v === 'string' && v.length <= IMG_MAX && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/]+=*$/.test(v);
+// Vignette proposée par Open Food Facts (100 px) : https sur images.openfoodfacts.org seulement, sinon rien
+const offImgUrl = u => typeof u === 'string' && /^https:\/\/images\.openfoodfacts\.org\/[\w/.-]+\.(jpg|jpeg|png|webp)$/.test(u) ? u : null;
+
+// Aliment, valeurs pour 100 g : { id, name, brand?, kcal, p, c, f, serving?, liq?, img? }. null s'il est incomplet ou hors bornes.
 // liq : liquide (13/12/2026), valeurs pour 100 ml et quantités (grams, serving) en ml, sans conversion
 function cleanFood(f, id = f && f.id) {
   if (!isObj(f) || !isId(id) || !isText(f.name)) return null;
@@ -896,6 +903,7 @@ function cleanFood(f, id = f && f.id) {
   const out = { id, name: f.name.trim().slice(0, 80), kcal: Math.round(v.kcal), p: r1(v.p), c: r1(v.c), f: r1(v.f) };
   if (isText(f.brand)) out.brand = f.brand.trim().slice(0, 80);
   if (f.liq === true && !f.recipe) out.liq = true;
+  if (isImg(f.img) && !f.recipe) out.img = f.img;
   const sv = num(f.serving);
   if (inRange(sv, 1, 2000)) out.serving = Math.round(sv);
   for (const k of EXTRA) { const v = num(f[k]); if (inRange(v, 0, 100)) out[k] = r1(v); }
@@ -972,7 +980,7 @@ function portionGrams(serving, count) {
 // Définir la portion d'un aliment sans portion : aliment du téléphone mis à jour ; aliment Ciqual copié dans foods (newId), comme le renommage.
 // Partage d'un aliment ou d'une recette sans serveur : JSON en base64url, mis dans un lien (#partage=…) ou collé tel quel
 function shareCode(food) {
-  const { id, ...f } = food, bytes = new TextEncoder().encode(JSON.stringify({ v: 1, f }));
+  const { id, img, ...f } = food, bytes = new TextEncoder().encode(JSON.stringify({ v: 1, f }));
   let s = ''; bytes.forEach(b => { s += String.fromCharCode(b); });
   return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 }
@@ -983,7 +991,7 @@ function readShare(text, id) {
   try {
     const b = atob(m[1].replace(/-/g, '+').replace(/_/g, '/')), o = JSON.parse(new TextDecoder().decode(Uint8Array.from(b, c => c.charCodeAt(0))));
     if (!isObj(o) || o.v !== 1 || !isObj(o.f)) return null;
-    return o.f.recipe ? recipeFood(id, o.f.name, o.f.recipe) : cleanFood({ ...o.f, recipe: undefined }, id);
+    return o.f.recipe ? recipeFood(id, o.f.name, o.f.recipe) : cleanFood({ ...o.f, recipe: undefined, img: undefined }, id);
   } catch { return null; }
 }
 
@@ -1108,7 +1116,10 @@ function parseOffProduct(code, json) {
   const na = get('sodium_100g'), sel = get('salt_100g') ?? (na !== undefined ? na * 2.5 : undefined);
   // Liquide : quantité du produit en ml (Open Food Facts range alors les valeurs de l'étiquette, pour 100 ml, dans les champs _100g)
   const liq = pr.product_quantity_unit === 'ml' || (!pr.product_quantity_unit && typeof pr.quantity === 'string' && /\d\s*(ml|cl|l)\b/i.test(pr.quantity));
-  return cleanFood({ name, brand: typeof brand === 'string' ? brand.replace(/^[a-z]{2}:/, '') : undefined, liq, kcal, p: get('proteins_100g'), c: get('carbohydrates_100g'), f: get('fat_100g'), su: get('sugars_100g'), fi: get('fiber_100g'), ag: get('saturated-fat_100g'), sel, serving: pr.serving_quantity }, String(code));
+  const food = cleanFood({ name, brand: typeof brand === 'string' ? brand.replace(/^[a-z]{2}:/, '') : undefined, liq, kcal, p: get('proteins_100g'), c: get('carbohydrates_100g'), f: get('fat_100g'), su: get('sugars_100g'), fi: get('fiber_100g'), ag: get('saturated-fat_100g'), sel, serving: pr.serving_quantity }, String(code)), url = offImgUrl(pr.image_front_thumb_url);
+  // imgUrl : vignette à afficher dans les résultats ; jamais gardée (cleanFood l'ignore), seule la copie img l'est
+  if (food && url) food.imgUrl = url;
+  return food;
 }
 
 // Cibles caloriques (choix de l'utilisateur, 29/11/2026, sauf Mifflin-St Jeor, formule publiée en 1990)
@@ -1263,4 +1274,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

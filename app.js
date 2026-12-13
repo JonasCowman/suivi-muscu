@@ -19,7 +19,16 @@ if (raw) {
   // Données présentes mais illisibles : gardées de côté, jamais écrasées par un nouveau profil ou une restauration
   if (d) db = d; else if (!localStorage.getItem(KEY + '-secours')) localStorage.setItem(KEY + '-secours', raw);
 }
-const save = () => localStorage.setItem(KEY, JSON.stringify(db));
+// Mémoire du téléphone pleine : les photos des aliments partent, jamais les séances ni le journal
+const save = () => {
+  try { localStorage.setItem(KEY, JSON.stringify(db)); } catch (e) {
+    const foods = Object.values(db.foods || {});
+    if (!foods.some(f => f.img)) throw e;
+    foods.forEach(f => { delete f.img; });
+    localStorage.setItem(KEY, JSON.stringify(db));
+    alert('Mémoire du téléphone pleine : photos des aliments retirées. Tes données sont gardées.');
+  }
+};
 if (raw && db.program && !JSON.parse(raw).program) save(); // programme figé par migrate() : enregistré avant toute mise à jour de l'appli
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 // Sans profil : programme neutre du générateur. DEFAULT_PROGRAM (31 semaines) ne sert qu'aux profils existants, voir migrate()
@@ -505,6 +514,8 @@ const mealIcon = (m, size = 52) => `<img class="mimg" src="img/repas-${m}.webp" 
 const hbar = (v, goal, col = 'var(--acc)') => `<div class="hbar"><div style="width:${goal ? Math.min(100, Math.round(v / goal * 100)) : 0}%;background:${col}"></div></div>`;
 // Unité d'un aliment, d'une entrée ou d'un ingrédient : ml si liquide (13/12/2026), sinon g
 const unitOf = x => x && x.liq ? 'ml' : 'g';
+// Photo d'un aliment : copie gardée, sinon vignette Open Food Facts des résultats (adresse déjà contrôlée par offImgUrl)
+const pic = (f, px) => { const src = f.img || f.imgUrl; return src ? `<img src="${esc(src)}" alt="" width="${px}" height="${px}" loading="lazy" style="float:right;object-fit:contain;border-radius:6px;background:#fff;margin-left:8px">` : ''; };
 const qtyText = e => `${e.por ? `${fmt(e.por)} portion${e.por > 1 ? 's' : ''} · ` : ''}${fmt(e.grams)} ${unitOf(e)}`;
 const entryRow = e => `<div class="row" style="border-top:1px solid var(--line);margin-top:8px;padding-top:4px"><button class="ghost" style="flex:1;text-align:left;border:none;padding:6px 0;min-height:44px" data-a="entry-edit" data-id="${e.id}" aria-label="Modifier ${esc(e.name)}, ${e.quick ? 'ajout rapide' : qtyText(e)}"><span style="display:block">${esc(e.name)}${e.quick ? ' <span class="tag">rapide</span>' : ''}</span><span class="mut" style="display:block">${e.quick ? '' : qtyText(e) + ' · '}${e.kcal} kcal · ${macroLine(e)} ›</span></button><button class="ghost" style="min-width:44px;min-height:44px" data-a="entry-del" data-id="${e.id}" aria-label="Retirer ${esc(e.name)}">×</button></div>`;
 
@@ -594,7 +605,7 @@ function viewLib() {
 function libList() {
   const q = ui.nutri.lq.trim(), all = q ? searchFoods(db.foods, q, 300) : Object.values(db.foods).sort((x, y) => !!y.recipe - !!x.recipe || x.name.localeCompare(y.name, 'fr'));
   if (!all.length) return `<div class="mut" style="margin-top:10px">${q ? 'Aucun aliment trouvé.' : 'Aucun aliment en mémoire : ils arrivent ici quand tu en scannes, en cherches ou en crées.'}</div>`;
-  return `<div class="card" style="margin-top:10px;padding:4px 14px">${all.slice(0, 300).map((f, i) => `<div class="row"${i ? ' style="border-top:1px solid var(--line)"' : ''}><button class="ghost" style="flex:1;text-align:left;border:none;padding:6px 0;min-height:44px" data-a="lib-edit" data-id="${f.id}" aria-label="${f.recipe ? 'Modifier la recette' : 'Corriger'} ${esc(f.name)}"><span style="display:block">${esc(f.name)}${f.brand ? ` <span class="mut">${esc(f.brand)}</span>` : ''}</span><span class="mut">${f.kcal} kcal / 100 ${unitOf(f)} · ${macroLine(f)}</span> ${f.recipe ? '<span class="tag c">Recette</span>' : ''}</button><button class="ghost" style="min-width:44px;min-height:44px" data-a="lib-share" data-id="${f.id}" aria-label="Partager ${esc(f.name)}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg></button><button class="ghost" style="min-width:44px;min-height:44px" data-a="lib-del" data-id="${f.id}" aria-label="Supprimer ${esc(f.name)}">×</button></div>`).join('')}</div>`;
+  return `<div class="card" style="margin-top:10px;padding:4px 14px">${all.slice(0, 300).map((f, i) => `<div class="row"${i ? ' style="border-top:1px solid var(--line)"' : ''}><button class="ghost" style="flex:1;text-align:left;border:none;padding:6px 0;min-height:44px" data-a="lib-edit" data-id="${f.id}" aria-label="${f.recipe ? 'Modifier la recette' : 'Corriger'} ${esc(f.name)}">${pic(f, 40)}<span style="display:block">${esc(f.name)}${f.brand ? ` <span class="mut">${esc(f.brand)}</span>` : ''}</span><span class="mut">${f.kcal} kcal / 100 ${unitOf(f)} · ${macroLine(f)}</span> ${f.recipe ? '<span class="tag c">Recette</span>' : ''}</button><button class="ghost" style="min-width:44px;min-height:44px" data-a="lib-share" data-id="${f.id}" aria-label="Partager ${esc(f.name)}"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 15V3M7 8l5-5 5 5M5 13v7h14v-7"/></svg></button><button class="ghost" style="min-width:44px;min-height:44px" data-a="lib-del" data-id="${f.id}" aria-label="Supprimer ${esc(f.name)}">×</button></div>`).join('')}</div>`;
 }
 
 // Recette : nom, ingrédients (valeurs figées), poids cuit et portions facultatifs ; valeurs pour 100 g calculées
@@ -683,7 +694,7 @@ function viewFoodAdd() {
 // Aliments du téléphone pendant la frappe ; Open Food Facts seulement sur « Rechercher » ou Entrée (10 recherches par minute au plus)
 function nutriResults() {
   const n = ui.nutri, q = n.q.trim(), empty = !q && !n.remote && !n.seed, list = empty ? recentFoods(db.foodLogs, allFoods()) : searchFoods(allFoods(), q);
-  const item = (f, attrs, badge) => `<button style="width:100%;min-height:44px;margin-top:6px;text-align:left" ${attrs}>${esc(f.name)}${f.brand ? ` <span class="mut">${esc(f.brand)}</span>` : ''}<br><span class="mut">${f.kcal} kcal / 100 ${unitOf(f)}</span> ${badge}</button>`;
+  const item = (f, attrs, badge) => `<button style="width:100%;min-height:44px;margin-top:6px;text-align:left" ${attrs}>${pic(f, 40)}${esc(f.name)}${f.brand ? ` <span class="mut">${esc(f.brand)}</span>` : ''}<br><span class="mut">${f.kcal} kcal / 100 ${unitOf(f)}</span> ${badge}</button>`;
   const past = empty && n.adding && !n.recipe ? pastMeals(db.foodLogs, n.day, n.adding) : [];
   let h = past.length ? `<h2>Reprendre un repas</h2>${past.map(x => `<button style="width:100%;min-height:44px;margin-top:6px;text-align:left" data-a="meal-copy" data-d="${x.date}">${MEALS[n.adding]} ${x.date === addDays(n.day, -1) ? 'de la veille' : 'du ' + esc(frDate(x.date))}<br><span class="mut">${x.entries.length} aliment${x.entries.length > 1 ? 's' : ''} · ${x.kcal} kcal</span></button>`).join('')}` : '';
   if (empty && list.length) h += '<h2>Récents</h2>';
@@ -720,7 +731,7 @@ async function searchOpenFoodFacts(q) {
   if (searchAbort) searchAbort.abort();
   const ctl = searchAbort = new AbortController();
   Object.assign(n, { remote: null, seed: null, searchMsg: 'Recherche en cours…' }); show();
-  const urls = [`https://fr.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=15&fields=code,product_name,brands,nutriments,serving_quantity,product_quantity_unit,quantity`,
+  const urls = [`https://fr.openfoodfacts.org/cgi/search.pl?search_terms=${encodeURIComponent(q)}&search_simple=1&action=process&json=1&page_size=15&fields=code,product_name,brands,nutriments,serving_quantity,product_quantity_unit,quantity,image_front_thumb_url`,
     `https://search.openfoodfacts.org/search?q=${encodeURIComponent(q)}&page_size=15`];
   let list = [];
   for (const url of urls) {
@@ -749,6 +760,7 @@ function viewFoodSheet() {
     : `<div class="row" style="align-items:flex-start"><div class="disp" style="flex:1">${esc(f.name)}</div>${canRename ? `<button class="ghost" style="min-width:44px;min-height:44px;flex:none" data-a="rename" aria-label="Renommer ${esc(f.name)}">✎</button>` : ''}</div>`;
   const ing = n.recipe && n.recipePick;
   if (f.brand) h += `<div class="mut">${esc(f.brand)}</div>`;
+  if (f.img || f.imgUrl) h += `<div style="overflow:hidden">${pic(f, 96)}</div>`;
   // Valeurs pour le poids saisi seulement (repas choisi dans le titre)
   h += `<div id="npv">${foodPreview()}</div><div id="npvsr" class="sr" aria-live="polite"></div>`;
   // Portions : choix g | portion si l'aliment en a une, sinon « Définir une portion » (pas pour une recette : portions dans la recette)
@@ -811,6 +823,21 @@ const mealSelect = cur => `<span class="hselw"><select class="hsel" data-nm aria
 function openFood(f) { if (searchAbort) { searchAbort.abort(); searchAbort = null; } Object.assign(ui.nutri, { rename: null, setSv: null, por: !!f.serving, grams: f.serving ? 1 : 100, food: f, form: null, q: '', brand: null, msg: '', remote: null, searchMsg: '', seed: null }); delete ui.err.grams; render(); }
 
 // Code-barres : aliment du téléphone d'abord (hors ligne), sinon Open Food Facts (seul appel réseau de l'appli), gardé ensuite
+// Photo choisie : petite copie (vignette 100 px, 14 Ko au plus) gardée avec l'aliment, pour l'afficher hors ligne.
+// Échec (hors ligne, trop grosse, refus du serveur) : l'aliment reste sans photo, l'ajout n'attend jamais
+async function keepPhoto(f) {
+  const url = f.imgUrl;
+  delete f.imgUrl;
+  if (!url || f.img) return;
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 4000);
+  try {
+    const r = await fetch(url, { signal: ctl.signal }), b = r.ok ? await r.blob() : null;
+    if (!b || b.size > 14000) return;
+    const d = await new Promise((ok, ko) => { const fr = new FileReader(); fr.onload = () => ok(fr.result); fr.onerror = ko; fr.readAsDataURL(b); });
+    if (isImg(d) && db.foods[f.id]) { db.foods[f.id].img = d; save(); }
+  } catch {} finally { clearTimeout(timer); }
+}
+
 async function lookupBarcode(code) {
   const n = ui.nutri, known = allFoods()[code];
   if (known) return openFood(known);
@@ -818,9 +845,9 @@ async function lookupBarcode(code) {
   // fr.openfoodfacts.org, puis world si le premier ne répond pas (même base de produits)
   for (const host of ['fr', 'world']) {
     let r;
-    try { r = await offJson(`https://${host}.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=code,product_name,brands,nutriments,serving_quantity,product_quantity_unit,quantity`); } catch { continue; }
+    try { r = await offJson(`https://${host}.openfoodfacts.org/api/v2/product/${encodeURIComponent(code)}.json?fields=code,product_name,brands,nutriments,serving_quantity,product_quantity_unit,quantity,image_front_thumb_url`); } catch { continue; }
     const food = r.status < 400 || r.status === 404 ? parseOffProduct(code, r.json) : null;
-    if (food) { db.foods[code] = food; save(); return openFood(food); }
+    if (food) { db.foods[code] = food; save(); openFood(food); return keepPhoto(food); }
     if (r.status < 400 || r.status === 404) { Object.assign(n, { msg: 'Produit introuvable ou sans valeurs nutritionnelles : crée-le à la main, il sera reconnu au prochain scan.', form: { code } }); return render(); }
   }
   Object.assign(n, { msg: 'Hors ligne ou produit introuvable sur Open Food Facts.', seed: { code } }); render();
@@ -1553,7 +1580,7 @@ document.addEventListener('click', ev => {
   }
   else if (a === 'food-pick-off') {
     const f = (ui.nutri.remote || []).find(x => x.id === t.dataset.id);
-    if (f) { db.foods[f.id] = f; save(); openFood(f); }
+    if (f) { db.foods[f.id] = f; save(); openFood(f); keepPhoto(f); }
   }
   else if (a === 'food-pick') openFood(allFoods()[t.dataset.id]);
   else if (a === 'brand') { ui.nutri.brand = t.dataset.b || null; $('#nres').innerHTML = nutriResults(); [...document.querySelectorAll('[data-a=brand]')].find(x => x.dataset.b === t.dataset.b)?.focus(); }
@@ -1562,7 +1589,7 @@ document.addEventListener('click', ev => {
   else if (a === 'food-save') {
     const f = {};
     document.querySelectorAll('[data-ff]').forEach(i => { if (i.type === 'checkbox') f[i.dataset.ff] = i.checked; else if (i.value !== '') f[i.dataset.ff] = i.type === 'number' ? +i.value : i.value; });
-    const n = ui.nutri, food = cleanFood(f, n.form.editId || n.form.code || 'm' + Date.now().toString(36));
+    const n = ui.nutri, food = cleanFood({ ...f, img: n.form.img }, n.form.editId || n.form.code || 'm' + Date.now().toString(36));
     ui.err.food = !food ? 'Indique le nom, les calories (0 à 1000) et les trois macros (0 à 100 g) pour 100 g.' : '';
     if (!food) return showErr('food');
     if (n.form.editId) {

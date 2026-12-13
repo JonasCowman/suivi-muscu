@@ -808,6 +808,21 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   const rl = L.recipeFood('r1', 'Porridge', { items: [{ foodId: 'm2', name: 'Boisson fictive', grams: 200, ...L.scaleMacros(lq, 200) }, { foodId: 'm1', name: 'Aliment test', grams: 50, ...L.scaleMacros(food, 50) }] });
   assert.strictEqual(rl.recipe.items[0].liq, true, 'ingrédient liquide gardé');
   assert.strictEqual(rl.kcal, Math.round((84 + 175) * 100 / 250), 'poids = 200 ml + 50 g = 250 g');
+
+  // Photos (choix de l'utilisateur, 13/12/2026) : copie data:image gardée, jamais une adresse internet ; vignette Open Food Facts contrôlée
+  const img = 'data:image/jpeg;base64,/9j/4AAQSkZJRg==';
+  assert.strictEqual(L.cleanFood({ ...food, img }).img, img, 'photo gardée');
+  assert.strictEqual('img' in L.cleanFood({ ...food, img: 'https://exemple.test/a.jpg' }), false, 'adresse internet refusée');
+  assert.strictEqual('img' in L.cleanFood({ ...food, img: 'data:image/svg+xml;base64,PHN2Zz4=' }), false, 'SVG refusé');
+  assert.strictEqual('img' in L.cleanFood({ ...food, img: 'data:image/jpeg;base64,' + 'A'.repeat(20000) }), false, 'trop grosse : refusée');
+  const thumb = 'https://images.openfoodfacts.org/images/products/300/000/000/0003/front_fr.3.100.jpg';
+  const po = L.parseOffProduct('3000000000003', off({ 'energy-kcal_100g': 50, proteins_100g: 1, carbohydrates_100g: 1, fat_100g: 1 }, { image_front_thumb_url: thumb }));
+  assert.strictEqual(po.imgUrl, thumb, 'vignette du résultat');
+  assert.strictEqual('imgUrl' in L.cleanFood(po), false, 'la vignette distante n\'est jamais gardée');
+  assert.strictEqual(L.offImgUrl('http://images.openfoodfacts.org/a.jpg'), null, 'https seulement');
+  assert.strictEqual(L.offImgUrl('https://images.openfoodfacts.org.exemple.test/a.jpg'), null, 'autre serveur refusé');
+  assert.strictEqual(L.offImgUrl('https://images.openfoodfacts.org/a.jpg" onerror="x'), null);
+  assert.strictEqual('img' in L.readShare(L.shareCode({ ...food, img }), 'm5'), false, 'photo jamais partagée');
   assert.strictEqual('liq' in rl, false, 'une recette reste en grammes');
 
   // Recherche sans accents, par marque ou par code
