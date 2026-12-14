@@ -1328,5 +1328,9 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
   assert.strictEqual(await L.nameOk('Elodi', fake), false);
   assert.strictEqual(await L.nameOk('   ', fake), false, 'prénom vide refusé');
   assert.strictEqual(await L.nameOk('Elodie'), false, 'prénom hors liste refusé');
+  // Faute de frappe (bug du 14/12/2026 : 15-15-1 donnait un objectif 10-11-11) : signalée sous la moitié du bas de fourchette
+  { const D = (reps, o) => ({ kg: 15, reps, done: true, ...o });
+    const odd = L.oddSets([{ e: { id: 'a' }, range: [12, 15], sets: [D(15), D(15), D(1), D(6), D(2, { stop: true }), { kg: 15, reps: 1 }] }]);
+    assert.deepStrictEqual(odd.map(x => [x.i, x.reps]), [[2, 1]], '1 rep signalé ; 6 (= moitié de 12), arrêt et série non validée ignorés'); }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });

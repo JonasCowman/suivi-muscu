@@ -181,6 +181,8 @@ function viewJoints(log) {
   return `<div class="card"><div class="disp">Check-in articulaire</div><div class="mut">Facultatif. Enregistré dès que tu touches.</div>${zones.map(z => `<div class="${z.hot ? 'banner high' : ''}" style="margin:12px 0 0">${esc(z.label)}${z.hot ? ' : en protection, pense à la noter' : ''}</div><div class="lvls" role="group" aria-label="${esc(z.label)}">${['Rien', 'Gêne', 'Douleur'].map((l, n) => `<button class="lvl${n} ${v[z.id] === n ? 'on' : ''}" data-a="checkin" data-z="${z.id}" data-v="${n}" aria-pressed="${v[z.id] === n}">${v[z.id] === n ? '✓ ' : ''}${l}</button>`).join('')}</div>`).join('')}</div>`;
 }
 
+const oddOf = (w, log, exs) => oddSets(exs.map(e => ({ e, range: rangeFor(w, e), sets: log.ex[e.id] })));
+
 // Vue d'ensemble de la séance : un exercice par ligne, on touche pour ouvrir la page séance
 function viewWork() {
   if (ui.focus) return viewFocus();
@@ -189,6 +191,8 @@ function viewWork() {
   h += `<h1>${esc(s.name)}</h1><div class="row mut" style="margin:4px 0 6px"><span>Semaine ${w} · ${esc(mesoOf(w).name)}</span><span id="elapsed">${log.start ? '' : 'Pas commencée'}</span></div>`;
   h += `<div class="bar" style="margin-bottom:14px"><div style="width:${pct}%"></div></div>`;
   h += viewJoints(log);
+  const odd = log.done ? oddOf(w, log, exs) : [];
+  if (odd.length) h += `<div class="banner mid" role="status">Faute de frappe ? ${odd.map(x => `${esc(x.e.n)}, série ${x.i + 1} : ${x.reps}${x.e.unit === 's' ? ' s' : x.reps > 1 ? ' reps' : ' rep'}`).join(' · ')}. Touche l'exercice pour corriger.</div>`;
   if (!exs.length) h += `<div class="banner info">Aucun exercice prévu sur cette séance cette semaine.</div>`;
   if (f === 2 && !mesoOf(w).deload) h += `<div class="banner mid">Séries bonus retirées et RIR 2 cette semaine (bilan fatigue : 2 signaux).</div>`;
   if (f >= 3 && !mesoOf(w).deload) h += `<div class="banner high">Semaine allégée anticipée, RIR ${esc(P.rirLight || '3-4')} (bilan fatigue : ${f} signaux).</div>`;
@@ -1670,7 +1674,7 @@ document.addEventListener('click', ev => {
   else if (a === 'swap-back') undoSwap();
   else if (a === 'set') toggleSet(t.dataset.ex, +t.dataset.i);
   else if (a === 'hold') { if (ui.hold && ui.hold.ex === t.dataset.ex && ui.hold.i === +t.dataset.i) { const r = stopHold(); render(); sayHold(`Chronomètre arrêté : ${r.sec} secondes`); } else startHold(t.dataset.ex, +t.dataset.i); }
-  else if (a === 'finish') { const l = logFor(key, ui.sid); l.done = !l.done; l.date = today(); save(); if (l.done && allAnswered(l)) return celebrate(l); render(); if (l.done) window.scrollTo(0, 0); }
+  else if (a === 'finish') { const l = logFor(key, ui.sid); l.done = !l.done; l.date = today(); save(); if (l.done && allAnswered(l) && !oddOf(week(), l, sessionState().exs).length) return celebrate(l); render(); if (l.done) window.scrollTo(0, 0); }
   else if (a === 'rest-add' && ui.rest) { ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; tick(); }
   else if (a === 'rest-skip') { ui.rest = null; tick(); }
   else if (a === 'peek') { ui.peek = t.dataset.v === '1'; render(); window.scrollTo(0, 0); }
