@@ -724,7 +724,7 @@ function setStats(sets, unit) {
 // Fin de séance : poids total soulevé (somme des volumes des exercices, séries prévues seulement)
 function sessionTonnage(exs, log, nOf) { return exs.reduce((t, e) => t + setStats((log.ex[e.id] || []).slice(0, nOf(e)), e.unit).volume, 0); }
 // Comparaison ludique : objet le plus lourd dépassé, nombre arrondi vers le bas (jamais sous 1). Poids moyens, ordres de grandeur
-const FIN_OBJ = [[6000, '🐘', 'éléphant', 'éléphants'], [5000, '🐋', 'orque', 'orques'], [2500, '🚐', 'fourgon', 'fourgons'], [1200, '🚗', 'voiture', 'voitures'], [900, '🦬', 'bison', 'bisons'], [250, '🎹', 'piano', 'pianos'], [200, '🏍️', 'moto', 'motos'], [70, '🧊', 'frigo', 'frigos']];
+const FIN_OBJ = [[150000, '🐳', 'baleine bleue', 'baleines bleues'], [40000, '✈️', 'avion de ligne', 'avions de ligne'], [20000, '🚛', 'semi-remorque', 'semi-remorques'], [15000, '🚒', 'camion de pompiers', 'camions de pompiers'], [12000, '🚌', 'bus', 'bus'], [8000, '🦖', 'T. rex', 'T. rex'], [6000, '🐘', 'éléphant', 'éléphants'], [5000, '🐋', 'orque', 'orques'], [2500, '🚐', 'fourgon', 'fourgons'], [1200, '🚗', 'voiture', 'voitures'], [900, '🦬', 'bison', 'bisons'], [250, '🎹', 'piano', 'pianos'], [200, '🏍️', 'moto', 'motos'], [70, '🧊', 'frigo', 'frigos']];
 function weightCompare(kg) {
   const o = FIN_OBJ.find(x => kg >= x[0]);
   if (!o) return null;
