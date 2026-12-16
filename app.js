@@ -1315,12 +1315,23 @@ const FIN_MARK = {
 };
 function celebrate(l) {
   const n = finishNote((db.profile.trackedZones || []).map(z => ({ a: (l.checkin || {})[z.id], before: zoneState(z) })), light(wk()));
+  const kg = Math.round(sessionTonnage(sessionState().exs, l, e => plannedSets(wk(), e))), cmp = weightCompare(kg);
+  const kgTxt = v => v.toLocaleString('fr-FR') + ' kg', cmpTxt = cmp ? `≈ ${fmt(cmp.n)} ${cmp.label}` : '';
+  // Compteur visible masqué au lecteur d'écran (il lirait « 0 kg ») : total final dans .sr
+  const ton = kg ? `<span class="ton" aria-hidden="true">Tu as soulevé<b data-kg>0 kg</b>${cmp ? `<span class="cmp"><span class="ico">${cmp.icon}</span> ${cmpTxt}</span>` : ''}</span><span class="sr">Tu as soulevé ${kgTxt(kg)} ${cmpTxt}</span>` : '';
   const o = document.createElement('button');
   o.className = 'fin ' + n.kind;
-  o.innerHTML = `<svg viewBox="150 250 1632 1650" aria-hidden="true"><path class="bell" d="${BELL}"/>${FIN_MARK[n.kind]}</svg><span class="disp">${n.title}</span>${n.text.map(t => `<span>${t}</span>`).join('')}<span class="mut">Toucher pour continuer</span>`;
-  const close = () => o.remove();
+  o.innerHTML = `<svg viewBox="150 250 1632 1650" aria-hidden="true"><path class="bell" d="${BELL}"/>${FIN_MARK[n.kind]}</svg><span class="disp">${n.title}</span>${ton}${n.text.map(t => `<span>${t}</span>`).join('')}<span class="mut">Toucher pour continuer</span>`;
+  let raf;
+  const close = () => { cancelAnimationFrame(raf); o.remove(); };
   o.addEventListener('click', close);
-  setTimeout(close, n.text.length ? 6000 : 2500);
+  setTimeout(close, (n.text.length ? 6000 : 2500) + (kg ? 2500 : 0));
+  if (kg) {
+    // Part de 0 après le lever de l'haltère (0,8 s), monte en 1,5 s en ralentissant ; direct si animations réduites
+    const b = o.querySelector('[data-kg]'), still = matchMedia('(prefers-reduced-motion: reduce)').matches, t0 = performance.now() + 800;
+    const step = now => { const t = still ? 1 : Math.max(0, Math.min(1, (now - t0) / 1500)); b.textContent = kgTxt(Math.round(kg * (1 - (1 - t) ** 3))); if (t < 1) raf = requestAnimationFrame(step); };
+    raf = requestAnimationFrame(step);
+  }
   ui.tab = 'dash'; ui.focus = false; ui.open = null;
   render(); window.scrollTo(0, 0);
   document.body.append(o); o.focus();
