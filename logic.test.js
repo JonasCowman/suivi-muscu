@@ -1335,9 +1335,10 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
   { const log = { ex: { a: [{ kg: 50, reps: 10, done: true }, { kg: 50, reps: 8, done: true, stop: true }, { kg: 50, reps: 10 }, { kg: 99, reps: 9, done: true }], t: [{ kg: 0, reps: 60, done: true }] } };
     assert.strictEqual(L.sessionTonnage([{ id: 'a' }, { id: 't', unit: 's' }, { id: 'x' }], log, () => 3), 900, 'tonnage : séries validées (arrêt compris) ; non validée, hors programme et durée exclues');
     assert.strictEqual(L.weightCompare(69), null, 'sous 70 kg : pas de comparaison');
-    assert.deepStrictEqual(L.weightCompare(7400), { icon: '🐘', n: 1.2, label: 'éléphant' }, 'objet le plus lourd dépassé, arrondi vers le bas');
-    assert.deepStrictEqual(L.weightCompare(13000), { icon: '🚌', n: 1, label: 'bus' }, 'au-dessus de l\'éléphant : bus');
-    assert.strictEqual(L.weightCompare(320000).label, 'baleines bleues', 'le plus lourd de la liste');
+    assert.deepStrictEqual(L.weightCompare(6900), { icon: '🐘', n: 1.1, label: 'éléphant' }, 'objet le plus lourd dépassé, arrondi vers le bas');
+    assert.deepStrictEqual(L.weightCompare(7400), { icon: '🦣', n: 1, label: 'mammouth' }, 'mammouth entre éléphant et T. rex');
+    assert.deepStrictEqual(L.weightCompare(11000), { icon: '🚜', n: 1.1, label: 'tracteur' }, 'tracteur entre T. rex et bus');
+    assert.strictEqual(L.weightCompare(45000).label, 'semi-remorques', 'le plus lourd de la liste (plus de baleine ni d\'avion)');
     assert.deepStrictEqual(L.weightCompare(5999), { icon: '🐋', n: 1.1, label: 'orque' }, 'juste sous un éléphant');
     assert.strictEqual(L.weightCompare(500).label, 'pianos', 'pluriel à partir de 2'); }
   console.log('logic ok');
