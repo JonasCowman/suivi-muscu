@@ -1316,9 +1316,9 @@ const FIN_MARK = {
 function celebrate(l) {
   const n = finishNote((db.profile.trackedZones || []).map(z => ({ a: (l.checkin || {})[z.id], before: zoneState(z) })), light(wk()));
   const kg = Math.round(sessionTonnage(sessionState().exs, l, e => plannedSets(wk(), e))), cmp = weightCompare(kg);
-  const kgTxt = v => v.toLocaleString('fr-FR') + ' kg', cmpTxt = cmp ? `≈ ${fmt(cmp.n)} ${cmp.label}` : '';
+  const kgTxt = v => v.toLocaleString('fr-FR') + ' kg', cmpTxt = cmp ? '≈ ' + cmp.map(p => `${p.n} ${p.label}`).join(' + ') : '';
   // Compteur visible masqué au lecteur d'écran (il lirait « 0 kg ») : total final dans .sr
-  const ton = kg ? `<span class="ton" aria-hidden="true">Tu as soulevé<b data-kg>0 kg</b>${cmp ? `<span class="cmp"><span class="ico">${cmp.icon}</span> ${cmpTxt}</span>` : ''}</span><span class="sr">Tu as soulevé ${kgTxt(kg)} ${cmpTxt}</span>` : '';
+  const ton = kg ? `<span class="ton" aria-hidden="true">Tu as soulevé<b data-kg>0 kg</b>${cmp ? `<span class="cmp">${cmp.map((p, i) => `<span class="cp">${i ? '+ ' : '≈ '}<span class="ico">${p.icon}</span> ${p.n} ${p.label}</span>`).join(' ')}</span>` : ''}</span><span class="sr">Tu as soulevé ${kgTxt(kg)} ${cmpTxt}</span>` : '';
   const o = document.createElement('button');
   o.className = 'fin ' + n.kind;
   o.innerHTML = `<svg viewBox="150 250 1632 1650" aria-hidden="true"><path class="bell" d="${BELL}"/>${FIN_MARK[n.kind]}</svg><span class="disp">${n.title}</span>${ton}${n.text.map(t => `<span>${t}</span>`).join('')}<span class="mut">Toucher pour continuer</span>`;

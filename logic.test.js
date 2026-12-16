@@ -1335,11 +1335,13 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
   { const log = { ex: { a: [{ kg: 50, reps: 10, done: true }, { kg: 50, reps: 8, done: true, stop: true }, { kg: 50, reps: 10 }, { kg: 99, reps: 9, done: true }], t: [{ kg: 0, reps: 60, done: true }] } };
     assert.strictEqual(L.sessionTonnage([{ id: 'a' }, { id: 't', unit: 's' }, { id: 'x' }], log, () => 3), 900, 'tonnage : séries validées (arrêt compris) ; non validée, hors programme et durée exclues');
     assert.strictEqual(L.weightCompare(69), null, 'sous 70 kg : pas de comparaison');
-    assert.deepStrictEqual(L.weightCompare(6900), { icon: '🐘', n: 1.1, label: 'éléphant' }, 'objet le plus lourd dépassé, arrondi vers le bas');
-    assert.deepStrictEqual(L.weightCompare(7400), { icon: '🦣', n: 1, label: 'mammouth' }, 'mammouth entre éléphant et T. rex');
-    assert.deepStrictEqual(L.weightCompare(11000), { icon: '🚜', n: 1.1, label: 'tracteur' }, 'tracteur entre T. rex et bus');
-    assert.strictEqual(L.weightCompare(45000).label, 'semi-remorques', 'le plus lourd de la liste (plus de baleine ni d\'avion)');
-    assert.deepStrictEqual(L.weightCompare(5999), { icon: '🐋', n: 1.1, label: 'orque' }, 'juste sous un éléphant');
-    assert.strictEqual(L.weightCompare(500).label, 'pianos', 'pluriel à partir de 2'); }
+    const C = kg => L.weightCompare(kg).map(p => `${p.n} ${p.label}`).join(' + ');
+    assert.strictEqual(C(6900), '1 éléphant + 1 bison', 'gros objet entier + objet du reste (900 kg)');
+    assert.strictEqual(C(9600), '1 T. rex + 1 voiture', 'reste 1 600 kg : voiture (1,2 t) plus proche que fourgon (2,5 t)');
+    assert.strictEqual(C(45000), '2 semi-remorques + 1 orque', 'pluriel du gros objet, reste 5 t');
+    assert.strictEqual(C(6400), '1 éléphant', 'reste sous 10 % du total : un seul objet');
+    assert.strictEqual(C(7400), '1 mammouth', 'mammouth entre éléphant et T. rex');
+    assert.strictEqual(C(2300), '2 voitures', 'reste plus proche du même objet : un de plus');
+    assert.deepStrictEqual(L.weightCompare(500), [{ icon: '🎹', n: 2, label: 'pianos' }], 'pluriel à partir de 2'); }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });

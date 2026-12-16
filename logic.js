@@ -723,13 +723,17 @@ function setStats(sets, unit) {
 }
 // Fin de séance : poids total soulevé (somme des volumes des exercices, séries prévues seulement)
 function sessionTonnage(exs, log, nOf) { return exs.reduce((t, e) => t + setStats((log.ex[e.id] || []).slice(0, nOf(e)), e.unit).volume, 0); }
-// Comparaison ludique : objet le plus lourd dépassé, nombre arrondi vers le bas (jamais sous 1). Poids moyens, ordres de grandeur
+// Comparaison ludique : objet le plus lourd dépassé (nombre entier), plus l'objet le plus proche du reste si celui-ci fait 10 % du total ou plus. Poids moyens, ordres de grandeur
 const FIN_OBJ = [[20000, '🚛', 'semi-remorque', 'semi-remorques'], [15000, '🚒', 'camion de pompiers', 'camions de pompiers'], [12000, '🚌', 'bus', 'bus'], [10000, '🚜', 'tracteur', 'tracteurs'], [8000, '🦖', 'T. rex', 'T. rex'], [7000, '🦣', 'mammouth', 'mammouths'], [6000, '🐘', 'éléphant', 'éléphants'], [5000, '🐋', 'orque', 'orques'], [2500, '🚐', 'fourgon', 'fourgons'], [1200, '🚗', 'voiture', 'voitures'], [900, '🦬', 'bison', 'bisons'], [250, '🎹', 'piano', 'pianos'], [200, '🏍️', 'moto', 'motos'], [70, '🧊', 'frigo', 'frigos']];
 function weightCompare(kg) {
   const o = FIN_OBJ.find(x => kg >= x[0]);
   if (!o) return null;
-  const n = Math.floor(kg / o[0] * 10) / 10;
-  return { icon: o[1], n, label: n >= 2 ? o[3] : o[2] };
+  const n = Math.floor(kg / o[0]), rest = kg - n * o[0];
+  const part = (x, k) => ({ icon: x[1], n: k, label: k >= 2 ? x[3] : x[2] });
+  if (rest < kg * 0.1) return [part(o, n)];
+  const r = FIN_OBJ.reduce((a, x) => Math.abs(x[0] - rest) < Math.abs(a[0] - rest) ? x : a);
+  // Reste plus proche du même objet : un de plus plutôt que « 1 voiture + 1 voiture »
+  return r === o ? [part(o, n + 1)] : [part(o, n), part(r, 1)];
 }
 
 // Méthode US Navy. Femme : la formule utilise aussi le tour de hanches.
