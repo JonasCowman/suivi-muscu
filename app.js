@@ -1373,6 +1373,7 @@ function pePanel(pe, s) {
       (locked ? '<p class="mut">Une séance modifiée est déjà commencée ou terminée cette semaine.</p>' : '') +
       '<label class="cfgchk"><input type="radio" name="peWhen" value="later" '+(conflict?'disabled':started?'checked':'')+'> '+esc(frDate(date))+'</label>' +
       (conflict ? '<p>Un nouveau cycle commence avant cette échéance.</p>' : '') +
+      '<div id="peVolume">'+volumePreview(pe.p,started && !conflict?7:0)+'</div>' +
       '<button class="primary" data-a="pe-confirm" '+(locked && conflict?'disabled':'')+'>Confirmer</button></div>';
   }
   const action = pe.panel, copy = action==='copy';
@@ -1396,8 +1397,21 @@ function peResults(s, query, muscle) {
   }).join('') || '<p>Aucun exercice trouvé.</p>';
 }
 
+function volumePreview(draft,offset=0) {
+  const key=addDays(wk(),offset), w=progWeek(key), f=prevFatigue(key);
+  const a=draftVolume(db.program,w,f), b=draftVolume(draft,w,f);
+  const delta=n=>n>0?'+'+fmt(n):n<0?fmt(n):'—';
+  const ids=[...new Set([...Object.keys(b.muscles),...Object.keys(a.muscles)])].sort((x,y)=>(b.muscles[y]||0)-(b.muscles[x]||0));
+  return `<details class="more"><summary>Volume prévu · S${w} · ${b.total} séries</summary>
+    <p class="mut">${light(key)?'Semaine allégée. ':''}Séries de travail hors échauffement. Chaque exercice du superset compte séparément.</p>
+    ${b.sessions.map(s=>'<div class="row"><span>'+esc(s.name)+'</span><b>'+s.count+'</b></div>').join('')}
+    <table style="width:100%;text-align:right;font-size:14px"><thead><tr><th style="text-align:left">Muscle</th><th>Séries</th><th>Écart</th><th>Séances</th></tr></thead><tbody>
+    ${ids.map(id=>`<tr><td style="text-align:left">${esc(MUSCLES[id] || id)}</td><td>${fmt(b.muscles[id]||0)}</td><td>${delta((b.muscles[id]||0)-(a.muscles[id]||0))}</td><td>${b.frequency[id]||0}</td></tr>`).join('')}
+    </tbody></table><p class="mut">Écart avec ton programme actuel pour la même semaine. Les muscles secondaires comptent selon leur coefficient. Les colonnes par muscle ne s’additionnent pas.</p></details>`;
+}
+
 function peStructure(pe,s) {
-  if (!s) return pe.p.sessions.map((x,i)=>`<div class="card"><button class="pe-ses" style="width:100%" data-a="pe-ses" data-v="${x.id}"><span>${esc(x.name)}</span><span class="mut">${x.ex.length} exercices ›</span></button>
+  if (!s) return volumePreview(pe.p,db.pendingEdit?7:0) + pe.p.sessions.map((x,i)=>`<div class="card"><button class="pe-ses" style="width:100%" data-a="pe-ses" data-v="${x.id}"><span>${esc(x.name)}</span><span class="mut">${x.ex.length} exercices ›</span></button>
     <div class="pe-tools"><button data-a="pe-order" data-v="${i}" data-d="-1" aria-label="Monter ${esc(x.name)}" ${i?'':'disabled'}>↑</button>
     <button data-a="pe-order" data-v="${i}" data-d="1" aria-label="Descendre ${esc(x.name)}" ${i+1===pe.p.sessions.length?'disabled':''}>↓</button>
     <button data-a="pe-copy" data-v="${x.id}">Dupliquer</button></div></div>`).join('') +
@@ -2338,6 +2352,10 @@ document.addEventListener('keydown', ev => {
 
 document.addEventListener('change', ev => {
   const i = ev.target;
+  if (ui.pe && i.name==='peWhen') {
+    $('#peVolume').innerHTML=volumePreview(ui.pe.p,i.value==='later'?7:0);
+    return;
+  }
   if (ui.pe && i.dataset.pe) return peInput(i);
   if ('gs' in i.dataset) ui.gen.start = i.value;
   if (i.dataset.g) {

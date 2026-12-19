@@ -12,6 +12,16 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert(!L.personalExercise('perso-test',{...v,joints:['?']}));
   assert.strictEqual(L.personalExercise('perso-test',{...v,seconds:true}).unit,'s');
 }
+{
+  L.setProgram(DEF);
+  const plan={sessions:[{name:'A',ex:[{s:3,pair:true,muscles:{dos:1,biceps:.5}},{s:2,muscles:{biceps:1}}]}]};
+  const v=L.draftVolume(plan,1);
+  assert.strictEqual(v.total,5);
+  assert.strictEqual(v.muscles.biceps,3.5);
+  assert.strictEqual(v.frequency.biceps,1);
+  assert.strictEqual(L.draftVolume(plan,7).total,3);
+  assert.strictEqual(L.draftVolume(plan,1,3).total,3);
+}
 // Éditeur de programmes : historique, indépendance et application différée.
 {
   const lib=require('./catalogue.js'), p=clone(DEF), s=p.sessions[0], e=s.ex[0];
