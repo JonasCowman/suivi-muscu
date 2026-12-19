@@ -307,6 +307,36 @@ function repTarget(past, max, efforts = []) {
 
 const doneSets = arr => (arr || []).filter(s => s && s.done);
 
+// Les lignes non validées et les attributs d'effort restent intacts.
+function correctedSets(sets, edits) {
+  if (edits.length !== doneSets(sets).length) return null;
+  const result = [];
+  let i = 0;
+  for (const s of sets) {
+    if (!s?.done) { result.push(s); continue; }
+    const change = edits[i++];
+    if (change.remove) continue;
+    const {kg,reps} = change;
+    if (!Number.isFinite(kg) || kg < 0 || !Number.isSafeInteger(reps) || reps < 1) return null;
+    result.push({...s, kg, reps});
+  }
+  return result;
+}
+
+function performanceRows(logs,id) {
+  const rows = [];
+  for (const [k,log] of Object.entries(logs)) {
+    if (!log.done) continue;
+    const sets = doneSets(log.ex[id]);
+    if (!sets.length) continue;
+    const [day,sid] = k.split('|'), date = isDate(log.date) ? log.date : day;
+    rows.push({id,k,sid,date,dated:isDate(log.date),sets,light:!!log.light,edited:!!log.corrected?.[id],
+      time:log.start || 0, reps:sets.reduce((n,s)=>n+s.reps,0),
+      kg:Math.max(...sets.map(s=>s.kg)), low:Math.min(...sets.map(s=>s.kg)), ...setStats(sets)});
+  }
+  return rows.sort((a,b)=>b.date.localeCompare(a.date) || b.time-a.time);
+}
+
 // Fautes de frappe probables, signalées en fin de séance (choix de l'utilisateur, 14/12/2026) :
 // série validée, sans « Arrêt », sous la moitié du bas de fourchette. rows = [{ e, range, sets }]
 const oddSets = rows => rows.flatMap(({ e, range, sets }) => (sets || []).map((s, i) => ({ e, i, s }))

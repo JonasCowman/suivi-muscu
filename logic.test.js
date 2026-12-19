@@ -10,7 +10,8 @@ const clone = o => JSON.parse(JSON.stringify(o));
   const run = code => require('vm').runInContext(code,context);
   for (const name of ['logic','programme-defaut','catalogue','app']) {
     const src = require('fs').readFileSync(__dirname+'/'+name+'.js','utf8');
-    run(name === 'app' ? src.slice(0,src.indexOf('document.addEventListener')) : src);
+    run(name === 'app' ? src.slice(0,src.indexOf('document.addEventListener')) +
+      src.slice(src.indexOf('// ---------- Analytics'),src.indexOf('function muscleStats')) : src);
   }
   run(`
     db.profile = {start:addDays(wk(),-21),trackedZones:[]};
@@ -27,6 +28,29 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert(viewFocus().includes('Plateau potentiel'));
     assert.equal(JSON.stringify(hintFor(e,sid)),goal);
     assert.equal(JSON.stringify(db.logs),logs);
+    const before = recent.ex[e.id], edits = before.map(x=>({kg:x.kg,reps:x.reps,rir:0}));
+    edits[0].reps++;
+    recent.ex[e.id] = correctedSets(before,edits);
+    assert.equal(recent.ex[e.id][0].rir,3);
+    assert.equal(before[0].reps,10);
+    assert.equal(performanceRows(db.logs,e.id)[0].reps,10*before.length+1);
+    assert.equal(trendFor(e,sid).state,'up');
+    assert.notEqual(JSON.stringify(hintFor(e,sid)),goal);
+    assert.equal(setStats(recent.ex[e.id]).volume,setStats(before).volume+60);
+    edits[0].remove = true;
+    recent.ex[e.id] = correctedSets(before,edits);
+    assert.equal(recent.ex[e.id].length,before.length-1);
+    assert.equal(trendFor(e,sid).state,'none');
+    assert.equal(hintFor(e,sid).target,null);
+    recent.ex[e.id] = before;
+    assert.equal(correctedSets([before[0]],[{kg:-1,reps:2}]),null);
+    assert.equal(correctedSets([before[0]],[{kg:2,reps:1.5}]),null);
+    assert.equal(correctedSets([before[0]],[{kg:0,reps:0}]),null);
+    assert.equal(correctedSets([before[0]],[{remove:true}]).length,0);
+    const changed = correctedSets([{...before[0],stop:true},{}],[{kg:22.5,reps:11}]);
+    assert.equal(changed[0].kg,22.5);
+    assert(changed[0].stop);
+    assert.equal(changed.length,2);
     captureTrendMeta(sessionState());
     assert.equal(sessionState().log.trendMeta[e.id].n,plannedSets(wk(),e));
     middle.light = true;

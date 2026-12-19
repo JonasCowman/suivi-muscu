@@ -283,7 +283,7 @@ function decisionJournal(id, limit = Infinity) {
     const field = (title,value) => value ? `<div style="margin-top:6px"><b>${title}</b> · ${esc(value)}</div>` : '';
     const date = isDate(l.date) ? frDate(l.date) : 'Semaine du '+frDate(key);
     items.push(`<details class="more"><summary>${esc(date)} · ${label}${saved ? '' : ' · Reconstitué'}</summary>
-      <div class="mut">${esc(entry.session || s?.name || sid)}</div>
+      <div class="mut">${esc(entry.session || s?.name || sid)}${l.corrected?.[id] && saved ? ' · Conseil d’origine, avant correction' : ''}</div>
       ${field('Objectif de départ',entry.goal)}${field('Alerte au départ',entry.warning)}
       ${field('Après la première série',entry.advice || (entry.goal ? 'Aucun ajustement proposé.' : ''))}
       ${field('Bilan articulaire',entry.joints)}${field('Fin de séance',reason)}</details>`);
@@ -412,10 +412,14 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two, ssr }) {
   h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))}</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   h += trendCard(e, s, log, w);
-  if (!sec) h += decisionJournal(e.id,3);
+  if (!sec) {
+    const recent = performanceRows(db.logs,e.id).filter(r=>r.k !== key+'|'+sid).slice(0,3);
+    if (recent.length) h += `<details class="more"><summary>Dernières séances</summary>${recent.map(r=>performanceCard(r,false)).join('')}</details>`;
+    h += decisionJournal(e.id,3);
+  }
   const note = db.notes[e.id] || '';
   h += `<details class="more"${note && !two ? ' open' : ''}><summary>Note perso${two ? '' : ' (réglages, banc, poulie)'}</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
-  const lastTimes = pastTimes(db.logs, e, sid, key, Date.now()).slice(-3).reverse();
+  const lastTimes = sec ? pastTimes(db.logs, e, sid, key, Date.now()).slice(-3).reverse() : [];
   if (lastTimes.length) h += `<details class="more"><summary>Dernières séances</summary>${lastTimes.map(t => `<div style="padding:4px 0"><span class="mut">Sem. du ${shortDate(t.key)} :</span> ${t.sets.map(x => `${sec ? `${x.reps} s` : `${fmt(x.kg)} kg × ${x.reps}`}${x.stop ? ' (arrêt)' : isRir(x.rir) ? ` RIR ${x.rir === 5 ? '5+' : x.rir}` : ''}`).join(' · ')}</div>`).join('')}</details>`;
   return h + `</div>`;
 }
@@ -1067,23 +1071,87 @@ function stopScan() {
 }
 
 // ---------- Analytics ----------
-// Détail d'une semaine de la courbe : séries faites cette semaine-là, toutes séances
-function chartDetail(exId, key, best) {
-  const sets = Object.entries(db.logs).filter(([k]) => k.startsWith(key + '|')).flatMap(([, l]) => doneSets(l.ex[exId])).filter(s => s.kg > 0 && s.reps > 0);
-  return `<div class="card" aria-live="polite" style="margin:8px 0 0;background:var(--bg)"><b>Semaine du ${shortDate(key)}</b> · 1RM estimé ${fmt(best)} kg<div class="mut">${sets.map(s => `${fmt(s.kg)} × ${s.reps}`).join(' · ')}</div></div>`;
+const historyDate = r => (r.dated ? '' : 'Semaine du ') + frDate(r.date);
+const loadLabel = kg => kg === 0 ? 'PDC' : String(kg).replace('.',',')+' kg';
+function performanceCard(r, editable, prev) {
+  const session = db.logs[r.k].decisions?.[r.id]?.session || P.sessions.find(s=>s.id===r.sid)?.name || r.sid;
+  const ready = x => !x.light && x.low === x.kg && !x.sets.some(s=>s.stop);
+  const comparable = prev && (r.sid === prev.sid || P.linked?.includes(r.id)) && ready(r) && ready(prev) && r.kg === prev.kg && r.sets.length === prev.sets.length;
+  const delta = comparable ? r.reps - prev.reps : 0;
+  const change = !comparable ? '' : !delta ? ' · Stable' : ` · ${delta>0?'+':''}${delta} rép.`;
+  return `<div class="card" data-history="${esc(r.k)}">
+    <div class="row"><div><b>${esc(historyDate(r))}</b><div class="mut">${esc(session)}${r.light?' · Allégée':''}${r.edited?' · Corrigée':''}</div></div>
+    ${editable ? `<button class="ghost" style="min-height:44px" data-a="history-edit" data-k="${esc(r.k)}">Modifier</button>` : ''}</div>
+    <div class="hist-sets">${r.sets.map((s,i)=>`<div class="hist-set"><small>Série ${i+1}</small><strong>${esc(s.reps)}</strong>${esc(loadLabel(s.kg))}<small>${s.stop?'Arrêt':isRir(s.rir)?'RIR '+(s.rir===5?'5+':s.rir):'RIR —'}</small></div>`).join('')}</div>
+    <div class="row"><b>${esc(r.reps)} rép.${change}</b><span class="mut">${r.volume ? fmt(r.volume)+' kg au total':'Poids du corps'}</span></div></div>`;
 }
-function chart(exId) {
-  const data = bestByWeek(exId), keys = Object.keys(data).sort();
-  if (!keys.length) return `<div class="mut">Pas encore de données pour cet exercice.</div>`;
-  const sel = keys.includes(ui.chartWk) ? ui.chartWk : keys[keys.length - 1];
-  const start = mondayOf(P.start), end = addDays(start, 7 * (P.weeks - 1 + shiftCount()));
-  const from = keys[0] < start ? keys[0] : start, to = keys[keys.length - 1] > end ? keys[keys.length - 1] : end;
-  const span = (Date.parse(to) - Date.parse(from)) || 1;
-  const vals = keys.map(k => data[k]), lo = Math.min(...vals) * 0.95, hi = Math.max(...vals) * 1.05;
-  const X = k => 20 + (Date.parse(k) - Date.parse(from)) / span * 280, Y = v => 110 - (v - lo) / (hi - lo || 1) * 95;
-  let marks = '';
-  for (let k = start; k <= end; k = addDays(k, 7)) if (mesoOf(progWeek(k)).deload) marks += `<line x1="${X(k)}" y1="8" x2="${X(k)}" y2="112" stroke="#2e323c" stroke-dasharray="3 3"/>`;
-  return `<svg viewBox="0 0 320 125" width="100%" role="img" aria-label="Courbe de progression">${marks}<polyline points="${keys.map(k => `${X(k).toFixed(1)},${Y(data[k]).toFixed(1)}`).join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2.5"/>${keys.map(k => `<circle cx="${X(k)}" cy="${Y(data[k])}" r="${k === sel ? 5 : 3}" fill="#f59e0b"/>`).join('')}${keys.map(k => `<circle cx="${X(k)}" cy="${Y(data[k])}" r="10" fill="transparent" data-a="chart-pt" data-wk="${k}" tabindex="0" role="button" aria-label="Semaine du ${shortDate(k)}, ${fmt(data[k])} kg"/>`).join('')}<text x="20" y="123" fill="#9ca3af" font-size="10">${shortDate(from)}</text><text x="300" y="123" fill="#9ca3af" font-size="10" text-anchor="end">${shortDate(to)}</text></svg>${chartDetail(exId, sel, data[sel])}`;
+
+function performanceChart(rows) {
+  const metric = ui.histMetric || 'reps';
+  const labels = {reps:'Répétitions',kg:'Charge',volume:'Volume',best:'1RM'};
+  const titles = {reps:'Total des répétitions',kg:'Charge maximale (kg)',volume:'Volume (kg)',best:'1RM estimé (kg)'};
+  const max = Math.max(0,...rows.map(r=>r[metric]));
+  const chips = Object.entries(labels).map(([v,name])=>`<button class="${metric===v?'on':''}" data-a="history-metric" data-v="${v}" aria-pressed="${metric===v}">${name}</button>`).join('');
+  return `<div class="chips" style="margin-top:12px">${chips}</div><div class="mut">${titles[metric]}</div>` +
+    (!max ? '<p>Aucune donnée pour cet indicateur.</p>' : `<div class="hist-bars">${rows.map(r=>{
+      const charge = r.low === r.kg ? loadLabel(r.kg) : 'Mixte';
+      return `<button data-a="history-jump" data-k="${esc(r.k)}" aria-label="${esc(historyDate(r))}, ${fmt(r[metric])}, ${esc(charge)}">
+      <b>${r[metric] ? fmt(r[metric]) : '—'}</b><i style="height:${Math.round(88*r[metric]/max)}px;${r.light?'background:var(--mut)':''}"></i>
+      <small>${r.date.slice(8)}/${r.date.slice(5,7)}</small><small>${esc(charge)}</small></button>`;
+    }).join('')}</div><div class="mut">Touche une barre pour voir la séance.${rows.some(r=>r.light)?' En gris, les séances allégées.':''}</div>`);
+}
+
+function jumpToHistory(k) {
+  Array.from(document.querySelectorAll('[data-history]')).find(el=>el.dataset.history===k)?.scrollIntoView({block:'center'});
+}
+
+function editHistory(k,id) {
+  const log = db.logs[k], row = performanceRows(db.logs,id).find(r=>r.k===k);
+  if (!row || !log.done) return;
+  const dlg = document.createElement('dialog');
+  dlg.className = 'hist-dialog';
+  dlg.setAttribute('aria-labelledby','hist-title');
+  dlg.innerHTML = `<form><h2 id="hist-title">Corriger les séries</h2><b>${esc(exById(id)?.n || db.oldEx[id]?.n || id)}</b><p class="mut">${esc(historyDate(row))}</p>
+    ${row.sets.map((s,i)=>`<div class="hist-edit"><div class="row"><b>Série ${i+1} · ${s.stop?'Arrêt':'RIR '+(s.rir===5?'5+':s.rir??'—')}</b>
+    <button type="button" aria-label="Supprimer la série ${i+1}">Supprimer</button></div>
+    <label>Répétitions<input type="number" inputmode="numeric" min="1" step="1" required value="${esc(s.reps)}"></label>
+    <label>Charge (kg)<input type="number" inputmode="decimal" min="0" step="any" required value="${esc(s.kg)}"></label></div>`).join('')}
+    <p class="mut">Le RIR reste inchangé. Les prochaines séances tiendront compte de tes corrections.</p>
+    <p role="alert"></p><div class="row"><button class="ghost" type="button" data-cancel>Annuler</button><button class="primary" type="submit">Enregistrer</button></div></form>`;
+  const lines = [...dlg.querySelectorAll('.hist-edit')], err = dlg.querySelector('[role=alert]');
+  lines.forEach((line,i)=>{
+    const btn = line.querySelector('button');
+    btn.onclick = () => {
+      const removed = line.classList.toggle('removed');
+      line.querySelectorAll('input').forEach(el=>el.disabled=removed);
+      btn.textContent = removed ? 'Rétablir' : 'Supprimer';
+      btn.setAttribute('aria-label',btn.textContent+' la série '+(i+1));
+    };
+  });
+  dlg.querySelector('[data-cancel]').onclick = ()=>dlg.close();
+  dlg.onclose = ()=>dlg.remove();
+  dlg.querySelector('form').onsubmit = ev => {
+    ev.preventDefault();
+    const edits = lines.map(line=>{
+      const [reps,kg] = line.querySelectorAll('input');
+      return {remove:reps.disabled,reps:reps.valueAsNumber,kg:kg.valueAsNumber};
+    });
+    const next = correctedSets(log.ex[id],edits);
+    if (!next) { err.textContent = 'Vérifie les répétitions et les charges.'; return; }
+    if (JSON.stringify(next) === JSON.stringify(log.ex[id])) return dlg.close();
+    const deleted = edits.filter(x=>x.remove).length;
+    if (deleted && !confirm(deleted===edits.length ? 'Supprimer toutes les séries de cet exercice pour cette séance ? Les autres exercices seront conservés.' : `Confirmer la suppression de ${deleted} série(s) ?`)) return;
+    const previous = db.logs[k];
+    db.logs[k] = {...log,ex:{...log.ex,[id]:next},corrected:{...log.corrected,[id]:today()}};
+    try { save(); } catch {
+      db.logs[k] = previous;
+      err.textContent = 'Enregistrement impossible. Les séries initiales sont conservées.'; return;
+    }
+    dlg.close(); render();
+    if (doneSets(next).length) jumpToHistory(k);
+    else document.querySelector('[data-in="chart"]')?.scrollIntoView({block:'center'});
+  };
+  document.body.appendChild(dlg); dlg.showModal();
 }
 
 // Séries faites par muscle sur la période (en semaines), comparées au volume prévu par le programme
@@ -1125,14 +1193,23 @@ function viewStats() {
   // Exercices en durée : pas de courbe de charge
   const opts = P.sessions.flatMap(s => s.ex).filter((e, i, a) => !e.unit && a.findIndex(x => x.id === e.id) === i);
   // Exercices sortis du programme ayant une courbe (nom inconnu si leur programme a été remplacé avant l'ajout de oldEx)
-  const olds = [...new Set(Object.values(db.logs).flatMap(l => Object.keys(l.ex)))].filter(id => !exById(id) && Object.keys(bestByWeek(id)).length).map(id => ({ id, n: (db.oldEx[id] || {}).n || id }));
+  const olds = [...new Set(Object.values(db.logs).flatMap(l => Object.keys(l.ex)))].filter(id => !exById(id) && performanceRows(db.logs,id).length).map(id => ({ id, n: (db.oldEx[id] || {}).n || id }));
   const option = e => `<option value="${e.id}" ${e.id === ui.chartEx ? 'selected' : ''}>${esc(e.n)}</option>`;
-  if (![...opts, ...olds].some(e => e.id === ui.chartEx)) ui.chartEx = ((P.keyLifts || []).find(exById)) || (opts[0] || {}).id;
-  const data = bestByWeek(ui.chartEx), ws = Object.keys(data).sort();
-  let h = `<h1>Progrès</h1>${trendSummary()}${viewMuscleMap()}<h2>Progression</h2><div class="card"><select data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${opts.map(option).join('')}${olds.length ? `<optgroup label="Anciens exercices">${olds.map(option).join('')}</optgroup>` : ''}</select>`;
-  h += `<div class="row" style="margin:10px 0 4px"><span class="mut">Charge estimée sur 1 rep</span><b>${ws.length ? fmt(data[ws[ws.length - 1]]) + ' kg' : '—'}</b></div>${chart(ui.chartEx)}<div class="mut">Les pointillés marquent les semaines allégées.</div></div>`;
-
-  h += decisionJournal(ui.chartEx);
+  if (![...opts,...olds].some(e=>e.id===ui.chartEx)) ui.chartEx = (P.keyLifts || []).find(id=>opts.some(e=>e.id===id)) || opts[0]?.id || olds[0]?.id;
+  const rows = performanceRows(db.logs,ui.chartEx);
+  let h = `<h1>Progrès</h1><div class="card"><select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${opts.map(option).join('')}${olds.length ? `<optgroup label="Anciens exercices">${olds.map(option).join('')}</optgroup>` : ''}</select>`;
+  const latest = rows[0], session = latest && P.sessions.find(s=>s.id===latest.sid);
+  const active = session && exsOf(session,db.logs[latest.k]).find(e=>e.id===ui.chartEx);
+  if (active) {
+    const trend = trendFor(active,session.id);
+    h += `<details class="more"><summary>${trendBadge(trend)}</summary>${esc(trend.reason)}</details>`;
+  }
+  h += (rows.length ? performanceChart(rows) : '<p class="mut">Aucune séance terminée pour cet exercice.</p>')+'</div>';
+  if (rows.length) {
+    h += '<h2>Historique des séances</h2>'+rows.map((r,i)=>performanceCard(r,true,rows[i+1])).join('');
+    h += '<details class="more"><summary>Analyse et recommandations</summary><p class="mut">Les conseils enregistrés restent ceux du jour de la séance, même après correction.</p>'+decisionJournal(ui.chartEx)+'</details>';
+  }
+  h += '<details class="more"><summary>Tendances de tous les exercices</summary>'+trendSummary()+'</details>'+viewMuscleMap();
   if ((P.keyLifts || []).length) h += `<h2>Objectifs de charge (+7 à 10 %)</h2><div class="card">`;
   for (const id of (P.keyLifts || []).filter(exById)) {
     const d = bestByWeek(id), k = Object.keys(d).sort();
@@ -1624,7 +1701,9 @@ document.addEventListener('click', ev => {
   else if (a === 'open-session' || a === 'pick') { ui.sid = t.dataset.sid; ui.open = null; ui.focus = false; ui.tab = 'work'; window.scrollTo(0, 0); render(); }
   else if (a === 'focus-ex' || a === 'start') { if (t.dataset.ex) ui.open = t.dataset.ex; ui.focus = true; window.scrollTo(0, 0); render(); }
   else if (a === 'back') { ui.focus = false; render(); }
-  else if (a === 'chart-pt') { ui.chartWk = t.dataset.wk; render(); }
+  else if (a === 'history-edit') editHistory(t.dataset.k,ui.chartEx);
+  else if (a === 'history-metric') { ui.histMetric = t.dataset.v; render(); }
+  else if (a === 'history-jump') jumpToHistory(t.dataset.k);
   else if (a === 'nday') { const d = +t.dataset.d; ui.nutri.day = d ? addDays(ui.nutri.day, d) : today(); ui.nutri.meal = null; render(); }
   else if (a === 'meal-open') { ui.nutri.mealView = t.dataset.m; window.scrollTo(0, 0); render(); }
   else if (a === 'nutri-back') { ui.nutri.mealView = null; window.scrollTo(0, 0); render(); }
