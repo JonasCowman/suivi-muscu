@@ -6,6 +6,23 @@ const clone = o => JSON.parse(JSON.stringify(o));
 
 assert.deepStrictEqual(L.validateProgram(DEF), [], 'le programme par défaut doit être valide');
 L.setProgram(DEF);
+{
+  const first = Object.freeze({ done: true, kg: 60, reps: 10, rir: 4 });
+  const suggest = (change = {}, target = '2', ex = {}, blocked = false) =>
+    L.firstSetAdvice(ex, [{ ...first, ...change }], target, blocked);
+  assert.deepStrictEqual(suggest(), { kg: 62.5 });
+  assert.deepStrictEqual(suggest({}, '2', { inc: 5 }), { kg: 65 });
+  assert.deepStrictEqual(suggest({rir: 5}, '2-3', { inc: 1 }), { kg: 61 });
+  assert.strictEqual(suggest({}, '2-3'), null);
+  assert.deepStrictEqual(suggest({rir: 0}, '2-3'), { reduction: true });
+  assert.strictEqual(suggest({rir: 0}, '1-2'), null);
+  for (const change of [{rir: 1}, {rir: 3}, {rir: undefined}, {stop: true}, {done: false}, {kg: 0}, {reps: 0}])
+    assert.strictEqual(suggest(change), null);
+  assert.strictEqual(suggest({}, '?'), null);
+  assert.strictEqual(suggest({}, '2', {unit: 's'}), null);
+  for (const rir of [0, 4]) assert.strictEqual(suggest({rir}, '2', {}, true), null);
+  assert.strictEqual(L.firstSetAdvice({}, [first, first], '2'), null);
+}
 const ex = id => L.getProgram().sessions.flatMap(s => s.ex).find(e => e.id === id);
 
 assert.strictEqual(L.weekOf('2026-11-23'), 1);

@@ -74,7 +74,9 @@ function hintFor(e, sid, key = wk()) {
   const all = pastTimes(db.logs, e, sid, key, Date.now());
   const { past, efforts, guard: alert } = applyGuard(all, all.map(t => effortOf(t.sets, rirFor(progWeek(t.key), e, prevFatigue(t.key)))), guardOf(e, sid, key));
   const last = past[past.length - 1];
-  return progressionHint(last && last.sets, { range: rangeFor(progWeek(key), e), need: last ? setsFor(progWeek(last.key), e, prevFatigue(last.key)) : e.s, inc: incFor(e), light: light(key), past: past.map(t => t.sets), efforts, guard: alert, n: plannedSets(key, e), unit: e.unit });
+  const hint = progressionHint(last && last.sets, { range: rangeFor(progWeek(key), e), need: last ? setsFor(progWeek(last.key), e, prevFatigue(last.key)) : e.s, inc: incFor(e), light: light(key), past: past.map(t => t.sets), efforts, guard: alert, n: plannedSets(key, e), unit: e.unit });
+  hint.blockAdvice = light(key) || alert.state !== 'ok' || alert.exit;
+  return hint;
 }
 
 function bestByWeek(exId) {
@@ -224,7 +226,11 @@ function viewFocus() {
   for (const x of info) h += exHead(x, { s, log, w, f, sid, key, two, ssr });
   for (const x of info) h += warmTable(x, exs, log);
   if (!two) h += info[0].e.unit === 's' ? `<div class="sethead t" aria-hidden="true"><span></span><span style="text-align:center">secondes</span><span></span><span></span><span></span></div>` : `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
-  for (const [k, i] of order) h += setRow(info[k], i, !!cur && cur[0] === k && cur[1] === i, two);
+  for (const [k, i] of order) {
+    const x = info[k];
+    if (i === 1 && !log.done) h += `<div role="status" data-advice="${esc(x.e.id)}">${seriesAdvice(x.e, x.sets, x.hint)}</div>`;
+    h += setRow(x, i, !!cur && cur[0] === k && cur[1] === i, two);
+  }
   h += `<div id="holdsr" class="sr" aria-live="polite"></div>`;
   for (const x of info) {
     const st = setStats(x.sets.slice(0, x.n), x.e.unit);
@@ -273,6 +279,14 @@ function warmTable({ e, tag, sets, hint }, exs, log) {
 }
 
 // Une ligne de série. Superset : légende autonome au-dessus (A · S1, nom, unités), car A et B peuvent avoir des unités différentes
+function seriesAdvice(e, sets, hint) {
+  const target = rirFor(progWeek(wk()), e, prevFatigue(wk()));
+  const advice = firstSetAdvice(e, sets, target, hint.blockAdvice);
+  if (!advice) return '';
+  const action = advice.reduction ? 'réduire la charge de 5 à 10 %' : `essayer ${String(advice.kg).replace('.', ',')} kg`;
+  return `<div class="banner mid"><b>${esc(e.n)} · Série 2</b><br>RIR ${sets[0].rir} pour une cible de ${esc(target)}. Tu peux ${action}.</div>`;
+}
+
 function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
   const x = sets[i] || {}, sec = e.unit === 's', who = two ? `, ${esc(e.n)}` : '';
   let h = `<div class="set-row${sec ? ' t' : ''}${isCur ? ' cur' : ''}${two ? ' ss-' + tag.toLowerCase() : ''}">`;
@@ -1813,6 +1827,11 @@ document.addEventListener('input', ev => {
   if (['kg', 'reps', 'rir'].includes(i.dataset.in)) {
     const log = logFor(wk(), ui.sid), x = setAt(log.ex[i.dataset.ex] || (log.ex[i.dataset.ex] = []), +i.dataset.i);
     setField(x, i); save();
+    if (i.dataset.i === '0' && x.done) {
+      const box = document.querySelector(`[data-advice="${i.dataset.ex}"]`);
+      const e = sessionState().exs.find(v => v.id === i.dataset.ex);
+      if (box && e) box.innerHTML = seriesAdvice(e, log.ex[e.id], hintFor(e, ui.sid));
+    }
     if (i.dataset.in === 'kg' && i.dataset.i === '0') {
       const e = sessionState().exs.find(v => v.id === i.dataset.ex), kg = x.kg ?? hintFor(e, ui.sid).kg;
       document.querySelectorAll('[data-wpct]').forEach(c => { c.innerHTML = warmLoad(e, kg, +c.dataset.wpct); });
