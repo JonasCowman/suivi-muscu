@@ -1210,6 +1210,14 @@ function viewMuscleMap() {
   return h + `<div class="mut" style="margin-top:6px">Un muscle secondaire compte pour une demi-série (ex. triceps au développé).</div></div>`;
 }
 
+function viewRecommendations(report) {
+  if (!report.recommendations.length) return '';
+  const title=report.closed?'Pistes pour le bloc suivant':'Pistes provisoires';
+  return '<h2>'+title+'</h2><p class="mut">Selon les données de ce bloc. Aucune charge ni séance modifiée.</p>'+
+    report.recommendations.map((a,i)=>`<details class="more" ${i===0?'open':''}><summary>${esc(a.title)}${a.items.length?' · '+a.items.length:''}</summary>
+    <p>${esc(a.text)}</p>${a.items.map(x=>`<button style="width:100%;margin-bottom:6px;min-height:44px" data-a="report-ex" data-ex="${esc(x.id)}">${esc(x.name)} · ${esc(x.session)} ›</button>`).join('')}</details>`).join('');
+}
+
 function viewCycleReport() {
   const r=cycleReport(db,ui.blockFrom,today()), b=r.block;
   const list=cycleBlocks().filter(x=>x.from<=week());
@@ -1228,6 +1236,7 @@ function viewCycleReport() {
     ${metric('Bilans articulaires',r.checks)}${r.checks?metric('Gênes · douleurs',r.orange+' · '+r.red):''}
     ${r.fatigue.length?'<p>Signaux de fatigue · '+r.fatigue.map(x=>'S'+x.week+' ('+x.count+')').join(' · ')+'</p>':''}
     </div>
+    ${viewRecommendations(r)}
     ${items?'<h2>Évolution par séance</h2><p class="mut">1RM estimé entre première et dernière performances complètes du bloc. Le volume inclut les semaines allégées. Elles sont exclues des tendances et du 1RM estimé.</p>'+items:'<p>Aucune performance en répétitions à comparer.</p>'}
     <button class="primary" data-a="report-export">Exporter le bilan JSON</button>`;
 }
@@ -1939,6 +1948,10 @@ document.addEventListener('click', ev => {
   if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.profSec = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
   if (a==='report-open' || a==='report-close') { ui.report=a==='report-open'; ui.blockFrom=null; window.scrollTo(0,0); return render(); }
+  if (a==='report-ex') {
+    ui.report=false;ui.chartScope='all';ui.chartEx=t.dataset.ex;ui.chartWk=null;
+    window.scrollTo(0,0);return render();
+  }
   if (a==='report-export') {
     const report=cycleReport(db,ui.blockFrom,today());
     return downloadJson(report,'MorphoTrack-S'+report.block.from+'-S'+report.block.to+'.json');

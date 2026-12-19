@@ -37,6 +37,13 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert.strictEqual(L.cycleReport(db,1,'2026-02-23').volume,508);
   L.setProgram(DEF);
 }
+{
+  const r={sessions:3,red:1,fatigue:[{week:3,count:2}],exercises:[{id:'a',state:'up',flagged:true},{id:'b',state:'plateau'}]};
+  const a=L.blockRecommendations(r);
+  assert.deepStrictEqual(a.map(x=>x.items.map(y=>y.id)),[['a'],[],['b']]);
+  assert.deepStrictEqual(L.blockRecommendations({...r,sessions:0}),[]);
+  assert.strictEqual(L.blockRecommendations({...r,red:0,fatigue:[],exercises:[{state:'none'}]}).length,1);
+}
 // Éditeur de programmes : historique, indépendance et application différée.
 {
   const lib=require('./catalogue.js'), p=clone(DEF), s=p.sessions[0], e=s.ex[0];

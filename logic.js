@@ -251,6 +251,32 @@ function cycleBlocks() {
   return blocks;
 }
 
+function blockRecommendations(r) {
+  const advice=[];
+  const add=(title,text,items=[])=>advice.push({title,text,items:items.map(x=>({id:x.id,sid:x.sid,name:x.name,session:x.session}))});
+  if (!r.sessions) return advice;
+  const flagged=r.exercises.filter(x=>x.flagged);
+  if (r.red || r.orange || flagged.length) add('Vérifier les alertes articulaires',
+    'Relis les alertes du bloc avant de modifier les objectifs. Le mode protection en séance reste prioritaire.',flagged);
+  const last=r.fatigue.at(-1), tired=last?.count>=2;
+  if (tired) add('Faire le point sur la récupération',
+    'S'+last.week+' · '+last.count+' signaux au dernier bilan renseigné. Vérifie le bilan actuel avant toute hausse.');
+  const available=r.exercises.filter(x=>!x.flagged);
+  const groups=[
+    ['down','Revoir les baisses','Compare les deux dernières baisses avec tes temps de repos et le RIR noté.'],
+    ['plateau','Examiner les plateaux',tired?'Réévalue la tendance après le bilan de fatigue.':'Ouvre la fiche en séance pour comparer les options avant la première série.'],
+    ['build','Confirmer la progression','Vérifie si tu peux répéter la performance au RIR cible.'],
+    ['up','Conserver les mouvements en progression','Garde les réglages qui fonctionnent. Le moteur recalculera la cible à la prochaine séance.'],
+    ['steady','Maintenir le cap','Poursuis les objectifs actuels et compare les répétitions à charge égale.']
+  ];
+  for(const [state,title,text] of groups) {
+    const items=available.filter(x=>x.state===state);
+    if(items.length) add(title,text,items);
+  }
+  if(!available.some(x=>x.state!=='none')) add('Compléter les références','Les séries comparables manquent pour conclure sur la progression. Valide les séries et renseigne le RIR si possible.');
+  return advice;
+}
+
 function cycleReport(db, from, date) {
   const blocks=cycleBlocks(), shifts=db.shifts || [], current=weekOf(date,shifts);
   const block=blocks.find(b=>b.from===from && b.from<=current) || blocks.find(b=>current>=b.from && current<=b.to);
@@ -317,6 +343,7 @@ function cycleReport(db, from, date) {
     const {state,reason}=exerciseTrend(history);
     report.exercises.push({...g,state,reason,comparable:history.filter(r=>r?.best>0).length});
   }
+  report.recommendations=blockRecommendations(report);
   return report;
 }
 
@@ -1648,4 +1675,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
