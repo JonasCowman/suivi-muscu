@@ -1,0 +1,203 @@
+<!doctype html>
+<html lang="fr">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#121316">
+<title>MorphoTrack · Test COROS</title>
+<style>
+*{box-sizing:border-box}
+body{background:#121316;color:#f3f4f6;font:16px/1.45 system-ui,sans-serif;margin:0}
+main{max-width:480px;margin:auto;padding:20px 14px 40px}
+a,small{color:#ffb443;font-weight:650}
+h1{font-size:26px;margin:6px 0}
+h2{font-size:17px;margin:0}
+p,ol{color:#bec3ce;font-size:14px;margin:8px 0}
+ol{padding-left:22px}
+section,details{background:#1c1e24;border:1px solid #30333b;border-radius:16px;padding:15px;margin-top:12px}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+button{font:inherit;font-weight:650;border:1px solid #545966;border-radius:11px;min-height:46px;color:inherit;background:#262932;padding:9px 12px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+#power{width:100%;background:#ffad31;border:none;color:#18191c}
+#power.live{background:#343742;color:#fff}
+#display{text-align:center;background:radial-gradient(ellipse at top,#352b20,#1c1e24 75%)}
+#time{font-size:56px;font-weight:750;font-variant-numeric:tabular-nums;line-height:1.2}
+#status{color:#ffcb78}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.key{background:#272a31;padding:10px;border-radius:10px;font-size:14px}
+.key b{display:block;color:#bec3ce;font-size:13px;font-weight:500}
+.key.ok b{color:#6ee3ae}
+summary{cursor:pointer;min-height:32px}
+#events{padding:0;list-style:none;font-variant-numeric:tabular-nums}
+#events li{padding:9px 0;border-top:1px solid #393d46;overflow-wrap:anywhere}
+#events strong{color:#fff}
+</style>
+<main>
+<header><a href="./index.html">‹ MorphoTrack</a><small>PACE 3 · TEST</small></header>
+<h1>Commandes de la montre</h1>
+<p>Simulation uniquement. Aucun accès aux séances ni au cardio.</p>
+<section id="display">
+  <small id="sets">0 série validée</small>
+  <div id="time">00:00</div>
+  <p id="phase">Repos fictif de 30 secondes</p>
+  <button id="power">Activer le test</button>
+  <p id="status" role="status">Un son discret sera joué toutes les 12 secondes.</p>
+</section>
+<section>
+  <h2>Sur ta PACE 3</h2>
+  <ol>
+    <li>Garde COROS ouvert en arrière-plan avec les notifications autorisées et la montre connectée.</li>
+    <li>Active le test. Vérifie que le lecteur « MorphoTrack » apparaît dans les notifications Android.</li>
+    <li>Maintiens BACK, ouvre « Musique du téléphone » et teste Suivant, Pause, Lecture, puis Précédent.</li>
+  </ol>
+  <div id="keys" class="grid"></div>
+  <p>Suivant valide une série fictive et lance le repos. Précédent annule la dernière série. Pause et Lecture suspendent et reprennent le décompte.</p>
+  <p>Recommence téléphone verrouillé, puis pendant une activité COROS. Déverrouille le téléphone pour vérifier le journal.</p>
+</section>
+<section>
+  <div class="row"><h2>Journal du test</h2><button id="clear">Effacer</button></div>
+  <p>Android ne précise pas si la commande vient de la montre, des écouteurs ou de la notification. Utilise seulement la montre pour vérifier la liaison.</p>
+  <ol id="events"></ol>
+  <p>Les 40 derniers événements restent ici jusqu’à la fermeture de la page.</p>
+</section>
+<details><summary>Simuler sur le téléphone</summary>
+  <p>Ces boutons vérifient le chrono sans compter comme commandes Android.</p>
+  <div class="grid" id="manual"></div>
+</details>
+</main>
+<script>
+'use strict';
+const el = id => document.getElementById(id);
+const labels = {nexttrack:'Suivant',pause:'Pause',play:'Lecture',previoustrack:'Précédent'};
+const media = navigator.mediaSession;
+const audio = new Audio();
+audio.loop = true;
+let active = false, interval, url, lastTitle, generation = 0;
+const counts = {}, registered = new Set();
+const initial = () => ({sets:0,end:0,left:0,paused:false,last:0});
+let state = initial();
+
+// Source locale de plus de cinq secondes pour la session multimédia Android.
+function makeTrack() {
+  const rate = 8000, size = 12*rate, bytes = new Uint8Array(44+size);
+  const view = new DataView(bytes.buffer);
+  const word = (offset,text) => [...text].forEach((ch,i)=>bytes[offset+i]=ch.charCodeAt(0));
+  word(0,'RIFF'); view.setUint32(4,size+36,true); word(8,'WAVEfmt ');
+  view.setUint32(16,16,true); view.setUint16(20,1,true); view.setUint16(22,1,true);
+  view.setUint32(24,rate,true); view.setUint32(28,rate,true);
+  view.setUint16(32,1,true); view.setUint16(34,8,true);
+  word(36,'data'); view.setUint32(40,size,true); bytes.fill(128,44);
+  for(let i=0;i<1200;i++) bytes[44+i]=128+Math.round(9*Math.sin(Math.PI*i/1200)*Math.sin(2*Math.PI*440*i/rate));
+  return URL.createObjectURL(new Blob([bytes],{type:'audio/wav'}));
+}
+function remaining(s,now) { return s.paused ? s.left : Math.max(0,s.end-now); }
+function simulate(s,action,now) {
+  const left = remaining(s,now);
+  if (action==='nexttrack') {
+    if (s.paused || left>0) return 'Repos en cours, validation ignorée';
+    s.sets++; s.end=now+30000; s.last=now;
+    return 'Série '+s.sets+' validée · repos lancé';
+  }
+  if (action==='previoustrack') {
+    if (!s.sets || now-s.last<650) return 'Annulation ignorée';
+    s.sets--; s.last=now; s.left=s.end=0;
+    return 'Dernière série annulée';
+  }
+  if (action==='pause' && !s.paused) {s.left=left;s.paused=true;}
+  if (action==='play' && s.paused) {s.end=now+left;s.paused=false;}
+  return s.paused ? 'En pause' : 'Lecture';
+}
+function logEvent(source,text) {
+  const li=document.createElement('li'), title=document.createElement('strong');
+  title.textContent=new Date().toLocaleTimeString('fr-FR')+' · '+source;
+  li.append(title,document.createElement('br'),text+(document.hidden?' · page masquée':''));
+  const list=el('events'); list.prepend(li);
+  while(list.children.length>40) list.lastChild.remove();
+}
+function draw() {
+  const sec=Math.ceil(remaining(state,Date.now())/1000);
+  el('time').textContent='00:'+String(sec).padStart(2,'0');
+  el('sets').textContent=state.sets+(state.sets>1?' séries validées':' série validée');
+  const phase=state.paused?'Pause':sec?'Repos en cours':state.sets?'Repos terminé':'Prêt pour la première série';
+  el('phase').textContent=phase;
+  if (!active) return;
+  const title='MorphoTrack · '+phase+' · '+state.sets;
+  if (title!==lastTitle && window.MediaMetadata) {
+    lastTitle=title;
+    media.metadata=new MediaMetadata({title,artist:'Test PACE 3',album:'Séance fictive'});
+  }
+}
+function keys() {
+  el('keys').replaceChildren();
+  for (const [a,name] of Object.entries(labels)) {
+    const tile=document.createElement('div'), label=document.createElement('b');
+    tile.className='key'+(counts[a]?' ok':'');
+    label.textContent=counts[a]?counts[a]+' reçue(s)':active&&!registered.has(a)?'Indisponible':'Non reçue';
+    tile.append(name,label); el('keys').append(tile);
+  }
+}
+async function command(action,remote) {
+  if (remote && !active) return;
+  if (remote) counts[action]=(counts[action]||0)+1;
+  const message=simulate(state,action,Date.now());
+  logEvent(remote?'Android':'Simulation',labels[action]+' · '+message); keys(); draw();
+  if (!active) return;
+  if (action==='pause') audio.pause();
+  if (action==='play') {
+    try { await audio.play(); } catch { if(active) stop('Lecture bloquée. Réactive le test.'); }
+  }
+}
+function stop(message='Test arrêté. Les résultats restent visibles.') {
+  active=false; generation++; clearInterval(interval);
+  for (const a of registered) media.setActionHandler(a,null);
+  registered.clear();
+  if (media) {media.metadata=null;media.playbackState='none';}
+  audio.pause();audio.removeAttribute('src');audio.load();
+  if(url) URL.revokeObjectURL(url);
+  url=null;lastTitle=null;state=initial();draw();keys();
+  el('power').textContent='Activer le test'; el('power').classList.remove('live');
+  el('status').textContent=message;
+}
+async function start() {
+  const token=++generation;
+  active=true;state=initial();
+  el('power').textContent='Arrêter le test';el('power').classList.add('live');
+  el('status').textContent='Activation du lecteur…';
+  try {
+    url=makeTrack();audio.src=url;
+    for (const a of Object.keys(labels)) {
+      try {media.setActionHandler(a,()=>command(a,true));registered.add(a);}
+      catch {logEvent('Navigateur',labels[a]+' indisponible');}
+    }
+    if (!registered.size) throw new Error();
+    keys();draw(); await audio.play();
+    if(token!==generation) return;
+    interval=setInterval(draw,250);
+    logEvent('Test','Lecteur démarré');
+  } catch { if(token===generation) stop('Activation impossible. Essaie Chrome sur Android et autorise la lecture audio.'); }
+}
+audio.onplaying=()=>{
+  if(!active)return;
+  if(state.paused){simulate(state,'play',Date.now());logEvent('Lecteur','Reprise externe');draw();}
+  media.playbackState='playing';
+  el('status').textContent='Lecteur actif · liaison montre à vérifier';
+};
+audio.onpause=()=>{
+  if(!active || !audio.paused)return;
+  media.playbackState='paused';
+  el('status').textContent='Lecture en pause · utilise Lecture pour reprendre.';
+  if(!state.paused){simulate(state,'pause',Date.now());logEvent('Lecteur','Pause externe');draw();}
+};
+el('power').onclick=()=>active?stop():start();
+el('clear').onclick=()=>{el('events').replaceChildren();for(const a in counts)delete counts[a];keys();};
+for (const [a,name] of Object.entries(labels)) {
+  const b=document.createElement('button');b.textContent=name;b.onclick=()=>command(a,false);el('manual').append(b);
+}
+if(!media?.setActionHandler) {
+  el('power').disabled=true;
+  el('status').textContent='Commandes multimédias indisponibles. Essaie Chrome sur Android.';
+}
+document.addEventListener('visibilitychange',()=>{if(active){logEvent('Page',document.hidden?'Masquée':'Visible');draw();}});
+window.addEventListener('pagehide',()=>{if(active)stop();});
+keys();
+</script>
+</html>

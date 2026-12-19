@@ -4,6 +4,31 @@ const L = require('./logic.js');
 const DEF = require('./programme-defaut.js');
 const clone = o => JSON.parse(JSON.stringify(o));
 
+// Prototype isolé de la montre. Temps fictif, commandes Android simulées.
+{
+  const html = require('fs').readFileSync(__dirname+'/test-coros.html','utf8');
+  const src = html.split('<script>')[1].split('</script>')[0];
+  new (require('vm').Script)(src);
+  assert(!/localStorage|indexedDB|fetch\(/.test(src));
+  const {initial,simulate,remaining} = require('vm').runInNewContext(
+    src.slice(src.indexOf('const initial'),src.indexOf('function logEvent'))+';({initial,simulate,remaining})');
+  const s = initial();
+  simulate(s,'nexttrack',10000);
+  simulate(s,'nexttrack',10100);
+  assert.equal(s.sets,1);
+  assert.equal(remaining(s,11000),29000);
+  simulate(s,'pause',15000);
+  assert.equal(remaining(s,60000),25000);
+  simulate(s,'play',60000);
+  assert.equal(remaining(s,85000),0);
+  simulate(s,'nexttrack',86000);
+  assert.equal(s.sets,2);
+  simulate(s,'previoustrack',88000);
+  simulate(s,'previoustrack',88100);
+  assert.equal(s.sets,1);
+  assert.equal(remaining(s,89000),0);
+}
+
 // Parcours historique → analyse → vues, sans accès au stockage du téléphone.
 {
   const context = require('vm').createContext({ assert, CIQUAL: [], bodySvg:()=>String(), navigator:{}, localStorage:{ getItem:()=>null } });
