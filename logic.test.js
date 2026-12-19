@@ -4,6 +4,14 @@ const L = require('./logic.js');
 const DEF = require('./programme-defaut.js');
 const clone = o => JSON.parse(JSON.stringify(o));
 
+{
+  const v={name:'Test',muscle:'dos',sets:2,min:8,max:10,rest:60,step:2,kind:'poly',joints:[],patterns:[]};
+  const e=L.personalExercise('perso-test',v);
+  assert.strictEqual(e.inc,2);
+  assert(!L.personalExercise('perso-test',{...v,min:11}));
+  assert(!L.personalExercise('perso-test',{...v,joints:['?']}));
+  assert.strictEqual(L.personalExercise('perso-test',{...v,seconds:true}).unit,'s');
+}
 // Éditeur de programmes : historique, indépendance et application différée.
 {
   const lib=require('./catalogue.js'), p=clone(DEF), s=p.sessions[0], e=s.ex[0];

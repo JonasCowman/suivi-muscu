@@ -1318,18 +1318,41 @@ function viewProgramCard() {
 const peDirty = () => !!ui.pe && JSON.stringify(ui.pe.p) !== ui.pe.orig;
 function openPe() { const p = db.pendingEdit?.program || baseProgram(); ui.pe = { p: JSON.parse(JSON.stringify(p)), orig: JSON.stringify(p), sid: null, i: null, pick: null, msg: '', err: '' }; }
 
+function personalList() {
+  const candidates=[...ui.pe.p.sessions,...db.program.sessions,...Object.values(db.logs).map(l=>l.recorded).filter(Boolean)];
+  const items=new Map();
+  for (const s of candidates) for (const e of s.ex) if (e.id.startsWith('perso-') && !items.has(e.id)) {
+    const {id,n,s,r,rest,unit,inc,muscles,joints,patterns,iso}=e;
+    items.set(id,{id,n,s,r,rest,unit,inc,muscles,joints,patterns,iso,separate:true});
+  }
+  return [...items.values()];
+}
+function peCustom() {
+  const tags = (id,obj)=>Object.entries(obj).map(([v,n])=>`<label class="cfgchk"><input type="checkbox" name="${id}" value="${v}">${esc(n)}</label>`).join('');
+  return `<h1>Exercice personnel</h1><div class="card">
+  <label>Nom<input id="pcName" maxlength="80"></label>
+  <label>Muscle principal<select id="pcMuscle"><option value="">Choisir</option>${Object.entries(MUSCLES).map(([k,n])=>'<option value="'+k+'">'+esc(n)+'</option>').join('')}</select></label>
+  <label>Type<select id="pcKind"><option value="poly">Polyarticulaire</option><option value="iso">Isolation</option></select></label>
+  <label>Unité<select id="pcUnit"><option value="rep">Répétitions</option><option value="s">Secondes</option></select></label>
+  ${[['Sets','Séries (1–10)'],['Min','Minimum'],['Max','Maximum'],['Rest','Repos en secondes (10–600)'],['Step','Palier en kg (répétitions uniquement)']].map(([k,n])=>'<label>'+n+'<input type="number" step="any" id="pc'+k+'"></label>').join('')}
+  <details><summary>Articulations et mouvements</summary>${tags('pcJoint',JOINTS)}${tags('pcPattern',PATTERNS)}</details>
+  <p class="mut">Sélectionne les zones concernées pour relier les alertes. Pas de vérification morphologique automatique pour un exercice personnel.</p>
+  <button class="primary" data-a="pe-custom-ok">Ajouter à la séance</button></div>`;
+}
+
 function pePanel(pe, s) {
   const close = '<button class="ghost" data-a="pe-back">‹ Retour</button>';
+  if (pe.panel === 'custom') return close + peCustom();
   if (pe.panel === 'catalog') {
     const muscles = [...new Set(CATALOGUE.map(mainMuscle))];
-    return close + '<h1>Ajouter un exercice</h1><div class="card"><input id="peQuery" type="search" placeholder="Rechercher un exercice" aria-label="Rechercher un exercice" style="width:100%">' +
+    return close + '<h1>Ajouter un exercice</h1><button data-a="pe-custom">＋ Créer un exercice personnel</button><div class="card"><input id="peQuery" type="search" placeholder="Rechercher un exercice" aria-label="Rechercher un exercice" style="width:100%">' +
       '<select id="peMuscle" aria-label="Groupe musculaire" style="width:100%;margin-top:10px"><option value="">Tous les muscles</option>' +
       muscles.map(m => '<option value="'+esc(m)+'">'+esc(MUSCLES[m] || m)+'</option>').join('') + '</select></div><div id="peResults">'+peResults(s,'','')+'</div>';
   }
   if (pe.panel === 'add') {
     const c = pe.c, last = lastReference(db.logs,c.id);
     const model = LIBRARY.UPPER_LOWER.sessions.flatMap(x=>x.ex).find(x=>x[0]===c.id);
-    const count = last?.meta?.n || model?.[1] || '';
+    const count = last?.meta?.n || c.s || model?.[1] || '';
     return close + '<h1>'+esc(c.n)+'</h1><div class="card"><p>'+esc(c.cue || '')+'</p>' +
       '<label>Séries <input id="peCount" type="number" min="1" max="10" inputmode="numeric" value="'+esc(count)+'"></label>' +
       '<p class="mut">Repos '+mmss(c.rest)+' · Réglages modifiables après l’ajout.</p>' +
@@ -1364,7 +1387,8 @@ function pePanel(pe, s) {
 function peResults(s, query, muscle) {
   const norm = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
   const tags = profTags();
-  return CATALOGUE.filter(c => (!muscle || mainMuscle(c)===muscle) && norm(c.n).includes(norm(query.trim()))).map(c=>{
+  const personal = personalList().filter(c=> !s.ex.some(x=>x.id===c.id) && (!muscle || mainMuscle(c)===muscle) && norm(c.n).includes(norm(query.trim()))).map(c=>'<button class="card pe-ses" data-a="pe-add" data-v="'+esc(c.id)+'">'+esc(c.n)+' · Personnel</button>').join('');
+  return personal + CATALOGUE.filter(c => (!muscle || mainMuscle(c)===muscle) && norm(c.n).includes(norm(query.trim()))).map(c=>{
     const why = s.ex.some(x=>x.id===c.id) ? 'Déjà présent' : editorStatus(c,db.profile,tags,week());
     const warning = (db.profile.trackedZones || []).some(z=>z.tags.some(t=>exTags(c).includes(t)));
     const note = why || (warning?'Zone surveillée':c.recommendedFor?.some(t=>tags.includes(t))?'Adapté à ton profil':'Compatible');
@@ -1499,7 +1523,7 @@ function peClick(a, t) {
   const page = panel => { Object.assign(pe,{panel,err:'',msg:''}); render(); window.scrollTo(0,0); };
   const changed = () => { pe.i = pe.pick = null; page(null); };
   const fail = msg => { pe.err = msg; $('#peNote').innerHTML = peNote(); };
-  if (a === 'pe-back') { if (pe.panel==='copy') pe.sid=null; return page(pe.panel==='add'?'catalog':null); }
+  if (a === 'pe-back') { if (pe.panel==='copy') pe.sid=null; return page(['add','custom'].includes(pe.panel)?'catalog':null); }
   if (a === 'pe-order') {
     const i=+t.dataset.v, j=i+Number(t.dataset.d), list=pe.p.sessions;
     if (list[j]) [list[i],list[j]]=[list[j],list[i]];
@@ -1528,15 +1552,26 @@ function peClick(a, t) {
     if (whole) pe.sid=null;
     return changed();
   }
+  if (a==='pe-custom') return page('custom');
+  if (a==='pe-custom-ok') {
+    const field=k=>$('#pc'+k).value, checks=k=>Array.from(document.querySelectorAll('input[name="pc'+k+'"]:checked'),x=>x.value);
+    const x=personalExercise('perso-'+crypto.randomUUID().slice(0,20),{
+      name:field('Name'),muscle:field('Muscle'),kind:field('Kind'),seconds:field('Unit')==='s',
+      sets:+field('Sets'),min:+field('Min'),max:+field('Max'),rest:+field('Rest'),step:+field('Step'),
+      joints:checks('Joint'),patterns:checks('Pattern')
+    });
+    if (!x) return fail('Vérifie le nom, le muscle, les séries, le repos et la fourchette (1–100 reps ou 5–600 s). Palier de plus de 0 à 20 kg en répétitions.');
+    s.ex.push(x); pe.i=s.ex.length-1; pe.pick=null; return page(null);
+  }
   if (a==='pe-add') {
-    pe.c=CATALOGUE.find(x=>x.id===t.dataset.v);
+    pe.c=[...CATALOGUE,...personalList()].find(x=>x.id===t.dataset.v);
     return page('add');
   }
   if (a==='pe-insert') {
     const n=Number($('#peCount').value), c=pe.c;
     if (!isInt(n,1,10)) return fail('Choisis de 1 à 10 séries.');
-    if (editorStatus(c,db.profile,profTags(),week()) || s.ex.some(x=>x.id===c.id)) return fail('Exercice indisponible.');
-    const x=toProgramEx(c,n,LIBRARY.BLOCKS,profTags()), last=lastReference(db.logs,c.id);
+    if ((!c.id.startsWith('perso-') && editorStatus(c,db.profile,profTags(),week())) || s.ex.some(x=>x.id===c.id)) return fail('Exercice indisponible.');
+    const x=c.id.startsWith('perso-') ? {...c,s:n} : toProgramEx(c,n,LIBRARY.BLOCKS,profTags()), last=lastReference(db.logs,c.id);
     x.separate=true;
     if (last && $('input[name="peRef"]:checked')?.value==='resume') {
       const range=rangeFor(week(),x).join('-');

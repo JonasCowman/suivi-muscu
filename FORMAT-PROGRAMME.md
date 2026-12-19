@@ -11,6 +11,8 @@ Garde les identifiants existants quand tu renommes ou déplaces une séance. Cha
 
 La sauvegarde complète contient aussi les séances réalisées, leur contexte et les éventuelles modifications planifiées. Le fichier du programme seul ne suffit pas pour restaurer ces données.
 
+Les exercices personnels portent un identifiant unique préfixé par `perso-`. Leurs paramètres, muscle principal et associations articulaires font partie de la séance. Ils restent proposés dans le catalogue tant qu’ils figurent dans le programme ou dans une séance archivée.
+
 ## Importer un programme
 
 Un programme est un fichier JSON. Le plus simple : dans l'appli, onglet **Profile › Programme › Télécharger (modèle)**. Modifie ce fichier, puis importe-le avec **Importer**. Si le fichier contient une erreur, l'appli la signale et garde l'ancien programme.
