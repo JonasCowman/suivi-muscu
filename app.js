@@ -75,6 +75,14 @@ function hintFor(e, sid, key = wk()) {
   const { past, efforts, guard: alert } = applyGuard(all, all.map(t => effortOf(t.sets, rirFor(progWeek(t.key), e, prevFatigue(t.key)))), guardOf(e, sid, key));
   const last = past[past.length - 1];
   const hint = progressionHint(last && last.sets, { range: rangeFor(progWeek(key), e), need: last ? setsFor(progWeek(last.key), e, prevFatigue(last.key)) : e.s, inc: incFor(e), light: light(key), past: past.map(t => t.sets), efforts, guard: alert, n: plannedSets(key, e), unit: e.unit });
+  if (!last && e.formatChanged && !e.unit && alert.state==='ok') {
+    const old = lastReference(Object.fromEntries(Object.entries(db.logs).filter(([k])=>k.endsWith('|'+sid) && k.slice(0,10)<e.since)),e.id);
+    const kg = old?.sets.at(-1)?.kg;
+    if (Number.isFinite(kg)) {
+      hint.kg=kg;
+      hint.text='Dernière charge : '+fmt(kg)+' kg. Nouveau format, objectif après une séance complète.';
+    }
+  }
   hint.blockAdvice = light(key) || alert.state !== 'ok' || alert.exit;
   return hint;
 }
@@ -107,8 +115,9 @@ function viewNextWeek() {
   else if (!db.fatigue[wk()] && key > mondayOf(P.start)) h += `<div class="banner info">Bilan de fatigue pas encore fait : la semaine peut encore devenir allégée.</div>`;
   // Charges : connues seulement quand la même séance de cette semaine est faite (choix de l'utilisateur)
   const started = wk() >= mondayOf(P.start);
-  for (const s of P.sessions) {
-    const known = !started || sessionDone(wk(), s.id);
+  if (db.pendingEdit) h += '<div class="banner info">Modifications prévues lundi. Les objectifs seront recalculés à cette date.</div>';
+  for (const s of (db.pendingEdit?.program || P).sessions) {
+    const known = !db.pendingEdit && (!started || sessionDone(wk(), s.id));
     h += `<h2>${esc(s.name)}</h2><div class="card">${known ? '' : '<div class="mut" style="padding-bottom:4px">Charges connues après ta séance de cette semaine.</div>'}${s.ex.map(e => { const rr = rangeFor(w, e); return `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${setsFor(w, e, f)} × ${rr[0]}-${rr[1]}${e.unit === 's' ? ' s' : ` · RIR ${esc(rirFor(w, e, f))}`}</span></div>${known ? `<div class="mut">${esc(hintFor(e, s.id, from).text)}</div>` : ''}</div>`; }).join('')}</div>`;
   }
   return h + back;
@@ -197,12 +206,13 @@ function trendFor(e, sid, key = wk(), logs = db.logs) {
   const fatigue = Math.max(prevFatigue(key), db.fatigue[key]?.count || 0);
   // Inclure le bilan articulaire du jour, même après la dernière séance terminée.
   const g = guard(logs, db.profile.trackedZones || [], e, sid, addDays(key,7), Date.now(), plannedSets, exsOf), history = [];
-  const shared = e.cat === 'postural' || P.linked?.includes(e.id);
+  const shared = sharedExercise(P,e);
   for (const k of g.order) {
     const [day, id] = k.split('|'), log = logs[k];
     if (g.before[k] !== 'ok') { history.length = 0; continue; }
-    if ((!shared && id !== sid) || log.light || (day === key && !log.done)) continue;
-    const session = P.sessions.find(x => x.id === id);
+    if (!referenceAllowed(P,e,sid,id,day,log)) continue;
+    if ((!shared && id !== sid && id !== e.resumeSid) || log.light || (day === key && !log.done)) continue;
+    const session = log.recorded || P.sessions.find(x => x.id === id);
     if (!session) continue;
     const item = exsOf(session, log).find(x => x.id === e.id);
     if (!item && !log.ex[e.id] && !log.swap?.[e.orig || e.id]) continue;
@@ -266,7 +276,7 @@ function decisionJournal(id, limit = Infinity) {
   for (let i=all.length-1; i>=0 && items.length<limit; i--) {
     const [k,l] = all[i], [key,sid] = k.split('|');
     if (!doneSets(l.ex[id]).length) continue;
-    const s = P.sessions.find(x=>x.id===sid), entry = l.decisions?.[id] || {};
+    const s = l.recorded || P.sessions.find(x=>x.id===sid), entry = l.decisions?.[id] || {};
     const saved = typeof entry.reason === 'string';
     let {state, reason} = entry;
     if (!saved) {
@@ -325,7 +335,7 @@ function trendCard(e, s, log, w) {
 function trendSummary() {
   const groups = {}, seen = new Set();
   for (const s of P.sessions) for (const e of exsOf(s, db.logs[wk()+'|'+s.id] || {ex:{}})) {
-    const id = (P.linked?.includes(e.id) || e.cat === 'postural' ? '' : s.id+'|') + e.id;
+    const id = (sharedExercise(P,e) ? '' : s.id+'|') + e.id;
     if (seen.has(id) || e.unit === 's' || !plannedSets(wk(),e)) continue;
     seen.add(id);
     const {state} = trendFor(e,s.id);
@@ -504,6 +514,7 @@ function viewSwap(e, s, log, w) {
 
 // Applique le remplacement choisi. log.swap reste indexé sur l'exercice d'origine du programme (A → B → C : { A: C })
 function doSwap(always) {
+  if (always && db.pendingEdit) return alert('Une modification est prévue lundi. Choisis un remplacement pour aujourd’hui ou modifie le programme prévu.');
   const { s, log, exs } = sessionState(), e = exs.find(x => x.id === ui.swap), c = CATALOGUE.find(x => x.id === ui.swapPick);
   const origId = e && (e.orig || e.id), orig = e && s.ex.find(x => x.id === origId);
   if (!e || !c || doneSets(log.ex[e.id]).length || [...s.ex, ...exs].some(x => x.id === c.id)) return render();
@@ -1084,7 +1095,7 @@ function stopScan() {
 const historyDate = r => (r.dated ? '' : 'Semaine du ') + frDate(r.date);
 const loadLabel = kg => kg === 0 ? 'PDC' : String(kg).replace('.',',')+' kg';
 function performanceCard(r, editable, prev) {
-  const session = db.logs[r.k].decisions?.[r.id]?.session || P.sessions.find(s=>s.id===r.sid)?.name || r.sid;
+  const session = db.logs[r.k].decisions?.[r.id]?.session || db.logs[r.k].recorded?.name || P.sessions.find(s=>s.id===r.sid)?.name || r.sid;
   const ready = x => !x.light && x.low === x.kg && !x.sets.some(s=>s.stop);
   const comparable = prev && (r.sid === prev.sid || P.linked?.includes(r.id)) && ready(r) && ready(prev) && r.kg === prev.kg && r.sets.length === prev.sets.length;
   const delta = comparable ? r.reps - prev.reps : 0;
@@ -1205,9 +1216,12 @@ function viewStats() {
   // Exercices sortis du programme ayant une courbe (nom inconnu si leur programme a été remplacé avant l'ajout de oldEx)
   const olds = [...new Set(Object.values(db.logs).flatMap(l => Object.keys(l.ex)))].filter(id => !exById(id) && performanceRows(db.logs,id).length).map(id => ({ id, n: (db.oldEx[id] || {}).n || id }));
   const option = e => `<option value="${e.id}" ${e.id === ui.chartEx ? 'selected' : ''}>${esc(e.n)}</option>`;
-  if (![...opts,...olds].some(e=>e.id===ui.chartEx)) ui.chartEx = (P.keyLifts || []).find(id=>opts.some(e=>e.id===id)) || opts[0]?.id || olds[0]?.id;
+  const scope=olds.length ? ui.chartScope || 'all' : 'all';
+  const visible=scope==='old'?[]:opts, archived=scope==='active'?[]:olds;
+  if (![...visible,...archived].some(e=>e.id===ui.chartEx)) ui.chartEx = (P.keyLifts || []).find(id=>visible.some(e=>e.id===id)) || visible[0]?.id || archived[0]?.id;
+  const filters=olds.length ? `<div class="pe-tools">${[['all','Tous'],['active','Actuels'],['old','Archivés']].map(([k,label])=>`<button data-a="chart-scope" data-v="${k}" aria-pressed="${scope===k}" class="${scope===k?'primary':'ghost'}">${label}</button>`).join('')}</div>` : '';
   const rows = performanceRows(db.logs,ui.chartEx);
-  let h = `<h1>Progrès</h1><div class="card"><select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${opts.map(option).join('')}${olds.length ? `<optgroup label="Anciens exercices">${olds.map(option).join('')}</optgroup>` : ''}</select>`;
+  let h = `<h1>Progrès</h1><div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
   const latest = rows[0], session = latest && P.sessions.find(s=>s.id===latest.sid);
   const active = session && exsOf(session,db.logs[latest.k]).find(e=>e.id===ui.chartEx);
   if (active) {
@@ -1289,6 +1303,7 @@ function viewProgramCard() {
   const origin = P.generated ? 'créé dans l\'appli' : JSON.stringify(baseProgram()) === JSON.stringify(DEFAULT_PROGRAM) ? 'par défaut' : 'importé';
   let h = `<h2>Programme</h2><div class="card"><div style="font-weight:600">${esc(P.name)}</div><div class="mut">${P.weeks} semaines · ${P.sessions.length} séances par semaine · ${P.mesos.filter(m => !m.deload).length} mésocycles · ${origin}</div>`;
   h += `<div class="row" style="margin-top:10px"><button style="flex:1" data-a="prog-export">Télécharger (modèle)</button><button style="flex:1" data-a="prog-import">Importer</button><input type="file" accept="application/json,.json" id="progFile" hidden></div>`;
+  if (db.pendingEdit) h += `<div class="banner info">Modifications prévues le ${esc(frDate(db.pendingEdit.date))}. L’éditeur ouvre cette version.<button data-a="cancel-edit">Annuler les modifications prévues</button></div>`;
   if (db.profile) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="pe-open">Modifier le programme ›</button>`;
   h += `<button style="width:100%;min-height:44px;margin-top:8px" data-a="gen-open">${db.profile ? 'Créer un programme' : 'Adapter à mon corps et ma salle'}</button>`;
   if (db.profile && db.prev) h += `<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="prog-prev">Revenir au programme précédent : ${esc(db.prev.program.name)}</button>`;
@@ -1301,14 +1316,79 @@ function viewProgramCard() {
 // ui.pe = { p : brouillon, orig : programme au départ (JSON), sid : séance ouverte, i : exercice ouvert, pick : voisin choisi pour un superset, msg, err }
 // Rien n'est enregistré avant « Enregistrer » (validateProgram) ; l'ancien programme va dans db.prev
 const peDirty = () => !!ui.pe && JSON.stringify(ui.pe.p) !== ui.pe.orig;
-function openPe() { const p = baseProgram(); ui.pe = { p: JSON.parse(JSON.stringify(p)), orig: JSON.stringify(p), sid: null, i: null, pick: null, msg: '', err: '' }; }
+function openPe() { const p = db.pendingEdit?.program || baseProgram(); ui.pe = { p: JSON.parse(JSON.stringify(p)), orig: JSON.stringify(p), sid: null, i: null, pick: null, msg: '', err: '' }; }
+
+function pePanel(pe, s) {
+  const close = '<button class="ghost" data-a="pe-back">‹ Retour</button>';
+  if (pe.panel === 'catalog') {
+    const muscles = [...new Set(CATALOGUE.map(mainMuscle))];
+    return close + '<h1>Ajouter un exercice</h1><div class="card"><input id="peQuery" type="search" placeholder="Rechercher un exercice" aria-label="Rechercher un exercice" style="width:100%">' +
+      '<select id="peMuscle" aria-label="Groupe musculaire" style="width:100%;margin-top:10px"><option value="">Tous les muscles</option>' +
+      muscles.map(m => '<option value="'+esc(m)+'">'+esc(MUSCLES[m] || m)+'</option>').join('') + '</select></div><div id="peResults">'+peResults(s,'','')+'</div>';
+  }
+  if (pe.panel === 'add') {
+    const c = pe.c, last = lastReference(db.logs,c.id);
+    const model = LIBRARY.UPPER_LOWER.sessions.flatMap(x=>x.ex).find(x=>x[0]===c.id);
+    const count = last?.meta?.n || model?.[1] || '';
+    return close + '<h1>'+esc(c.n)+'</h1><div class="card"><p>'+esc(c.cue || '')+'</p>' +
+      '<label>Séries <input id="peCount" type="number" min="1" max="10" inputmode="numeric" value="'+esc(count)+'"></label>' +
+      '<p class="mut">Repos '+mmss(c.rest)+' · Réglages modifiables après l’ajout.</p>' +
+      (last ? '<h2>Dernière séance hors semaine allégée</h2><p>'+esc(last.date)+' · '+last.sets.map(x=>esc(x.reps)+' × '+esc(x.kg)+' kg').join(' · ')+'</p>' +
+        '<label class="cfgchk"><input type="radio" name="peRef" value="new" checked> Recommencer sans objectif hérité</label>' +
+        '<label class="cfgchk"><input type="radio" name="peRef" value="resume"> Reprendre si le format correspond</label>' : '') +
+      '<button class="primary" data-a="pe-insert">Ajouter à la séance</button></div>';
+  }
+  if (pe.panel === 'review') {
+    const {started,locked} = editorWeek(db.logs,wk(),db.program,pe.p);
+    const date = addDays(wk(),7), conflict = db.next && db.next.start <= date;
+    const before = db.program.sessions, after = pe.p.sessions;
+    const changes = after.filter((x,i)=>JSON.stringify(x)!==JSON.stringify(before[i])).map(x=>esc(x.name)+' · '+x.ex.length+' exercices')
+      .concat(before.filter(x=>!after.some(y=>y.id===x.id)).map(x=>'Retrait de '+esc(x.name)));
+    return close + '<h1>Enregistrer les modifications</h1><div class="card">'+changes.map(x=>'<p>'+x+'</p>').join('')+
+      '<p class="mut">Les performances et les semaines du cycle sont conservées.</p></div><div class="card"><h2>Quand appliquer ?</h2>' +
+      '<label class="cfgchk"><input type="radio" name="peWhen" value="now" '+(locked?'disabled':!started || conflict?'checked':'')+'> Dès maintenant</label>' +
+      (locked ? '<p class="mut">Une séance modifiée est déjà commencée ou terminée cette semaine.</p>' : '') +
+      '<label class="cfgchk"><input type="radio" name="peWhen" value="later" '+(conflict?'disabled':started?'checked':'')+'> '+esc(frDate(date))+'</label>' +
+      (conflict ? '<p>Un nouveau cycle commence avant cette échéance.</p>' : '') +
+      '<button class="primary" data-a="pe-confirm" '+(locked && conflict?'disabled':'')+'>Confirmer</button></div>';
+  }
+  const action = pe.panel, copy = action==='copy';
+  return close + '<h1>'+({copy:'Dupliquer la séance',create:'Nouvelle séance',rename:'Nom et jour'})[action]+'</h1><div class="card">' +
+    '<label>Nom<input style="width:100%" maxlength="80" id="peName" value="'+esc(copy ? (s.name+' · copie').slice(0,80) : s?.name || '')+'"></label>' +
+    '<label>Jour facultatif<select id="peDay" style="width:100%"><option value="">Sans jour défini</option>' +
+    ['Dimanche','Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi'].map((d,i)=>'<option value="'+i+'" '+(!copy && s?.dow===i?'selected':'')+'>'+d+'</option>').join('') +
+    '</select></label>'+(copy?'<p>La copie aura sa propre progression. Les réglages et supersets seront conservés.</p>':'')+
+    '<button class="primary" data-a="pe-name-ok">Valider</button></div>';
+}
+
+function peResults(s, query, muscle) {
+  const norm = t => t.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+  const tags = profTags();
+  return CATALOGUE.filter(c => (!muscle || mainMuscle(c)===muscle) && norm(c.n).includes(norm(query.trim()))).map(c=>{
+    const why = s.ex.some(x=>x.id===c.id) ? 'Déjà présent' : editorStatus(c,db.profile,tags,week());
+    const warning = (db.profile.trackedZones || []).some(z=>z.tags.some(t=>exTags(c).includes(t)));
+    const note = why || (warning?'Zone surveillée':c.recommendedFor?.some(t=>tags.includes(t))?'Adapté à ton profil':'Compatible');
+    return '<button class="card pe-ses" data-a="pe-add" data-v="'+esc(c.id)+'" '+(why?'disabled':'')+'><span>'+esc(c.n)+'</span><span class="mut">'+esc(note)+'</span></button>';
+  }).join('') || '<p>Aucun exercice trouvé.</p>';
+}
+
+function peStructure(pe,s) {
+  if (!s) return pe.p.sessions.map((x,i)=>`<div class="card"><button class="pe-ses" style="width:100%" data-a="pe-ses" data-v="${x.id}"><span>${esc(x.name)}</span><span class="mut">${x.ex.length} exercices ›</span></button>
+    <div class="pe-tools"><button data-a="pe-order" data-v="${i}" data-d="-1" aria-label="Monter ${esc(x.name)}" ${i?'':'disabled'}>↑</button>
+    <button data-a="pe-order" data-v="${i}" data-d="1" aria-label="Descendre ${esc(x.name)}" ${i+1===pe.p.sessions.length?'disabled':''}>↓</button>
+    <button data-a="pe-copy" data-v="${x.id}">Dupliquer</button></div></div>`).join('') +
+    '<button class="primary" data-a="pe-create">＋ Ajouter une séance</button>';
+  return '<div class="pe-tools"><button data-a="pe-rename">Nom et jour</button><button class="ghost" data-a="pe-delete">Supprimer</button></div>' +
+    s.ex.map((e,k)=>peExRow(pe.p,s,e,k)).join('') +
+    '<button class="primary" data-a="pe-catalog">＋ Ajouter un exercice</button>';
+}
 
 function viewProgEdit() {
   const pe = ui.pe, p = pe.p, s = p.sessions.find(x => x.id === pe.sid), dirty = peDirty();
+  if (pe.panel) return '<div class="pe-panel">'+pePanel(pe,s)+'</div><div id="peNote" class="pe-note" role="alert">'+peNote()+'</div>';
   let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="${s ? 'pe-sessions' : 'pe-close'}" aria-label="${s ? 'Retour aux séances' : 'Fermer sans enregistrer'}" style="padding:4px 10px;font-size:22px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${s ? esc(s.name) : 'Modifier le programme'}</h1></div>`;
   h += `<div class="mut" style="margin-bottom:10px">${dirty ? 'Changements pas encore enregistrés.' : 'Hors séance : rien ne change avant « Enregistrer ».'}</div>`;
-  if (!s) h += p.sessions.map(x => `<button class="card pe-ses" data-a="pe-ses" data-v="${x.id}"><span>${esc(x.name)}</span><span class="mut">${x.ex.length} exercices ›</span></button>`).join('');
-  else s.ex.forEach((e, k) => { h += peExRow(p, s, e, k); });
+  h += peStructure(pe,s);
   // Messages dans une zone fixe au-dessus des boutons : visibles quel que soit l'endroit de la liste
   h += `<div id="peNote" class="pe-note" aria-live="polite">${peNote()}</div>`;
   return h + `<div class="bottom"><button style="flex:1" data-a="pe-close">Annuler</button><button class="primary" style="flex:1" data-a="pe-save"${dirty ? '' : ' disabled'}>Enregistrer</button></div>`;
@@ -1317,10 +1397,10 @@ function viewProgEdit() {
 // Une ligne d'exercice : nom et résumé (ouvre la fiche), ↑ ↓
 function peExRow(p, s, e, k) {
   const { a } = pairInfo(s.ex, k), open = ui.pe.i === k;
-  const tags = [a >= 0 ? `Superset ${a === k ? 'A' : 'B'}` : '', (p.linked || []).includes(e.id) ? 'Progression commune' : '', Array.isArray(e.warm) ? 'Échauffement perso' : ''].filter(Boolean);
+  const tags = [a >= 0 ? `Superset ${a === k ? 'A' : 'B'}` : '', !e.separate && (p.linked || []).includes(e.id) ? 'Progression commune' : '', Array.isArray(e.warm) ? 'Échauffement perso' : ''].filter(Boolean);
   let h = `<div class="card pe-ex${a >= 0 ? ' pe-ss' : ''}"><div class="row" style="gap:6px"><button class="pe-name" data-a="pe-ex" data-v="${k}" aria-expanded="${open}"><b>${esc(e.n)}</b><span class="mut" id="peSum${k}">${peSum(e)}</span>${tags.length ? `<span class="pe-tags">${tags.map(t => `<span class="tag">${t}</span>`).join('')}</span>` : ''}</button>`;
   h += `<button class="pe-mv" data-a="pe-move" data-v="${k}" data-d="-1"${k ? '' : ' disabled'} aria-label="Monter ${esc(e.n)}">↑</button><button class="pe-mv" data-a="pe-move" data-v="${k}" data-d="1"${k < s.ex.length - 1 ? '' : ' disabled'} aria-label="Descendre ${esc(e.n)}">↓</button></div>`;
-  return h + (open ? peExForm(p, s, e, k) : '') + `</div>`;
+  return h + (open ? peExForm(p, s, e, k) + '<button class="ghost" data-a="pe-remove">Retirer cet exercice</button>' : '') + `</div>`;
 }
 
 const peNote = () => (ui.pe.err ? `<div class="err" role="alert">${esc(ui.pe.err)}</div>` : ui.pe.msg ? `<div class="banner info">${esc(ui.pe.msg)}</div>` : '');
@@ -1329,7 +1409,7 @@ const peNum = (k, v, min, max, label, extra = '') => `<label class="pe-f"><span>
 
 // Fiche d'un exercice : séries, reps, repos, superset, progression commune, échauffement
 function peExForm(p, s, e, k) {
-  const sec = e.unit === 's', twins = linkTwins(p, e.id).filter(x => x.id !== s.id), linked = (p.linked || []).includes(e.id);
+  const sec = e.unit === 's', twins = linkTwins(p, e.id).filter(x => x.id !== s.id), linked = !e.separate && (p.linked || []).includes(e.id);
   let h = `<div class="swapbox"><div class="cfgsec"><div class="row" style="gap:8px">${peNum('s', e.s, 1, 10, 'Séries')}${peNum('rest', e.rest, 10, 600, 'Repos (s)')}</div>`;
   if (e.extra) h += `<div class="mut">+${e.extra.s} série${e.extra.s > 1 ? 's' : ''} des semaines ${e.extra.from} à ${e.extra.to} (bloc 4), gardée${e.extra.s > 1 ? 's' : ''}.</div>`;
   if (fixedRange(e)) h += `<div class="row" style="gap:8px">${peNum('r0', e.r[0], sec ? 5 : 1, sec ? 600 : 100, sec ? 'Secondes min' : 'Reps min')}${peNum('r1', e.r[1], sec ? 5 : 1, sec ? 600 : 100, sec ? 'Secondes max' : 'Reps max')}</div>`;
@@ -1360,8 +1440,9 @@ function pePair(s, k) {
 function peLink(p, e, twins) {
   const names = twins.map(x => `« ${esc(x.name)} »`).join(', ');
   let h = `<div class="cfgsec"><div class="cfgt">Progression commune</div>`;
-  if (!linkable(p, e.id)) return h + `<div class="mut">Aussi dans ${names}, avec d'autres séries ou une autre fourchette : progression séparée.</div></div>`;
-  return h + `<label class="cfgchk"><input type="checkbox" data-a="pe-link" data-ex="${e.id}"${(p.linked || []).includes(e.id) ? ' checked' : ''}><span>Avec ${names}</span></label><div class="mut">L'objectif part de ta dernière séance de cet exercice, quelle que soit la séance.</div></div>`;
+  const copies = p.sessions.flatMap(x=>x.ex.filter(y=>y.id===e.id));
+  if (!copies.every(x=>linkSig(x)===linkSig(e))) return h + `<div class="mut">Aussi dans ${names}, avec d'autres séries ou une autre fourchette : progression séparée.</div></div>`;
+  return h + `<label class="cfgchk"><input type="checkbox" data-a="pe-link" data-ex="${e.id}"${!e.separate && (p.linked || []).includes(e.id) ? ' checked' : ''}><span>Avec ${names}</span></label><div class="mut">L'objectif part de ta dernière séance de cet exercice, quelle que soit la séance.</div></div>`;
 }
 
 // Échauffement : calcul automatique (tes règles) ou liste perso ; jamais pour un exercice en durée
@@ -1415,6 +1496,77 @@ function peInput(i) {
 
 function peClick(a, t) {
   const pe = ui.pe, s = pe.p.sessions.find(x => x.id === pe.sid), e = s && s.ex[pe.i];
+  const page = panel => { Object.assign(pe,{panel,err:'',msg:''}); render(); window.scrollTo(0,0); };
+  const changed = () => { pe.i = pe.pick = null; page(null); };
+  const fail = msg => { pe.err = msg; $('#peNote').innerHTML = peNote(); };
+  if (a === 'pe-back') { if (pe.panel==='copy') pe.sid=null; return page(pe.panel==='add'?'catalog':null); }
+  if (a === 'pe-order') {
+    const i=+t.dataset.v, j=i+Number(t.dataset.d), list=pe.p.sessions;
+    if (list[j]) [list[i],list[j]]=[list[j],list[i]];
+    return peSet(pe.p);
+  }
+  if (a === 'pe-copy') pe.sid=t.dataset.v;
+  if (['pe-create','pe-copy','pe-rename','pe-catalog'].includes(a)) return page(a.slice(3));
+  if (a === 'pe-name-ok') {
+    const name=$('#peName').value.trim(), day=$('#peDay').value;
+    if (!name || name.length>80) return fail('Donne un nom de 1 à 80 caractères.');
+    if (pe.panel==='rename') {
+      s.name=name;
+      if (day==='') delete s.dow;
+      else { s.dow=Number(day); pe.p.customDays=true; }
+    } else {
+      const id='s-'+crypto.randomUUID().slice(0,18);
+      pe.sid=editorSession(pe.p,s,id,name,day).id;
+    }
+    return changed();
+  }
+  if (a === 'pe-delete' || a === 'pe-remove') {
+    const whole=a==='pe-delete';
+    if (whole && pe.p.sessions.length===1) return fail('Garde au moins une séance.');
+    if (!confirm('Retirer « '+(whole?s.name:e.n)+' » du programme ? Les performances sont conservées.')) return;
+    removePart(pe.p,s,whole?null:pe.i);
+    if (whole) pe.sid=null;
+    return changed();
+  }
+  if (a==='pe-add') {
+    pe.c=CATALOGUE.find(x=>x.id===t.dataset.v);
+    return page('add');
+  }
+  if (a==='pe-insert') {
+    const n=Number($('#peCount').value), c=pe.c;
+    if (!isInt(n,1,10)) return fail('Choisis de 1 à 10 séries.');
+    if (editorStatus(c,db.profile,profTags(),week()) || s.ex.some(x=>x.id===c.id)) return fail('Exercice indisponible.');
+    const x=toProgramEx(c,n,LIBRARY.BLOCKS,profTags()), last=lastReference(db.logs,c.id);
+    x.separate=true;
+    if (last && $('input[name="peRef"]:checked')?.value==='resume') {
+      const range=rangeFor(week(),x).join('-');
+      if (!canResume(last,n,range))
+        return fail('Séries ou fourchette différentes. Ajuste le format ou choisis de recommencer.');
+      x.resumeSid=last.sid; x.resumeUntil=last.key;
+    } else x.since=wk();
+    s.ex.push(x); pe.i=s.ex.length-1; pe.pick=null;
+    page(null);
+    $('.pe-ex:last-of-type')?.scrollIntoView({block:'center'});
+    return;
+  }
+  if (a==='pe-confirm') {
+    const when=$('input[name="peWhen"]:checked')?.value;
+    if (!when) return fail('Choisis une date disponible.');
+    const date=addDays(wk(),7);
+    if (when==='later') {
+      if (db.next && db.next.start<=date) return fail('Le nouveau cycle commence avant cette date.');
+      db.pendingEdit={date,program:pe.p};
+      ui.progOk='Modifications prévues le '+frDate(date)+'.';
+    } else {
+      if (editorWeek(db.logs,wk(),db.program,pe.p).locked) return fail('Cette séance a déjà commencé.');
+      installEdit(db,pe.p,wk());
+      ui.sid=ui.open=ui.chartEx=null;
+      ui.progOk='Programme modifié. Tes performances sont conservées.';
+    }
+    ui.pe=null; ui.progErr=[]; save(); applyProgram(); render();
+    $('[data-a=pe-open]')?.scrollIntoView({block:'center'});
+    return;
+  }
   if (a === 'pe-close') { if (!peDirty() || confirm('Quitter sans enregistrer tes changements ?')) { ui.pe = null; render(); } }
   else if (a === 'pe-sessions') { Object.assign(pe, { sid: null, i: null, pick: null, msg: '', err: '' }); render(); }
   else if (a === 'pe-ses') { Object.assign(pe, { sid: t.dataset.v, i: null, pick: null, msg: '', err: '' }); window.scrollTo(0, 0); render(); }
@@ -1441,7 +1593,13 @@ function peClick(a, t) {
   else if (a === 'pe-unpair') peSet(setPair(pe.p, pe.sid, +t.dataset.v, null) || null, 'Superset séparé.');
   else if (a === 'pe-link') {
     const q = JSON.parse(JSON.stringify(pe.p)), list = new Set(q.linked || []);
-    if (list.has(t.dataset.ex)) list.delete(t.dataset.ex); else list.add(t.dataset.ex);
+    if (!t.checked) list.delete(t.dataset.ex);
+    else {
+      for (const session of q.sessions) for (const item of session.ex) if (item.id===t.dataset.ex) {
+        delete item.separate; delete item.resumeSid; delete item.resumeUntil; delete item.since; delete item.formatChanged;
+      }
+      list.add(t.dataset.ex);
+    }
     q.linked = [...list];
     peSet(cleanLinked(q));
   }
@@ -1454,13 +1612,7 @@ function peClick(a, t) {
     if (!peDirty() || pe.err) return;
     const err = validateProgram(pe.p);
     if (err.length) { pe.err = 'Programme refusé : ' + err[0]; return render(); }
-    // L'ancien programme reste repris par « Revenir au programme précédent » ; le cycle suivant (db.next) n'est pas touché
-    db.prev = { program: baseProgram(), start: db.profile.start };
-    db.program = pe.p; ui.pe = null;
-    ui.progOk = 'Programme modifié. « Revenir au programme précédent » annule ces changements.'; ui.progErr = [];
-    save(); applyProgram(); render();
-    const card = $('[data-a=pe-open]');
-    if (card) card.scrollIntoView({ block: 'center' });
+    page('review');
   }
 }
 
@@ -1666,16 +1818,24 @@ function draft(k) { return k === 's' ? ui.setup : (ui.profDraft = ui.profDraft |
 
 // Change de programme. Même date de début = même programme retouché : on reste à la même semaine.
 function useProgram(p) {
+  rememberSessions(db);
   const before = progStart();
   if (db.profile && db.program) db.prev = { program: db.program, start: db.profile.start };
   db.oldEx = { ...db.oldEx, ...oldExFrom(db.logs, P, p) };
-  db.program = p; db.next = null;
+  db.program = p; db.next = null; delete db.pendingEdit;
   if (db.profile && progStart() !== before) db.profile.start = null;
   save(); applyProgram(); ui.sid = null; ui.open = null; ui.chartEx = null; ui.focus = false;
 }
 
 // Nouveau cycle accepté pendant la dernière semaine ou après : remplace le programme le jour de son début, pas pendant une séance ouverte
 function applyNext() {
+  if (ui.pe || ui.focus) return;
+  if (db.pendingEdit && db.pendingEdit.date <= today() && !(db.next && db.next.start <= today())) {
+    installEdit(db,db.pendingEdit.program,db.pendingEdit.date);
+    ui.sid=ui.open=ui.chartEx=null;
+    ui.progOk='Modifications planifiées appliquées.';
+    save(); applyProgram();
+  }
   if (!db.next || db.next.start > today() || ui.focus) return;
   useProgram(db.next); db.profile.start = null; save(); applyProgram();
 }
@@ -1705,8 +1865,10 @@ document.addEventListener('click', ev => {
   if (!t || ui.blocked) return;
   if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.profSec = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
+  if (a === 'chart-scope') {ui.chartScope=t.dataset.v;ui.chartWk=null;return render();}
   if (a === 'watch') return ui.watch ? stopWatchAndRender() : startWatch();
   if (ui.pe && a.startsWith('pe-')) return peClick(a, t);
+  if (a === 'cancel-edit' && confirm('Annuler les modifications prévues ?')) { delete db.pendingEdit; ui.progOk='Modifications annulées.'; save(); return render(); }
   if (a === 'pe-open') { openPe(); window.scrollTo(0, 0); return render(); }
   if (a === 'prof-sec') { ui.profSec = t.dataset.v; window.scrollTo(0, 0); render(); return $('#view h1').focus(); }
   if (a === 'prof-back') { ui.profSec = null; ui.profDraft = null; ui.nutri.calc = null; delete ui.err.prof; delete ui.err.calc; delete ui.err.goals; window.scrollTo(0, 0); return render(); }
@@ -2055,7 +2217,9 @@ document.addEventListener('click', ev => {
   else if (a === 'prog-import') $('#progFile').click();
   else if (a === 'prog-prev' && confirm(`Revenir au programme « ${db.prev.program.name} » ? Tes séances enregistrées sont conservées.`)) {
     const { program, start } = db.prev;
-    useProgram(program); db.profile.start = start; save(); applyProgram();
+    if (db.pendingEdit && !confirm('Annuler aussi les modifications prévues lundi ?')) return;
+    const next = db.next;
+    useProgram(program); db.next = next; db.profile.start = start; save(); applyProgram();
     ui.progOk = `Programme « ${P.name} » repris · semaine ${week()}.`; ui.progErr = []; render();
   }
   else if (a === 'next-cancel' && confirm('Annuler le nouveau cycle ? Ton programme actuel ne change pas.')) { db.next = null; save(); render(); }
@@ -2075,10 +2239,12 @@ document.addEventListener('click', ev => {
     // Garde la semaine allégée en cours : le nouveau cycle attend sa date
     const { res, equipment, refused, morpho, start } = ui.gen;
     if (!confirm(`Commencer ce nouveau cycle le ${frDate(start)} ? Ton programme actuel continue jusque-là.`)) return;
+    if (db.pendingEdit && res.program.start <= db.pendingEdit.date) return alert('Annule d’abord la modification prévue dans Profil → Programme.');
     db.next = res.program; Object.assign(db.profile, { equipment, refused, morpho }, keepZones()); ui.gen = null; ui.tab = 'dash'; save(); render(); window.scrollTo(0, 0);
   }
   else if (a === 'gen-accept' && (!db.profile || confirm(`Remplacer ton programme « ${P.name} » ? Tes séances enregistrées sont conservées, et tu pourras revenir à ce programme.`))) {
     const { res, equipment, refused, morpho } = ui.gen, zones = keepZones();
+    if (db.pendingEdit && !confirm('Annuler aussi les modifications prévues lundi ?')) return;
     useProgram(res.program); ui.gen = null;
     if (db.profile) { Object.assign(db.profile, { start: null, equipment, refused, morpho }, zones); save(); applyProgram(); } else ui.genSaved = { equipment, refused, morpho, ...zones };
     ui.progOk = `Programme « ${P.name} » créé · début le ${frDate(P.start)}${db.profile ? `, semaine ${week()}` : ''}.`; ui.progErr = []; render(); window.scrollTo(0, 0);
@@ -2091,6 +2257,11 @@ document.addEventListener('click', ev => {
 
 document.addEventListener('input', ev => {
   const i = ev.target;
+  if (i.id==='peQuery' || i.id==='peMuscle') {
+    const s = ui.pe.p.sessions.find(x=>x.id===ui.pe.sid);
+    $('#peResults').innerHTML=peResults(s,$('#peQuery').value,$('#peMuscle').value);
+    return;
+  }
   if (['kg', 'reps', 'rir'].includes(i.dataset.in)) {
     const log = logFor(wk(), ui.sid), x = setAt(log.ex[i.dataset.ex] || (log.ex[i.dataset.ex] = []), +i.dataset.i);
     setField(x, i);
@@ -2180,6 +2351,7 @@ document.addEventListener('change', ev => {
       if (!errs.length) errs.push(...programTooLong(p));
       if (errs.length) { ui.progErr = errs; return render(); }
       if (Object.keys(db.logs).length && !confirm('Remplacer le programme ? Tes séances déjà enregistrées sont conservées, mais elles peuvent ne plus correspondre aux nouvelles séances.')) return;
+      if (db.pendingEdit && !confirm('Annuler aussi les modifications prévues lundi ?')) return;
       useProgram(p);
       ui.progOk = `Programme « ${p.name} » importé · début le ${frDate(P.start)}${db.profile ? `, semaine ${week()}` : ''}.`; render();
     }).catch(() => { ui.progErr = ['Le fichier n\'a pas pu être lu.']; render(); });

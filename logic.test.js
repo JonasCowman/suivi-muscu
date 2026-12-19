@@ -4,6 +4,49 @@ const L = require('./logic.js');
 const DEF = require('./programme-defaut.js');
 const clone = o => JSON.parse(JSON.stringify(o));
 
+// Éditeur de programmes : historique, indépendance et application différée.
+{
+  const lib=require('./catalogue.js'), p=clone(DEF), s=p.sessions[0], e=s.ex[0];
+  const key='2026-12-07', next='2026-12-14', k=key+'|'+s.id;
+  const sets=[{done:true,kg:12,reps:9}], logs={[k]:{done:true,ex:{[e.id]:sets},trendMeta:{[e.id]:{n:1,range:'8-12'}}}};
+  const q=clone(p), copy=L.editorSession(q,s,'test-copy','Copie','');
+  assert.deepStrictEqual(L.validateProgram(q),[]);
+  assert.notStrictEqual(copy.ex[0],e);
+  assert.strictEqual(copy.dow,undefined);
+  assert.deepStrictEqual(L.editorWeek(logs,key,p,q),{started:true,locked:false});
+  L.setProgram(q);
+  assert.deepStrictEqual(L.pastTimes(logs,copy.ex[0],copy.id,next,1),[]);
+  const ref=L.lastReference(logs,e.id);
+  assert(L.canResume(ref,1,'8-12'));
+  assert(!L.canResume(ref,2,'8-12'));
+  assert(!L.canResume(ref,1,'6-8'));
+  copy.ex[0].resumeSid=s.id;copy.ex[0].resumeUntil=key;
+  assert.strictEqual(L.pastTimes(logs,copy.ex[0],copy.id,next,1).length,1);
+  assert(!L.referenceAllowed(q,copy.ex[0],copy.id,s.id,next,logs[k]));
+  q.sessions[0].name='Nouveau nom';
+  assert(L.editorWeek(logs,key,p,q).locked);
+  q.sessions[0].ex[0].s=e.s===1?2:1;
+  const db={v:2,logs,profile:{start:null},program:p,pendingEdit:{date:next,program:q},next:clone(DEF)};
+  const back=L.migrate(clone(db),DEF,key);
+  assert.strictEqual(back.pendingEdit.date,next);
+  L.installEdit(back,back.pendingEdit.program,next);
+  assert(!back.pendingEdit && back.next && back.prev);
+  assert.strictEqual(back.logs[k].recorded.name,s.name);
+  assert.deepStrictEqual(back.logs[k].ex[e.id],sets);
+  assert.strictEqual(back.program.sessions[0].ex[0].since,next);
+  assert.strictEqual(L.migrate(clone(back),DEF,next).logs[k].recorded.name,s.name);
+  const draft=clone(p), first=draft.sessions[0];
+  first.ex[0].pair=true;first.ex[0].pairRest=45;
+  L.removePart(draft,first,1);
+  assert(!first.ex[0].pair && !first.ex[0].pairRest);
+  while(draft.sessions.length>1) assert(L.removePart(draft,draft.sessions[0],null));
+  assert(!L.removePart(draft,draft.sessions[0],null));
+  assert.deepStrictEqual(L.validateProgram(draft),[]);
+  assert(L.editorStatus(lib.CATALOGUE[0],{refused:[lib.CATALOGUE[0].id]},[],1));
+  assert(L.editorStatus(lib.CATALOGUE[0],{equipment:[]},[],1));
+  L.setProgram(DEF);
+}
+
 // Télécommande réelle : une commande ne doit jamais cocher deux séries.
 {
   const src = require('fs').readFileSync(__dirname+'/watch.js','utf8');

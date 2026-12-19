@@ -1,5 +1,18 @@
 # Format d'un programme
 
+## Champs facultatifs de l’éditeur
+
+Garde les identifiants existants quand tu renommes ou déplaces une séance. Chaque copie reçoit un identifiant neuf.
+
+- `customDays: true` conserve les jours choisis manuellement sur un programme généré.
+- Sur un exercice, `separate: true` isole la progression de cette séance, y compris si d’autres séances partagent le même exercice via `linked`.
+- `since` est le lundi de début des performances comparables (AAAA-MM-JJ). Après modification du format, `formatChanged: true` permet d’afficher la dernière charge connue.
+- `resumeSid` et `resumeUntil` désignent la séance source et la dernière semaine de référence choisies à la reprise. Ces champs ne contiennent aucune performance.
+
+La sauvegarde complète contient aussi les séances réalisées, leur contexte et les éventuelles modifications planifiées. Le fichier du programme seul ne suffit pas pour restaurer ces données.
+
+## Importer un programme
+
 Un programme est un fichier JSON. Le plus simple : dans l'appli, onglet **Profile › Programme › Télécharger (modèle)**. Modifie ce fichier, puis importe-le avec **Importer**. Si le fichier contient une erreur, l'appli la signale et garde l'ancien programme.
 
 ## Structure générale

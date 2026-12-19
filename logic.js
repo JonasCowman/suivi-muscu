@@ -27,6 +27,111 @@ const isId = v => typeof v === 'string' && /^[A-Za-z0-9_-]{1,40}$/.test(v) && !(
 const isWarm = x => isObj(x) && isInt(x.reps, 1, 30) && typeof x.pct === 'number' && x.pct >= 0.1 && x.pct <= 0.95 && isInt(x.rest, 0, 600);
 
 // Vérifie un programme importé. Renvoie la liste des erreurs (vide si valide). Ne plante jamais, quel que soit le fichier.
+
+// Édition de la structure. Les identifiants déjà utilisés ne sont jamais renumérotés.
+function editorSession(p, source, id, name, dow) {
+  const s = source ? JSON.parse(JSON.stringify(source)) : { ex: [] };
+  s.id = id; s.name = name;
+  if (dow === '') delete s.dow;
+  else { s.dow = Number(dow); p.customDays = true; }
+  for (const e of s.ex) {
+    delete e.resumeSid; delete e.resumeUntil; delete e.formatChanged; delete e.since;
+    e.separate = true;
+  }
+  p.sessions.push(s);
+  return s;
+}
+
+function removePart(p, s, index) {
+  if (index == null) {
+    if (p.sessions.length === 1) return false;
+    p.sessions.splice(p.sessions.indexOf(s), 1);
+    if (p.advice) p.advice = p.advice.filter(a => {
+      if (!a.s) return true;
+      a.s = a.s.filter(id => id !== s.id);
+      return a.s.length;
+    });
+  } else {
+    if (s.ex[index - 1]?.pair) {
+      delete s.ex[index - 1].pair;
+      delete s.ex[index - 1].pairRest;
+    }
+    s.ex.splice(index, 1);
+  }
+  if (p.keyLifts) p.keyLifts = p.keyLifts.filter(id => p.sessions.some(x => x.ex.some(e => e.id === id)));
+  cleanLinked(p);
+  return true;
+}
+
+function editorStatus(c, profile, tags, w) {
+  if (c.incompatibleWith.some(t => tags.includes(t))) return 'Profil incompatible';
+  if (profile.refused?.includes(c.id)) return 'Exercice exclu';
+  if (profile.equipment && !c.equipment.some(a => a.every(id => profile.equipment.includes(id)))) return 'Matériel absent';
+  if (c.fromWeek > w) return 'Disponible en semaine ' + c.fromWeek;
+  return '';
+}
+
+function lastReference(logs, id) {
+  return Object.entries(logs).filter(([,l]) => l.done && !l.light && doneSets(l.ex[id]).length)
+    .sort(([a,x],[b,y]) => b.slice(0,10).localeCompare(a.slice(0,10)) || (y.start || 0)-(x.start || 0))
+    .map(([k,l]) => ({ key:k.slice(0,10), sid:k.split('|')[1], date:l.date || k.slice(0,10), sets:doneSets(l.ex[id]), meta:l.trendMeta?.[id] }))[0];
+}
+
+function editorWeek(logs, key, original, draft) {
+  let started = false, locked = false;
+  for (const [k,l] of Object.entries(logs)) {
+    if (!k.startsWith(key+'|') || !(l.start || l.done || Object.keys(l.ex).length || Object.keys(l.warm || {}).length || Object.keys(l.swap || {}).length)) continue;
+    started = true;
+    const sid = k.split('|')[1], find = p => p.sessions.find(s => s.id === sid);
+    if (JSON.stringify(find(original)) !== JSON.stringify(find(draft)) ||
+        JSON.stringify(original.linked) !== JSON.stringify(draft.linked)) locked = true;
+  }
+  return { started, locked };
+}
+
+// Garder le contexte de chaque séance avant remplacement de son modèle.
+function rememberSessions(db) {
+  const original = db.program;
+  if (!original) return;
+  for (const [k,l] of Object.entries(db.logs)) {
+    if (l.recorded || !(l.done || l.start || Object.keys(l.ex).length)) continue;
+    const s = original.sessions.find(x => x.id === k.split('|')[1]);
+    if (s) l.recorded = s;
+  }
+}
+function installEdit(db, p, key) {
+  rememberSessions(db);
+  const original = db.program;
+  for (const s of p.sessions) for (const e of s.ex) {
+    const old = original.sessions.find(x => x.id === s.id)?.ex.find(x => x.id === e.id);
+    if (old && linkSig(old) !== linkSig(e)) {
+      e.since = key;
+      e.formatChanged = true;
+    }
+  }
+  db.oldEx = { ...db.oldEx, ...oldExFrom(db.logs, original, p) };
+  db.prev = { program:original, start:db.profile.start };
+  db.program = p;
+  delete db.pendingEdit;
+}
+
+function canResume(last,n,range) {
+  return !!last && last.sets.length === n && !last.sets.some(x=>x.stop) &&
+    (last.meta?.n ?? n) === n && (!last.meta?.range || last.meta.range === range);
+}
+
+function sharedExercise(p, e) {
+  return !e.separate && (e.cat === 'postural' || !!p?.linked?.includes(e.id));
+}
+function referenceAllowed(p, e, sid, source, day, log) {
+  if (e.since && day < e.since) return false;
+  if (e.resumeSid && source !== sid && source === e.resumeSid && e.resumeUntil && day > e.resumeUntil) return false;
+  if (source === sid) return true;
+  if (e.separate) return source === e.resumeSid;
+  const other = (log.recorded || p.sessions.find(s => s.id === source))?.ex.find(x => x.id === e.id);
+  return !other?.separate;
+}
+
 function validateProgram(p) {
   const err = [];
   if (!isObj(p)) return ['Le fichier ne contient pas de programme.'];
@@ -54,6 +159,7 @@ function validateProgram(p) {
         if (!isObj(e)) return err.push(`${where}, exercice ${j + 1} : contenu invalide.`);
         const w = `${where}, exercice ${j + 1}${isText(e.n) ? ` (${e.n})` : ''}`;
         if (!isId(e.id)) err.push(`${w} : "id" manquant ou invalide (lettres sans accent, chiffres, tirets).`);
+        if ((e.since !== undefined && !isDate(e.since)) || (e.resumeSid !== undefined && !isId(e.resumeSid)) || (e.resumeUntil !== undefined && !isDate(e.resumeUntil)) || (e.separate !== undefined && e.separate !== true)) err.push(w + ' : référence invalide.');
         if (inSession.has(e.id)) err.push(`${w} : "id" en double dans la séance (${e.id}).`);
         inSession.add(e.id);
         exIds.add(e.id);
@@ -345,10 +451,10 @@ const oddSets = rows => rows.flatMap(({ e, range, sets }) => (sets || []).map((s
 // Séances passées de l'exercice, hors semaines allégées, de la plus ancienne à la plus récente : même séance de préférence.
 // Protocole postural (fait à chaque séance) et progression commune (P.linked) : toutes les séances commencées avant celle-ci, même semaine comprise.
 function pastTimes(logs, e, sid, curKey, today) {
-  const all = e.cat === 'postural' || !!(P && P.linked && P.linked.includes(e.id)), now = (logs[curKey + '|' + sid] || {}).start || today, out = [];
+  const all = sharedExercise(P, e), now = (logs[curKey + '|' + sid] || {}).start || today, out = [];
   for (const [k, log] of Object.entries(logs)) {
     const [key, s] = k.split('|'), sets = doneSets(log.ex[e.id]);
-    if (log.light || !sets.length || key > curKey || k === curKey + '|' + sid) continue;
+    if (!referenceAllowed(P,e,sid,s,key,log) || log.light || !sets.length || key > curKey || k === curKey + '|' + sid) continue;
     const rank = P.sessions.findIndex(x => x.id === s);
     if (all ? key === curKey && !(log.start < now) : key === curKey) continue;
     out.push({ k, key, same: s === sid, rank, start: log.start || 0, sets });
@@ -407,10 +513,10 @@ function guard(logs, zones, e, sid, curKey, today, need, exsOf = ses => ses.ex) 
     let st = 'ok';
     for (const { k, key, s, log } of list) {
       before[k] = worst(before[k], st);
-      const ses = P.sessions.find(x => x.id === s), hit = x => exTags(x).some(t => z.tags.includes(t));
+      const ses = log.recorded || P.sessions.find(x => x.id === s), hit = x => exTags(x).some(t => z.tags.includes(t));
       const ex = (ses ? exsOf(ses, log) : P.sessions.flatMap(x => x.ex)).filter(hit), sets = x => doneSets(log.ex[x.id]);
       const linked = !!log.done && ex.some(x => sets(x).length);
-      const clean = linked && ex.every(x => (ses ? sets(x).length >= need(key, x) : true) && !sets(x).some(y => y.stop));
+      const clean = linked && ex.every(x => (ses ? sets(x).length >= (log.trendMeta?.[x.id]?.n || need(key, x)) : true) && !sets(x).some(y => y.stop));
       st = zoneStep(st, { a: (log.checkin || {})[z.id], light: log.light, linked, clean });
     }
     state = worst(state, st);
@@ -650,7 +756,7 @@ function setPair(p, sid, a, rest) {
 const linkSig = e => JSON.stringify([e.s, e.r, e.ranges, e.extra, e.bonus, e.unit]);
 const linkTwins = (p, id) => p.sessions.filter(s => s.ex.some(e => e.id === id));
 function linkable(p, id) {
-  const occ = p.sessions.flatMap(s => s.ex.filter(e => e.id === id));
+  const occ = p.sessions.flatMap(s => s.ex.filter(e => e.id === id && !e.separate));
   return occ.length >= 2 && occ.every(e => linkSig(e) === linkSig(occ[0]));
 }
 // Retire les exercices qui ne sont plus liables (après un remplacement « Toujours »). Modifie p
@@ -675,7 +781,7 @@ function editCheck(k, v, sec) {
 // Exercice lié (linked) : séries et fourchette changent dans toutes ses séances, repos et échauffement dans celle-ci seulement. extra gardé
 function editEx(p, sid, i, ch) {
   const q = JSON.parse(JSON.stringify(p)), e = q.sessions.find(s => s.id === sid).ex[i];
-  const all = (q.linked || []).includes(e.id) ? q.sessions.flatMap(s => s.ex.filter(x => x.id === e.id)) : [e];
+  const all = !e.separate && (q.linked || []).includes(e.id) ? q.sessions.flatMap(s => s.ex.filter(x => x.id === e.id && !x.separate)) : [e];
   for (const x of all) {
     if ('s' in ch) x.s = ch.s;
     if ('r' in ch && fixedRange(x)) x.r = [...ch.r];
@@ -799,7 +905,7 @@ function generateProgram({ equipment, refused = [], start, tags = [], prios = []
 const SPACING = 'Laisse 72 h entre deux séances du même type (Upper ou Lower).';
 // Programme créé dans l'appli avant le 28/11/2026 : retire les jours (« Lundi — Upper A » → « Upper A »), ordre et identifiants gardés
 function undated(p) {
-  if (!p || !p.generated || !p.sessions.some(s => s.dow !== undefined)) return p;
+  if (!p || !p.generated || p.customDays === true || !p.sessions.some(s => s.dow !== undefined)) return p;
   const advice = (p.advice || []).some(a => a.t === SPACING) ? p.advice : [{ t: SPACING }, ...(p.advice || [])];
   return { ...p, advice, sessions: p.sessions.map(({ dow, ...s }) => ({ ...s, name: s.name.split(' — ').pop() })) };
 }
@@ -1415,11 +1521,19 @@ function migrate(d, defaultProgram, today) {
     return out;
   }).filter(m => Object.keys(m).length > 1);
   const oldEx = { ...oldExFrom(logs, defaultProgram, program || defaultProgram), ...cleanOldEx(d.oldEx) };
+  for (const [k,l] of Object.entries(logs)) {
+    if (!l.recorded) continue;
+    const s = l.recorded;
+    if (!program || s.id !== k.split('|')[1] || validateProgram({...program, sessions:[s], keyLifts:[], linked:[], advice:[]}).length) delete l.recorded;
+  }
+  const pending = d.pendingEdit;
+  const pendingEdit = program && profile && isObj(pending) && isDate(pending.date) && mondayOf(pending.date) === pending.date &&
+    !validateProgram(pending.program).length ? {date:pending.date, program:pending.program} : null;
   // Programme remplacé, avec la date de début qui était choisie dans le profil
   const prev = isObj(d.prev) && !validateProgram(d.prev.program).length ? { program: undated(d.prev.program), start: isDate(d.prev.start) ? d.prev.start : null } : null;
   // Programme en attente de sa date de début
   const next = profile && d.next && !validateProgram(d.next).length ? undated(d.next) : null;
-  return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
+  return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
