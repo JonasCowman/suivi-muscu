@@ -4,8 +4,77 @@ const L = require('./logic.js');
 const DEF = require('./programme-defaut.js');
 const clone = o => JSON.parse(JSON.stringify(o));
 
+// Parcours historique → analyse → vues, sans accès au stockage du téléphone.
+{
+  const context = require('vm').createContext({ assert, CIQUAL: [], bodySvg:()=>String(), navigator:{}, localStorage:{ getItem:()=>null } });
+  const run = code => require('vm').runInContext(code,context);
+  for (const name of ['logic','programme-defaut','catalogue','app']) {
+    const src = require('fs').readFileSync(__dirname+'/'+name+'.js','utf8');
+    run(name === 'app' ? src.slice(0,src.indexOf('document.addEventListener')) : src);
+  }
+  run(`
+    db.profile = {start:addDays(wk(),-21),trackedZones:[]};
+    db.program = DEFAULT_PROGRAM; applyProgram();
+    const s = P.sessions[0], e = s.ex.find(x=>x.big), sid = s.id;
+    ui.sid = sid; ui.open = e.id;
+    const make = day => db.logs[day+'|'+sid] = {done:true,light:false,
+      ex:{[e.id]:Array.from({length:plannedSets(day,e)},()=>({kg:60,reps:10,done:true,rir:3}))}};
+    const oldest = make(addDays(wk(),-21)), middle = make(addDays(wk(),-14)), recent = make(addDays(wk(),-7));
+    sessionState(); const goal = JSON.stringify(hintFor(e,sid)), logs = JSON.stringify(db.logs);
+    assert.equal(trendFor(e,sid).state,'plateau');
+    assert(trendSummary().includes('Plateau potentiel'));
+    assert(viewWork().includes('Plateau potentiel'));
+    assert(viewFocus().includes('Plateau potentiel'));
+    assert.equal(JSON.stringify(hintFor(e,sid)),goal);
+    assert.equal(JSON.stringify(db.logs),logs);
+    captureTrendMeta(sessionState());
+    assert.equal(sessionState().log.trendMeta[e.id].n,plannedSets(wk(),e));
+    middle.light = true;
+    assert.equal(trendFor(e,sid).count,2);
+    middle.light = false; middle.done = false;
+    assert.equal(trendFor(e,sid).count,1);
+    middle.done = true; recent.ex[e.id][0].reps++;
+    assert.equal(trendFor(e,sid).state,'up');
+  `);
+}
+
 assert.deepStrictEqual(L.validateProgram(DEF), [], 'le programme par défaut doit être valide');
 L.setProgram(DEF);
+{
+  const row = (reps = 10, rir = 2, kg = 60) => L.trendRow([0,1,2].map(() => ({done:true, reps, rir, kg})),3,[8,12],'2');
+  const a = row(), trend = (rows, opts) => L.exerciseTrend(rows,opts);
+  const check = (rows, state, opts) => assert.strictEqual(trend(rows,opts).state,state);
+  assert.strictEqual(a.best,80);
+  assert.strictEqual(a.volume,1800);
+  assert.strictEqual(a.min,2);
+  assert.strictEqual(a.drop,0);
+  check([a],'none');
+  check([a,a],'steady');
+  check([a,a,a],'plateau');
+  check([a,a,a],'steady',{fatigue:3});
+  check([a,a,a],'steady',{light:true});
+  for (const protection of ['watch','protect']) check([a,a,a],'protect',{protection});
+  check([a,a,row(11)],'up');
+  check([a,row(10,2,62.5)],'up');
+  check([a,row(9,2,62.5)],'build');
+  check([a,row(11,0)],'build');
+  check([a,row(9),row(8)],'down');
+  check([a,row(10,1),row(10,0)],'down');
+  check([a,row(10,2,55),row(10,2,50)],'down');
+  check([a,row(9),a],'up');
+  check([a,a,row(9)],'steady');
+  assert.strictEqual(trend([a,row(10,3),row(10,3)]).count,1);
+  check([a,a,null,a],'none');
+  check([a,a,{...a,n:4}],'none');
+  check([a,a,{...a,range:'6-8'}],'none');
+  check([a,a,{...a,kg:null}],'none');
+  check([row(10,2,0),row(11,2,0)],'up');
+  check(Array(3).fill(row(10,null)),'plateau');
+  const set = {done:true,kg:60,reps:10,rir:2};
+  assert.strictEqual(L.trendRow([set],2,[8,12],'2'),null);
+  assert.strictEqual(L.trendRow([{...set,stop:true}],1,[8,12],'2'),null);
+  assert.strictEqual(L.trendRow([set,{...set,kg:65}],2,[8,12],'2').kg,null);
+}
 {
   const first = Object.freeze({ done: true, kg: 60, reps: 10, rir: 4 });
   const suggest = (change = {}, target = '2', ex = {}, blocked = false) =>

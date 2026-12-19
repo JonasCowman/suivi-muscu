@@ -186,6 +186,90 @@ function viewJoints(log) {
 const oddOf = (w, log, exs) => oddSets(exs.map(e => ({ e, range: rangeFor(w, e), sets: log.ex[e.id] })));
 
 // Vue d'ensemble de la séance : un exercice par ligne, on touche pour ouvrir la page séance
+const TREND_NAMES = { up: 'Progression', build: 'Consolidation', steady: 'Maintien', plateau: 'Plateau potentiel', down: 'Régression', protect: 'Protection', none: 'Historique insuffisant' };
+function captureTrendMeta({log, exs, key, w, f}) {
+  log.trendMeta = Object.fromEntries(exs.map(e => [e.id, {
+    n: plannedSets(key,e), range: rangeFor(w,e).join('-'), target: rirFor(w,e,f)
+  }]));
+}
+
+function trendFor(e, sid) {
+  const key = wk(), fatigue = Math.max(prevFatigue(key), db.fatigue[key]?.count || 0);
+  // Inclure le bilan articulaire du jour, même après la dernière séance terminée.
+  const g = guardOf(e, sid, addDays(key, 7)), history = [];
+  const shared = e.cat === 'postural' || P.linked?.includes(e.id);
+  for (const k of g.order) {
+    const [day, id] = k.split('|'), log = db.logs[k];
+    if (g.before[k] !== 'ok') { history.length = 0; continue; }
+    if ((!shared && id !== sid) || log.light || (day === key && !log.done)) continue;
+    const session = P.sessions.find(x => x.id === id);
+    if (!session) continue;
+    const item = exsOf(session, log).find(x => x.id === e.id);
+    if (!item && !log.ex[e.id] && !log.swap?.[e.orig || e.id]) continue;
+    const w = progWeek(day), f = prevFatigue(day);
+    if (!item || !log.done || !log.ex[e.id]) {
+      if (log.done || log.start || doneSets(log.ex[e.id]).length) history.push(null);
+      continue;
+    }
+    const meta = log.trendMeta?.[e.id];
+    const range = rangeFor(w,item), n = plannedSets(day,item);
+    const savedRange = typeof meta?.range === 'string' ? meta.range.split('-').map(Number) : null;
+    const row = trendRow(log.ex[e.id], Number.isInteger(meta?.n) ? meta.n : n,
+      savedRange?.length === 2 && savedRange.every(Number.isFinite) ? savedRange : range,
+      typeof meta?.target === 'string' ? meta.target : rirFor(w,item,f), day);
+    history.push(row);
+  }
+  const trend = exerciseTrend(history, { protection: g.state, fatigue, light: light(key) });
+  const last = trend.rows.at(-1);
+  if (g.state === 'ok' && last && !light(key) && (last.n !== plannedSets(key,e) || last.range !== rangeFor(progWeek(key),e).join('-'))) return exerciseTrend([]);
+  return trend;
+}
+
+function trendBadge(t) {
+  const color = {up:'#76dfa9',build:'#92c8ff',steady:'#f5d875',plateau:'#ffb464',down:'#ff9191',protect:'#ffabd2'}[t.state];
+  return `<span class="mut" style="display:block;font-size:13px;color:${color || 'inherit'}">${TREND_NAMES[t.state]}</span>`;
+}
+
+function trendCard(e, s, log, w) {
+  if (e.unit === 's') return '';
+  const t = trendFor(e,s.id), rows = t.rows;
+  const num = v => v == null ? '—' : fmt(v);
+  let h = `<details class="more"><summary>${trendBadge(t)}</summary><p>${esc(t.reason)}</p>`;
+  if (rows.length) {
+    const line = (label,fn) => `<tr><th style="text-align:left">${label}</th>${rows.map(r => '<td>'+esc(fn(r))+'</td>').join('')}</tr>`;
+    h += '<table style="width:100%;font-size:13px;text-align:right"><caption>Séances terminées · semaine du</caption>' +
+      line('Semaine', r => r.key.slice(8)+'/'+r.key.slice(5,7)) +
+      line('Charge (kg)', r => r.kg === null ? 'Mixte' : r.kg ? num(r.kg) : 'Corps') +
+      line('Répétitions', r => r.reps) + line('RIR moyen', r => num(r.rir)) + line('RIR min.', r => num(r.min)) +
+      line('RIR cible', r => r.target || '—') + line('Volume (kg)', r => num(r.volume || null)) +
+      line('1RM estimé', r => num(r.best || null)) + line('Perte (%)', r => num(r.drop)) + '</table>';
+    if (rows.some(r => r.rir === null)) h += '<p>RIR incomplet. Comparaison quantitative uniquement pour les séances concernées.</p>';
+  }
+  if (t.state === 'plateau') {
+    h += '<p>Tu peux garder ton objectif';
+    if (rows.at(-1).kg) h += ' ou réduire ponctuellement la charge de 10 %';
+    h += '.</p>';
+    const options = swapOptions(e,s,log,w);
+    if (options?.length) h += `<p>Variante compatible proposée · ${esc(options[0].n)}. Utilise « Remplacer l’exercice » avant la première série.</p>`;
+  }
+  return h + '</details>';
+}
+
+function trendSummary() {
+  const groups = {}, seen = new Set();
+  for (const s of P.sessions) for (const e of exsOf(s, db.logs[wk()+'|'+s.id] || {ex:{}})) {
+    const id = (P.linked?.includes(e.id) || e.cat === 'postural' ? '' : s.id+'|') + e.id;
+    if (seen.has(id) || e.unit === 's' || !plannedSets(wk(),e)) continue;
+    seen.add(id);
+    const {state} = trendFor(e,s.id);
+    (groups[state] ||= []).push(e.n+' · '+s.name);
+  }
+  const count = groups.down?.length || 0, f = db.fatigue[wk()] || db.fatigue[addDays(wk(),-7)];
+  const note = !count ? '' : !f ? 'Pense à compléter ton bilan de fatigue.' : count > 1 && f.count >= 2 ? 'Plusieurs exercices en baisse. Consulte les conseils de récupération du bilan de fatigue.' : 'Vérifie la charge, l’exécution et les gênes sur les exercices en baisse.';
+  return '<h2>Tendances par exercice</h2><div class="card">' + Object.keys(TREND_NAMES).filter(k => groups[k]).map(k =>
+    `<details class="more"><summary>${TREND_NAMES[k]} · ${groups[k].length}</summary>${groups[k].map(n=>'<div class="mut">'+esc(n)+'</div>').join('')}</details>`).join('') + (note ? '<p>'+note+'</p>' : '') + '</div>';
+}
+
 function viewWork() {
   if (ui.focus) return viewFocus();
   const { key, w, f, sid, s, log, exs, pages, pct } = sessionState();
@@ -201,7 +285,7 @@ function viewWork() {
   if (!log.done) h += `<button class="primary" style="width:100%;margin-bottom:12px" data-a="start">${log.start ? 'Reprendre la séance' : 'Démarrer la séance'}</button>`;
   const line = (e, cls, tag) => {
     const n = plannedSets(key, e), r = rangeFor(w, e), nDone = doneSets((log.ex[e.id] || []).slice(0, n)).length;
-    return `<div class="${cls} row" data-a="focus-ex" data-ex="${e.id}" style="cursor:pointer"><span class="dot ${nDone >= n ? 'done' : ''}"></span>${tag ? `<span class="ssb ssb-${tag.toLowerCase()}" aria-hidden="true">${tag}</span>` : ''}<div style="flex:1">${esc(e.n)}</div><span class="mut">${nDone}/${n} · ${n} x ${r[0]}-${r[1]}${e.unit === 's' ? ' s' : ''}</span></div>`;
+    return `<div class="${cls} row" data-a="focus-ex" data-ex="${e.id}" style="cursor:pointer"><span class="dot ${nDone >= n ? 'done' : ''}"></span>${tag ? `<span class="ssb ssb-${tag.toLowerCase()}" aria-hidden="true">${tag}</span>` : ''}<div style="flex:1">${esc(e.n)}${e.unit === "s" ? "" : trendBadge(trendFor(e,sid))}</div><span class="mut">${nDone}/${n} · ${n} x ${r[0]}-${r[1]}${e.unit === 's' ? ' s' : ''}</span></div>`;
   };
   for (const pg of pages) h += pg.length === 2 ? `<div class="card ssbox" role="group" aria-label="Superset : ${esc(pg[0].n)} et ${esc(pg[1].n)}"><div class="sslab">Superset</div>${line(pg[0], 'ssline', 'A')}${line(pg[1], 'ssline', 'B')}</div>` : line(pg[0], 'card');
   h += `<button class="${log.done ? '' : 'ghost'}" style="width:100%;margin-top:8px" data-a="finish">${log.done ? 'Séance terminée ✓' : 'Terminer la séance'}</button>`;
@@ -260,6 +344,7 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two, ssr }) {
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
   h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))}</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
+  h += trendCard(e, s, log, w);
   const note = db.notes[e.id] || '';
   h += `<details class="more"${note && !two ? ' open' : ''}><summary>Note perso${two ? '' : ' (réglages, banc, poulie)'}</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
   const lastTimes = pastTimes(db.logs, e, sid, key, Date.now()).slice(-3).reverse();
@@ -309,6 +394,10 @@ function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
 
 // Remplacer l'exercice ouvert : remplaçants validés du catalogue, pour cette séance ou toujours.
 // Bloqué dès qu'une série de l'exercice affiché est validée (l'objectif de la séance suivante en dépend)
+function swapOptions(e, s, log, w) {
+  const origId = e.orig || e.id;
+  return variantsFor(origId, [...s.ex, ...exsOf(s, log)].map(x => x.id), { equipment: db.profile.equipment, refused: db.profile.refused || [], tags: profTags() }, w, LIBRARY, s.ex.find(x => x.id === origId).unit);
+}
 function viewSwap(e, s, log, w) {
   const open = ui.swap === e.id, busy = doneSets(log.ex[e.id]).length > 0;
   let h = `<button class="ghost swapbtn" data-a="swap-open" data-ex="${e.id}" aria-expanded="${open}">⇄ Remplacer l'exercice</button>`;
@@ -318,7 +407,7 @@ function viewSwap(e, s, log, w) {
   const origId = e.orig || e.id, eq = db.profile.equipment;
   if (e.orig) h += `<button class="swapback" data-a="swap-back">Revenir à l'exercice prévu : ${esc(s.ex.find(x => x.id === origId).n)}</button>`;
   // Exclus : exercices prévus et exercices du jour (un exercice remplacé aujourd'hui reste dans le programme)
-  const list = variantsFor(origId, [...s.ex, ...exsOf(s, log)].map(x => x.id), { equipment: eq, refused: db.profile.refused || [], tags: profTags() }, w, LIBRARY, s.ex.find(x => x.id === origId).unit);
+  const list = swapOptions(e,s,log,w);
   if (!list) return h + `<div class="mut">Aucune variante connue pour cet exercice.</div></div>`;
   if (!list.length) return h + `<div class="mut">Aucune variante compatible avec ton matériel, tes refus et tes antécédents.</div></div>`;
   h += `<div class="mut" id="swapl">Choisis une variante :</div><div role="group" aria-labelledby="swapl">${list.map(c => {
@@ -967,7 +1056,7 @@ function viewStats() {
   const option = e => `<option value="${e.id}" ${e.id === ui.chartEx ? 'selected' : ''}>${esc(e.n)}</option>`;
   if (![...opts, ...olds].some(e => e.id === ui.chartEx)) ui.chartEx = ((P.keyLifts || []).find(exById)) || (opts[0] || {}).id;
   const data = bestByWeek(ui.chartEx), ws = Object.keys(data).sort();
-  let h = `<h1>Progrès</h1>${viewMuscleMap()}<h2>Progression</h2><div class="card"><select data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${opts.map(option).join('')}${olds.length ? `<optgroup label="Anciens exercices">${olds.map(option).join('')}</optgroup>` : ''}</select>`;
+  let h = `<h1>Progrès</h1>${trendSummary()}${viewMuscleMap()}<h2>Progression</h2><div class="card"><select data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${opts.map(option).join('')}${olds.length ? `<optgroup label="Anciens exercices">${olds.map(option).join('')}</optgroup>` : ''}</select>`;
   h += `<div class="row" style="margin:10px 0 4px"><span class="mut">Charge estimée sur 1 rep</span><b>${ws.length ? fmt(data[ws[ws.length - 1]]) + ' kg' : '—'}</b></div>${chart(ui.chartEx)}<div class="mut">Les pointillés marquent les semaines allégées.</div></div>`;
 
   if ((P.keyLifts || []).length) h += `<h2>Objectifs de charge (+7 à 10 %)</h2><div class="card">`;
@@ -1689,7 +1778,10 @@ document.addEventListener('click', ev => {
     // Navigation par pages : un superset compte pour une page, on n'arrive jamais sur B seul
     const { pages, log } = sessionState(), pi = pages.findIndex(p => p.some(e => e.id === ui.open));
     if (pi < pages.length - 1) ui.open = pages[pi + 1][0].id;
-    else { log.done = true; log.date = today(); ui.focus = false; ui.rest = null; save(); }
+    else {
+      captureTrendMeta(sessionState());
+      log.done = true; log.date = today(); ui.focus = false; ui.rest = null; save();
+    }
     window.scrollTo(0, 0); render();
   }
   else if (a === 'warm') toggleWarm(t.dataset.ex, +t.dataset.w);
@@ -1699,7 +1791,14 @@ document.addEventListener('click', ev => {
   else if (a === 'swap-back') undoSwap();
   else if (a === 'set') toggleSet(t.dataset.ex, +t.dataset.i);
   else if (a === 'hold') { if (ui.hold && ui.hold.ex === t.dataset.ex && ui.hold.i === +t.dataset.i) { const r = stopHold(); render(); sayHold(`Chronomètre arrêté : ${r.sec} secondes`); } else startHold(t.dataset.ex, +t.dataset.i); }
-  else if (a === 'finish') { const l = logFor(key, ui.sid); l.done = !l.done; l.date = today(); save(); if (l.done && allAnswered(l) && !oddOf(week(), l, sessionState().exs).length) return celebrate(l); render(); if (l.done) window.scrollTo(0, 0); }
+  else if (a === 'finish') {
+    const current = sessionState(), l = current.log;
+    l.done = !l.done; l.date = today();
+    if (l.done) captureTrendMeta(current);
+    save();
+    if (l.done && allAnswered(l) && !oddOf(week(), l, current.exs).length) return celebrate(l);
+    render(); if (l.done) window.scrollTo(0, 0);
+  }
   else if (a === 'rest-add' && ui.rest) { ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; tick(); }
   else if (a === 'rest-skip') { ui.rest = null; tick(); }
   else if (a === 'peek') { ui.peek = t.dataset.v === '1'; render(); window.scrollTo(0, 0); }

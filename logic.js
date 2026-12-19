@@ -202,6 +202,79 @@ function countSignals(f) {
 // Hausse de charge : champ "inc" de l'exercice, sinon 1 kg en isolation et 2,5 kg ailleurs
 function incFor(ex) { return ex.inc || (ex.iso ? 1 : 2.5); }
 
+// Analyse descriptive indépendante des objectifs. Les lignes sont chronologiques.
+function trendRow(sets, n, range, target, key) {
+  const work = doneSets(sets || []);
+  if (!n || work.length !== n || work.some(s => s.stop || !Number.isFinite(s.kg) || s.kg < 0 || !Number.isFinite(s.reps) || s.reps <= 0)) return null;
+  const kg = work.every(s => s.kg === work[0].kg) ? work[0].kg : null;
+  const reps = work.reduce((t,s) => t + s.reps, 0), full = work.every(s => isRir(s.rir));
+  const rir = full ? work.reduce((t,s) => t + s.rir, 0) / n : null;
+  const min = full ? Math.min(...work.map(s => s.rir)) : null;
+  const effort = full ? effortOf(work, target) : null;
+  const drop = kg !== null && n > 1 ? 100 * (1 - work[n-1].reps / work[0].reps) : null;
+  return { key, kg, n, reps, rir, min, target, effort, drop, range: range.join('-'),
+    first: work[0].reps, inRange: work.every(s => s.reps >= range[0] && s.reps <= range[1]),
+    ...setStats(work) };
+}
+
+function exerciseTrend(history, { protection = 'ok', fatigue = 0, light = false } = {}) {
+  let rows = [], count = 0, state = 'none', reason = 'Historique insuffisant.';
+  const result = () => ({ state, reason, rows, count });
+  if (protection !== 'ok') {
+    state = 'protect';
+    reason = protection === 'watch' ? 'Gêne signalée. Aucune hausse proposée.' : 'Progression suspendue pour les exercices liés.';
+    return result();
+  }
+  const same = (a,b) => a.kg === b.kg && a.reps === b.reps;
+  const comparableRir = (a,b) => a.rir !== null && b.rir !== null && a.target === b.target;
+  const loss = (a,b) => (a.kg === b.kg && b.reps < a.reps) ||
+    (b.kg < a.kg && b.reps <= a.reps) ||
+    (same(a,b) && comparableRir(a,b) && a.rir - b.rir >= 1 - 1e-8);
+  for (const b of history) {
+    if (!b || b.kg === null) {
+      rows = b ? [b] : []; count = 0; state = 'none';
+      reason = b ? 'Charges variables. Volume et 1RM seuls sont interprétables.' : 'Nouvelle référence nécessaire.';
+      continue;
+    }
+    const a = rows.at(-1), p = rows.at(-2);
+    if (!a || a.kg === null || a.n !== b.n || a.range !== b.range || (!a.kg !== !b.kg)) {
+      rows = [b]; count = 1; state = 'none'; reason = 'Première séance comparable.'; continue;
+    }
+    rows = [...rows.slice(-2), b];
+    count = b.kg === a.kg ? Math.min(3, count + 1) : 1;
+    const costly = b.effort === 'hold' || (comparableRir(a,b) && b.rir < a.rir - 1);
+    const easier = same(a,b) && comparableRir(a,b) && b.rir - a.rir >= 1 - 1e-8;
+    const confirmed = p && same(p,a) && same(a,b) && comparableRir(p,a) && comparableRir(a,b)
+      && Math.min(a.rir,b.rir) - p.rir >= 1 - 1e-8;
+    if (p && loss(p,a) && loss(a,b)) {
+      state = 'down'; reason = 'Deux baisses successives de performance ou de réserve. Vérifie ta récupération.';
+    } else if (b.kg > a.kg) {
+      if (b.inRange && b.reps >= a.reps && !costly && b.effort !== 'soft') {
+        state = 'up'; reason = 'Charge supérieure et répétitions maintenues dans la fourchette.';
+      } else {
+        state = 'build'; reason = 'Nouvelle charge à confirmer. Vérifie les répétitions et le RIR cible.';
+      }
+    } else if (b.kg === a.kg && b.reps > a.reps) {
+      state = costly ? 'build' : 'up';
+      reason = '+' + (b.reps - a.reps) + ' rép. à charge identique.' + (costly ? ' Effort élevé, à confirmer.' : '');
+      count = 1;
+    } else if (confirmed || easier) {
+      state = 'build'; reason = confirmed ? 'Gain de réserve confirmé sur deux séances.' : 'Plus de réserve à travail égal, à confirmer.';
+      if (confirmed) count = 1;
+    } else if (same(a,b) && b.first === a.first && b.drop < a.drop && comparableRir(a,b) && b.rir >= a.rir) {
+      state = 'build'; reason = 'Moins de répétitions perdues en dernière série à effort comparable.';
+    } else if (count === 3 && !light && fatigue < 3 && b.kg === a.kg &&
+      a.best <= p.best && b.best <= a.best && !costly && !loss(a,b)) {
+      state = 'plateau'; reason = 'Trois séances sans hausse de charge ni de répétitions, sans gain de réserve confirmé.';
+    } else {
+      state = 'steady';
+      reason = loss(a,b) ? 'Baisse isolée à surveiller.' : b.kg !== a.kg ? 'Charge réduite. Nouvelle référence.' : 'Poursuis ton objectif actuel.';
+    }
+  }
+  if (state === 'steady' && (light || fatigue >= 3)) reason = 'Analyse du plateau suspendue pendant la récupération.';
+  return result();
+}
+
 // Conseil éphémère, sans écriture dans les séries ni dans l'historique.
 function firstSetAdvice(ex, sets, target, blocked) {
   const first = sets[0];
@@ -1307,4 +1380,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
