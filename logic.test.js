@@ -44,6 +44,27 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert.deepStrictEqual(L.blockRecommendations({...r,sessions:0}),[]);
   assert.strictEqual(L.blockRecommendations({...r,red:0,fatigue:[],exercises:[{state:'none'}]}).length,1);
 }
+{
+  const t={state:'plateau',rows:[{kg:25}]};
+  assert.strictEqual(L.plateauOptions(t,false,false).target,22.5);
+  assert(!L.plateauOptions(t,true,false));
+  assert(!L.plateauOptions(t,false,true));
+  assert(!L.plateauOptions({...t,state:'none'},false,false));
+  assert.strictEqual(L.plateauOptions({...t,rows:[{kg:0}]},false,false).target,null);
+  assert.deepStrictEqual(L.cleanPlateau({bad:{action:'ease',target:-1},ok:{action:'keep'}}),{ok:{action:'keep'}});
+  const s=DEF.sessions[0], e=s.ex[0], logs={};
+  for(const key of ['2026-01-05','2026-01-12']) logs[key+'|'+s.id]={done:true,ex:{[e.id]:[{done:true,kg:25,reps:9}]}};
+  logs['2026-01-12|'+s.id].plateau={[e.id]:{action:'ease',target:22.5}};
+  assert.strictEqual(L.pastTimes(logs,e,s.id,'2026-01-19',1).length,1);
+  assert.strictEqual(L.lastReference(logs,e.id).key,'2026-01-05');
+  const p=clone(DEF); p.start='2026-01-05'; L.setProgram(p);
+  const restored=L.migrate(clone({v:2,logs,program:p,profile:{}}),DEF,'2026-01-12');
+  const report=L.cycleReport(restored,1,'2026-01-12');
+  assert.strictEqual(report.volume,450);
+  assert.strictEqual(report.exercises[0].ease,1);
+  assert.strictEqual(L.pastTimes(restored.logs,e,s.id,'2026-01-19',1).length,1);
+  L.setProgram(DEF);
+}
 // Éditeur de programmes : historique, indépendance et application différée.
 {
   const lib=require('./catalogue.js'), p=clone(DEF), s=p.sessions[0], e=s.ex[0];

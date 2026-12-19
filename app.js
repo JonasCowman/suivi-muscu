@@ -84,6 +84,13 @@ function hintFor(e, sid, key = wk()) {
     }
   }
   hint.blockAdvice = light(key) || alert.state !== 'ok' || alert.exit;
+  const choice=db.logs[key+'|'+sid]?.plateau?.[e.id];
+  if (choice?.action==='ease' && !hint.blockAdvice) {
+    hint.kg=choice.target;
+    hint.text='Décharge ponctuelle choisie · repère −10 % : '+String(choice.target).replace('.',',')+' kg. Saisis la charge réellement utilisée.';
+    hint.target=null;
+    hint.blockAdvice=true;
+  }
   return hint;
 }
 
@@ -211,7 +218,7 @@ function trendFor(e, sid, key = wk(), logs = db.logs) {
   for (const k of g.order) {
     const [day, id] = k.split('|'), log = logs[k];
     if (g.before[k] !== 'ok') { history.length = 0; continue; }
-    if (!referenceAllowed(P,e,sid,id,day,log)) continue;
+    if (log.plateau?.[e.id]?.action==='ease' || !referenceAllowed(P,e,sid,id,day,log)) continue;
     if ((!shared && id !== sid && id !== e.resumeSid) || log.light || (day === key && !log.done)) continue;
     const session = log.recorded || P.sessions.find(x => x.id === id);
     if (!session) continue;
@@ -263,6 +270,9 @@ function finishJournal({log, exs, sid, key}) {
       .map(z => z.label+' · '+(log.checkin[z.id] === 2 ? 'Douleur' : 'Gêne')).join(', ');
     entry.state = t.state;
     entry.reason = t.reason;
+    if (log.plateau?.[e.id]?.action==='ease' && t.state!=='protect') {
+      entry.state='light'; entry.reason='Décharge ponctuelle. Volume conservé, hors progression.';
+    }
     if (log.light && t.state !== 'protect') {
       entry.state = 'light'; entry.reason = 'Séance exclue de la comparaison.';
     }
@@ -290,7 +300,7 @@ function decisionJournal(id, limit = Infinity) {
         if (l.light && state !== 'protect') { state='light'; reason='Séance exclue de la comparaison.'; }
       }
     }
-    const label = state === 'light' ? 'Semaine allégée' : Object.hasOwn(TREND_NAMES,state) ? TREND_NAMES[state] : TREND_NAMES.none;
+    const label = state === 'light' && l.plateau?.[id]?.action==='ease' ? 'Décharge ponctuelle' : state === 'light' ? 'Semaine allégée' : Object.hasOwn(TREND_NAMES,state) ? TREND_NAMES[state] : TREND_NAMES.none;
     const field = (title,value) => value ? `<div style="margin-top:6px"><b>${title}</b> · ${esc(value)}</div>` : '';
     const date = isDate(l.date) ? frDate(l.date) : 'Semaine du '+frDate(key);
     items.push(`<details class="more"><summary>${esc(date)} · ${label}${saved ? '' : ' · Reconstitué'}</summary>
@@ -308,11 +318,30 @@ function trendBadge(t) {
   return `<span class="mut" style="display:block;font-size:13px;color:${color || 'inherit'}">${TREND_NAMES[t.state]}</span>`;
 }
 
+function plateauActions(e,s,log,w,t) {
+  const choice=log.plateau?.[e.id], busy=log.done || doneSets(log.ex[e.id]).length>0;
+  if (choice) {
+    if (!busy && (guardOf(e,s.id).state!=='ok' || light(wk()))) return '<button data-a="plateau" data-v="undo" data-ex="'+e.id+'">Annuler le choix suspendu</button>';
+    const label=choice.action==='ease'?'Décharge pour cette séance. Volume conservé, progression calculée hors décharge.':'Objectif maintenu pour cette séance.';
+    return '<div class="banner info">'+label+(busy?'':'<button data-a="plateau" data-v="undo" data-ex="'+e.id+'">Annuler le choix</button>')+'</div>';
+  }
+  if(t.state!=='plateau') return '';
+  const options=plateauOptions(t,hintFor(e,s.id).blockAdvice,busy);
+  if(!options) return '';
+  const button=(v,label)=>'<button data-a="plateau" data-ex="'+e.id+'" data-v="'+v+'">'+esc(label)+'</button>';
+  const variants=swapOptions(e,s,log,w);
+  return '<div class="pe-tools">'+button('keep','Garder mon objectif')+
+    (options.target?button('ease','Décharge ponctuelle · −10 % ('+String(options.target).replace('.',',')+' kg)'):'')+
+    (variants?.length?button('swap','Voir les variantes compatibles'):'')+
+    '</div><p class="mut">Aucune charge saisie ne sera modifiée. La décharge exclut cet exercice des références de progression pour cette séance.</p>';
+}
+
 function trendCard(e, s, log, w) {
   if (e.unit === 's') return '';
   const t = trendFor(e,s.id), rows = t.rows;
   const num = v => v == null ? '—' : fmt(v);
-  let h = `<details class="more"><summary>${trendBadge(t)}</summary><p>${esc(t.reason)}</p>`;
+  const actions=plateauActions(e,s,log,w,t);
+  let h = `<details class="more" ${actions?'open':''}><summary>${trendBadge(t)}</summary><p>${esc(t.reason)}</p>`;
   if (rows.length) {
     const line = (label,fn) => `<tr><th style="text-align:left">${label}</th>${rows.map(r => '<td>'+esc(fn(r))+'</td>').join('')}</tr>`;
     h += '<table style="width:100%;font-size:13px;text-align:right"><caption>Séances terminées · semaine du</caption>' +
@@ -323,13 +352,7 @@ function trendCard(e, s, log, w) {
       line('1RM estimé', r => num(r.best || null)) + line('Perte (%)', r => num(r.drop)) + '</table>';
     if (rows.some(r => r.rir === null)) h += '<p>RIR incomplet. Comparaison quantitative uniquement pour les séances concernées.</p>';
   }
-  if (t.state === 'plateau') {
-    h += '<p>Tu peux garder ton objectif';
-    if (rows.at(-1).kg) h += ' ou réduire ponctuellement la charge de 10 %';
-    h += '.</p>';
-    const options = swapOptions(e,s,log,w);
-    if (options?.length) h += `<p>Variante compatible proposée · ${esc(options[0].n)}. Utilise « Remplacer l’exercice » avant la première série.</p>`;
-  }
+  h+=actions;
   return h + '</details>';
 }
 
@@ -535,6 +558,7 @@ function doSwap(always) {
     // Variante hors programme : nom et muscles gardés pour les courbes et la carte
     if (!exById(c.id)) db.oldEx[c.id] = { n: c.n, muscles: c.muscles };
   }
+  if (log.plateau) delete log.plateau[e.id];
   ui.open = c.id; ui.swap = null; ui.swapPick = null;
   save(); applyProgram(); render();
 }
@@ -1098,11 +1122,11 @@ const loadLabel = kg => kg === 0 ? 'PDC' : String(kg).replace('.',',')+' kg';
 function performanceCard(r, editable, prev) {
   const session = db.logs[r.k].decisions?.[r.id]?.session || db.logs[r.k].recorded?.name || P.sessions.find(s=>s.id===r.sid)?.name || r.sid;
   const ready = x => !x.light && x.low === x.kg && !x.sets.some(s=>s.stop);
-  const comparable = prev && (r.sid === prev.sid || P.linked?.includes(r.id)) && ready(r) && ready(prev) && r.kg === prev.kg && r.sets.length === prev.sets.length;
+  const comparable = prev && db.logs[r.k].plateau?.[r.id]?.action!=='ease' && db.logs[prev.k].plateau?.[r.id]?.action!=='ease' && (r.sid === prev.sid || P.linked?.includes(r.id)) && ready(r) && ready(prev) && r.kg === prev.kg && r.sets.length === prev.sets.length;
   const delta = comparable ? r.reps - prev.reps : 0;
   const change = !comparable ? '' : !delta ? ' · Stable' : ` · ${delta>0?'+':''}${delta} rép.`;
   return `<div class="card" data-history="${esc(r.k)}">
-    <div class="row"><div><b>${esc(historyDate(r))}</b><div class="mut">${esc(session)}${r.light?' · Allégée':''}${r.edited?' · Corrigée':''}</div></div>
+    <div class="row"><div><b>${esc(historyDate(r))}</b><div class="mut">${esc(session)}${db.logs[r.k].plateau?.[r.id]?.action==='ease'?' · Décharge ponctuelle':''}${r.light?' · Allégée':''}${r.edited?' · Corrigée':''}</div></div>
     ${editable ? `<button class="ghost" style="min-height:44px" data-a="history-edit" data-k="${esc(r.k)}">Modifier</button>` : ''}</div>
     <div class="hist-sets">${r.sets.map((s,i)=>`<div class="hist-set"><small>Série ${i+1}</small><strong>${esc(s.reps)}</strong>${esc(loadLabel(s.kg))}<small>${s.stop?'Arrêt':isRir(s.rir)?'RIR '+(s.rir===5?'5+':s.rir):'RIR —'}</small></div>`).join('')}</div>
     <div class="row"><b>${esc(r.reps)} rép.${change}</b><span class="mut">${r.volume ? fmt(r.volume)+' kg au total':'Poids du corps'}</span></div></div>`;
@@ -1225,6 +1249,7 @@ function viewCycleReport() {
   const metric=(label,v)=>'<div class="row" style="padding:6px 0"><span>'+label+'</span><b>'+v+'</b></div>';
   const items=r.exercises.map(g=>`<details class="more"><summary>${esc(g.name)} · ${esc(g.session)}${trendBadge(g)}</summary>
     <p>${esc(g.reason)}</p>${g.comparable>=2?metric('1RM estimé (kg)',fmt(g.first)+' → '+fmt(g.last)):''}
+    ${g.ease?'<p>Décharges ponctuelles hors progression · '+g.ease+'</p>':''}
     ${g.flagged?'<p>Une alerte ou une protection a interrompu la comparaison.</p>':''}</details>`).join('');
   return `<button class="ghost" data-a="report-close">‹ Progrès</button><h1>Bilan de mésocycle</h1>
     <div class="pe-panel"><label>Bloc du programme<select id="cycleBlock">${select}</select></label></div>
@@ -2205,6 +2230,23 @@ document.addEventListener('click', ev => {
     window.scrollTo(0, 0); render();
   }
   else if (a === 'warm') toggleWarm(t.dataset.ex, +t.dataset.w);
+  else if (a==='plateau') {
+    const {s,log,exs,w}=sessionState(), e=exs.find(x=>x.id===t.dataset.ex), action=t.dataset.v;
+    if(!e || log.done || doneSets(log.ex[e.id]).length) return;
+    if(action==='undo') delete log.plateau[e.id];
+    else {
+      const options=plateauOptions(trendFor(e,s.id),hintFor(e,s.id).blockAdvice,false);
+      if(!options) return;
+      if(action==='swap') {
+        ui.swap=e.id;ui.swapPick=null;render();
+        $('.swapbox')?.scrollIntoView({block:'center'});return;
+      }
+      if(action==='ease' && !options.target) return;
+      log.plateau ||= {};
+      log.plateau[e.id]=action==='ease'?{action,target:options.target}:{action:'keep'};
+    }
+    save();render();
+  }
   else if (a === 'swap-open') { ui.swap = ui.swap === t.dataset.ex ? null : t.dataset.ex; ui.swapPick = null; render(); }
   else if (a === 'swap-pick') { ui.swapPick = t.dataset.v; render(); }
   else if (a === 'swap-do') doSwap(t.dataset.v === 'always');

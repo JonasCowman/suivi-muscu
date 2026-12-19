@@ -83,7 +83,7 @@ function editorStatus(c, profile, tags, w) {
 }
 
 function lastReference(logs, id) {
-  return Object.entries(logs).filter(([,l]) => l.done && !l.light && doneSets(l.ex[id]).length)
+  return Object.entries(logs).filter(([,l]) => l.done && !l.light && l.plateau?.[id]?.action!=='ease' && doneSets(l.ex[id]).length)
     .sort(([a,x],[b,y]) => b.slice(0,10).localeCompare(a.slice(0,10)) || (y.start || 0)-(x.start || 0))
     .map(([k,l]) => ({ key:k.slice(0,10), sid:k.split('|')[1], date:l.date || k.slice(0,10), sets:doneSets(l.ex[id]), meta:l.trendMeta?.[id] }))[0];
 }
@@ -251,6 +251,19 @@ function cycleBlocks() {
   return blocks;
 }
 
+function plateauOptions(trend, blocked, busy) {
+  if (blocked || busy || trend.state!=='plateau') return null;
+  const kg=trend.rows.at(-1)?.kg;
+  return {kg, target:kg>0?Math.round(kg*90)/100:null};
+}
+
+function cleanPlateau(v) {
+  if (!isObj(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter(([id,x])=>isId(id) && isObj(x) &&
+    (x.action==='keep' || (x.action==='ease' && Number.isFinite(x.target) && x.target>0)))
+    .map(([id,x])=>[id,x.action==='ease'?{action:'ease',target:x.target}:{action:'keep'}]));
+}
+
 function blockRecommendations(r) {
   const advice=[];
   const add=(title,text,items=[])=>advice.push({title,text,items:items.map(x=>({id:x.id,sid:x.sid,name:x.name,session:x.session}))});
@@ -325,6 +338,7 @@ function cycleReport(db, from, date) {
       if (decision?.state==='protect' || decision?.warning || decision?.joints) {
         g.history=[]; g.flagged=true; continue;
       }
+      if (l.plateau?.[id]?.action==='ease') {g.ease=(g.ease||0)+1; continue;}
       if (l.light) continue;
       const fatigue=db.fatigue?.[addDays(day,-7)]?.count || 0;
       const need=meta?.n || (e && setsFor(slot.w,e,fatigue));
@@ -593,7 +607,7 @@ function pastTimes(logs, e, sid, curKey, today) {
   const all = sharedExercise(P, e), now = (logs[curKey + '|' + sid] || {}).start || today, out = [];
   for (const [k, log] of Object.entries(logs)) {
     const [key, s] = k.split('|'), sets = doneSets(log.ex[e.id]);
-    if (!referenceAllowed(P,e,sid,s,key,log) || log.light || !sets.length || key > curKey || k === curKey + '|' + sid) continue;
+    if (log.plateau?.[e.id]?.action==='ease' || !referenceAllowed(P,e,sid,s,key,log) || log.light || !sets.length || key > curKey || k === curKey + '|' + sid) continue;
     const rank = P.sessions.findIndex(x => x.id === s);
     if (all ? key === curKey && !(log.start < now) : key === curKey) continue;
     out.push({ k, key, same: s === sid, rank, start: log.start || 0, sets });
@@ -1646,7 +1660,7 @@ function migrate(d, defaultProgram, today) {
       key = mondayOf(log.start > 0 ? new Date(log.start).toLocaleDateString('sv-SE') : isDate(log.date) ? log.date : weekKey(+w));
       while (logs[key + '|' + sid]) key = addDays(key, -7);
     }
-    logs[key + '|' + sid] = { ...log, ex, ...('decisions' in log && { decisions: cleanDecisions(log.decisions) }), ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
+    logs[key + '|' + sid] = { ...log, ex, ...('plateau' in log && {plateau:cleanPlateau(log.plateau)}), ...('decisions' in log && { decisions: cleanDecisions(log.decisions) }), ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
   }
   const fatigue = {};
   for (const [k, f] of Object.entries(isObj(d.fatigue) ? d.fatigue : {})) {
@@ -1675,4 +1689,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
