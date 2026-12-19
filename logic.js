@@ -241,6 +241,85 @@ function oldExFrom(logs, from, active) {
 }
 
 // Séries prévues par muscle sur une semaine normale du programme
+// Le bloc de travail et sa semaine allégée forment un seul bilan.
+function cycleBlocks() {
+  const blocks=[];
+  for (const m of [...P.mesos].sort((a,b)=>a.from-b.from)) {
+    if (m.deload && blocks.length) blocks.at(-1).to=m.to;
+    else blocks.push({name:m.name,from:m.from,to:m.to});
+  }
+  return blocks;
+}
+
+function cycleReport(db, from, date) {
+  const blocks=cycleBlocks(), shifts=db.shifts || [], current=weekOf(date,shifts);
+  const block=blocks.find(b=>b.from===from && b.from<=current) || blocks.find(b=>current>=b.from && current<=b.to);
+  const weeks=new Map(), groups=new Map();
+  const report={program:P.name,block,asOf:date,closed:rawWeek(date,shifts)>block.to,
+    sessions:0,planned:0,estimated:false,volume:0,sets:0,light:0,days:0,daily:0,
+    checks:0,orange:0,red:0,fatigue:[],exercises:[]};
+  for (let d=mondayOf(P.start); d<=date; d=addDays(d,7)) {
+    const w=rawWeek(d,shifts);
+    if(w>block.to) break;
+    if(w<block.from || shifts.includes(d)) continue;
+    weeks.set(d,{w,planned:null});
+    for(let i=0;i<7;i++) {
+      const day=addDays(d,i);
+      if(day<P.start || day>date) continue;
+      report.days++;
+      if(db.daily?.[day]?.oiseau) report.daily++;
+    }
+    const count=db.fatigue?.[d]?.count;
+    if(Number.isFinite(count)) report.fatigue.push({week:w,count});
+  }
+  const logs=Object.entries(db.logs).filter(([k,l])=>l.done && weeks.has(k.slice(0,10)))
+    .sort(([a,x],[b,y])=>a.slice(0,10).localeCompare(b.slice(0,10)) || (x.start||0)-(y.start||0));
+  for (const [k,l] of logs) {
+    const [day,sid]=k.split('|'), slot=weeks.get(day);
+    if (Number.isInteger(l.plannedCount) && l.plannedCount>0) slot.planned=l.plannedCount;
+    report.sessions++;
+    if (l.light) report.light++;
+    const answers=Object.values(l.checkin || {});
+    if (answers.length) report.checks++;
+    report.red+=answers.filter(v=>v===2).length;
+    report.orange+=answers.filter(v=>v===1).length;
+    const session=l.recorded || P.sessions.find(s=>s.id===sid);
+    for(const [id,sets] of Object.entries(l.ex)) {
+      const e=session?.ex.find(x=>x.id===id) || P.sessions.flatMap(s=>s.ex).find(x=>x.id===id);
+      const n=doneSets(sets).length;
+      if (!n) continue;
+      report.sets+=n;
+      if(e?.unit==='s') continue;
+      const stats=setStats(sets);
+      report.volume+=stats.volume;
+      const ref=sid+'|'+id;
+      if(!groups.has(ref)) groups.set(ref,{sid,id,name:e?.n || db.oldEx?.[id]?.n || id,session:l.decisions?.[id]?.session || session?.name || sid,history:[],first:null,last:null});
+      const g=groups.get(ref), meta=l.trendMeta?.[id];
+      const decision=l.decisions?.[id];
+      if (decision?.state==='protect' || decision?.warning || decision?.joints) {
+        g.history=[]; g.flagged=true; continue;
+      }
+      if (l.light) continue;
+      const fatigue=db.fatigue?.[addDays(day,-7)]?.count || 0;
+      const need=meta?.n || (e && setsFor(slot.w,e,fatigue));
+      const range=typeof meta?.range==='string'?meta.range.split('-').map(Number):e && rangeFor(slot.w,e);
+      const target=typeof meta?.target==='string'?meta.target:e && rirFor(slot.w,e,fatigue);
+      const row=need && isRange(range) && target ? trendRow(sets,need,range,target,day) : null;
+      g.history.push(row);
+      if (row && row.best>0) { g.first ??= row.best; g.last=row.best; }
+    }
+  }
+  for(const slot of weeks.values()) {
+    report.planned+=slot.planned || P.sessions.length;
+    if (!slot.planned) report.estimated=true;
+  }
+  for(const {history,...g} of groups.values()) {
+    const {state,reason}=exerciseTrend(history);
+    report.exercises.push({...g,state,reason,comparable:history.filter(r=>r?.best>0).length});
+  }
+  return report;
+}
+
 function draftVolume(program, week, fatigue=0) {
   const muscles={}, frequency={}, sessions=[];
   let total=0;
@@ -1569,4 +1648,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

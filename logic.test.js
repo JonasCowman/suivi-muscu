@@ -22,6 +22,21 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert.strictEqual(L.draftVolume(plan,7).total,3);
   assert.strictEqual(L.draftVolume(plan,1,3).total,3);
 }
+{
+  const p=clone(DEF);p.start='2026-01-05';L.setProgram(p);
+  assert.strictEqual(L.cycleBlocks()[0].to,7);
+  const logs={}, db={logs,daily:{'2026-01-05':{oiseau:true}}};
+  for(const [d,kg] of [['2026-01-05',10],['2026-01-12',12],['2026-02-16',30],['2026-02-23',50]]) {
+    logs[d+'|test']={done:true,light:kg===30,ex:{demo:[{kg,reps:10,done:true}]},trendMeta:{demo:{n:1,range:'8-12',target:'2'}},checkin:{test:1}};
+  }
+  const r=L.cycleReport(db,1,'2026-02-23');
+  assert(r.closed);assert.strictEqual(r.sessions,3);assert.strictEqual(r.light,1);
+  assert.strictEqual(r.daily,1);assert.strictEqual(r.orange,3);assert.strictEqual(r.volume,520);
+  assert.strictEqual(r.exercises[0].last,16);
+  logs['2026-01-12|test'].ex.demo[0].reps=9;
+  assert.strictEqual(L.cycleReport(db,1,'2026-02-23').volume,508);
+  L.setProgram(DEF);
+}
 // Éditeur de programmes : historique, indépendance et application différée.
 {
   const lib=require('./catalogue.js'), p=clone(DEF), s=p.sessions[0], e=s.ex[0];

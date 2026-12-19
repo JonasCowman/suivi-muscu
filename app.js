@@ -197,6 +197,7 @@ const oddOf = (w, log, exs) => oddSets(exs.map(e => ({ e, range: rangeFor(w, e),
 // Vue d'ensemble de la séance : un exercice par ligne, on touche pour ouvrir la page séance
 const TREND_NAMES = { up: 'Progression', build: 'Consolidation', steady: 'Maintien', plateau: 'Plateau potentiel', down: 'Régression', protect: 'Protection', none: 'Historique insuffisant' };
 function captureTrendMeta({log, exs, key, w, f}) {
+  log.plannedCount=P.sessions.length;
   log.trendMeta = Object.fromEntries(exs.map(e => [e.id, {
     n: plannedSets(key,e), range: rangeFor(w,e).join('-'), target: rirFor(w,e,f)
   }]));
@@ -1209,7 +1210,30 @@ function viewMuscleMap() {
   return h + `<div class="mut" style="margin-top:6px">Un muscle secondaire compte pour une demi-série (ex. triceps au développé).</div></div>`;
 }
 
+function viewCycleReport() {
+  const r=cycleReport(db,ui.blockFrom,today()), b=r.block;
+  const list=cycleBlocks().filter(x=>x.from<=week());
+  const select=list.map(x=>`<option value="${x.from}" ${x.from===b.from?'selected':''}>S${x.from}–${x.to} · ${esc(x.name)}</option>`).join('');
+  const metric=(label,v)=>'<div class="row" style="padding:6px 0"><span>'+label+'</span><b>'+v+'</b></div>';
+  const items=r.exercises.map(g=>`<details class="more"><summary>${esc(g.name)} · ${esc(g.session)}${trendBadge(g)}</summary>
+    <p>${esc(g.reason)}</p>${g.comparable>=2?metric('1RM estimé (kg)',fmt(g.first)+' → '+fmt(g.last)):''}
+    ${g.flagged?'<p>Une alerte ou une protection a interrompu la comparaison.</p>':''}</details>`).join('');
+  return `<button class="ghost" data-a="report-close">‹ Progrès</button><h1>Bilan de mésocycle</h1>
+    <div class="pe-panel"><label>Bloc du programme<select id="cycleBlock">${select}</select></label></div>
+    <div class="card"><h2>${r.closed?'Bloc terminé':today()<P.start?'Bloc à venir':'Bilan provisoire'}</h2>
+    ${metric('Séances terminées',r.sessions+' / '+r.planned)}
+    <p class="mut">Semaines entamées incluses. ${r.estimated?'Objectif estimé selon le programme actuel pour les semaines sans effectif enregistré.':''}</p>
+    ${metric('Séances allégées',r.light)}${metric('Séries de travail',r.sets)}${metric('Volume soulevé',fmt(r.volume)+' kg')}
+    ${P.daily || r.daily?metric('Protocole validé',r.daily+' / '+r.days+' jours'):''}
+    ${metric('Bilans articulaires',r.checks)}${r.checks?metric('Gênes · douleurs',r.orange+' · '+r.red):''}
+    ${r.fatigue.length?'<p>Signaux de fatigue · '+r.fatigue.map(x=>'S'+x.week+' ('+x.count+')').join(' · ')+'</p>':''}
+    </div>
+    ${items?'<h2>Évolution par séance</h2><p class="mut">1RM estimé entre première et dernière performances complètes du bloc. Le volume inclut les semaines allégées. Elles sont exclues des tendances et du 1RM estimé.</p>'+items:'<p>Aucune performance en répétitions à comparer.</p>'}
+    <button class="primary" data-a="report-export">Exporter le bilan JSON</button>`;
+}
+
 function viewStats() {
+  if(ui.report) return viewCycleReport();
   const w = week(), key = wk();
   // Exercices en durée : pas de courbe de charge
   const opts = P.sessions.flatMap(s => s.ex).filter((e, i, a) => !e.unit && a.findIndex(x => x.id === e.id) === i);
@@ -1221,7 +1245,7 @@ function viewStats() {
   if (![...visible,...archived].some(e=>e.id===ui.chartEx)) ui.chartEx = (P.keyLifts || []).find(id=>visible.some(e=>e.id===id)) || visible[0]?.id || archived[0]?.id;
   const filters=olds.length ? `<div class="pe-tools">${[['all','Tous'],['active','Actuels'],['old','Archivés']].map(([k,label])=>`<button data-a="chart-scope" data-v="${k}" aria-pressed="${scope===k}" class="${scope===k?'primary':'ghost'}">${label}</button>`).join('')}</div>` : '';
   const rows = performanceRows(db.logs,ui.chartEx);
-  let h = `<h1>Progrès</h1><div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
+  let h = `<h1>Progrès</h1><button style="width:100%;margin-bottom:12px" data-a="report-open">Bilan de mésocycle ›</button><div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
   const latest = rows[0], session = latest && P.sessions.find(s=>s.id===latest.sid);
   const active = session && exsOf(session,db.logs[latest.k]).find(e=>e.id===ui.chartEx);
   if (active) {
@@ -1914,6 +1938,11 @@ document.addEventListener('click', ev => {
   if (!t || ui.blocked) return;
   if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.profSec = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
+  if (a==='report-open' || a==='report-close') { ui.report=a==='report-open'; ui.blockFrom=null; window.scrollTo(0,0); return render(); }
+  if (a==='report-export') {
+    const report=cycleReport(db,ui.blockFrom,today());
+    return downloadJson(report,'MorphoTrack-S'+report.block.from+'-S'+report.block.to+'.json');
+  }
   if (a === 'chart-scope') {ui.chartScope=t.dataset.v;ui.chartWk=null;return render();}
   if (a === 'watch') return ui.watch ? stopWatchAndRender() : startWatch();
   if (ui.pe && a.startsWith('pe-')) return peClick(a, t);
@@ -2352,6 +2381,7 @@ document.addEventListener('keydown', ev => {
 
 document.addEventListener('change', ev => {
   const i = ev.target;
+  if (i.id==='cycleBlock') { ui.blockFrom=Number(i.value); return render(); }
   if (ui.pe && i.name==='peWhen') {
     $('#peVolume').innerHTML=volumePreview(ui.pe.p,i.value==='later'?7:0);
     return;
