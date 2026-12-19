@@ -193,13 +193,13 @@ function captureTrendMeta({log, exs, key, w, f}) {
   }]));
 }
 
-function trendFor(e, sid) {
-  const key = wk(), fatigue = Math.max(prevFatigue(key), db.fatigue[key]?.count || 0);
+function trendFor(e, sid, key = wk(), logs = db.logs) {
+  const fatigue = Math.max(prevFatigue(key), db.fatigue[key]?.count || 0);
   // Inclure le bilan articulaire du jour, même après la dernière séance terminée.
-  const g = guardOf(e, sid, addDays(key, 7)), history = [];
+  const g = guard(logs, db.profile.trackedZones || [], e, sid, addDays(key,7), Date.now(), plannedSets, exsOf), history = [];
   const shared = e.cat === 'postural' || P.linked?.includes(e.id);
   for (const k of g.order) {
-    const [day, id] = k.split('|'), log = db.logs[k];
+    const [day, id] = k.split('|'), log = logs[k];
     if (g.before[k] !== 'ok') { history.length = 0; continue; }
     if ((!shared && id !== sid) || log.light || (day === key && !log.done)) continue;
     const session = P.sessions.find(x => x.id === id);
@@ -223,6 +223,73 @@ function trendFor(e, sid) {
   const last = trend.rows.at(-1);
   if (g.state === 'ok' && last && !light(key) && (last.n !== plannedSets(key,e) || last.range !== rangeFor(progWeek(key),e).join('-'))) return exerciseTrend([]);
   return trend;
+}
+
+// Une entrée par exercice dans le journal de séance. Aucun conseil inventé à la relecture.
+function rememberStart(log, e, sid) {
+  if (log.done || !e || e.unit === 's') return;
+  const sets = log.ex[e.id] || [];
+  if (sets.slice(1).some(x => x?.done)) return;
+  if (!sets[0]?.done) { if (log.decisions) delete log.decisions[e.id]; return; }
+  const hint = hintFor(e,sid), alert = guardOf(e,sid);
+  log.decisions ||= {};
+  const key = wk(), w = progWeek(key), n = plannedSets(key,e);
+  const goal = `${n} × ${rangeFor(w,e).join('–')} rép. · RIR ${rirFor(w,e,prevFatigue(key))}. ${hint.text}`;
+  const entry = log.decisions[e.id] ||= { goal, session:P.sessions.find(s=>s.id===sid)?.name };
+  if (alert.state !== 'ok') entry.warning = (alert.state === 'watch' ? 'Surveillance' : 'Protection')+' · '+alert.labels.join(', ');
+  entry.advice = n > 1 ? adviceText(e,sets,hint) : '';
+}
+
+function finishJournal({log, exs, sid, key}) {
+  if (!log.done) return;
+  log.decisions ||= {};
+  for (const e of exs) {
+    if (e.unit === 's' || !doneSets(log.ex[e.id]).length) continue;
+    const entry = log.decisions[e.id] ||= {};
+    const t = trendFor(e,sid,key);
+    const tags = exTags(e);
+    entry.joints = (db.profile.trackedZones || []).filter(z => z.tags.some(tag=>tags.includes(tag)) && log.checkin?.[z.id] > 0)
+      .map(z => z.label+' · '+(log.checkin[z.id] === 2 ? 'Douleur' : 'Gêne')).join(', ');
+    entry.state = t.state;
+    entry.reason = t.reason;
+    if (log.light && t.state !== 'protect') {
+      entry.state = 'light'; entry.reason = 'Séance exclue de la comparaison.';
+    }
+  }
+}
+
+function decisionJournal(id, limit = Infinity) {
+  if (!id) return '';
+  const all = Object.entries(db.logs).filter(([,l])=>l.done)
+    .sort(([a,x],[b,y])=>a.slice(0,10).localeCompare(b.slice(0,10)) || (x.start || Date.parse(x.date) || 0)-(y.start || Date.parse(y.date) || 0));
+  const items = [];
+  for (let i=all.length-1; i>=0 && items.length<limit; i--) {
+    const [k,l] = all[i], [key,sid] = k.split('|');
+    if (!doneSets(l.ex[id]).length) continue;
+    const s = P.sessions.find(x=>x.id===sid), entry = l.decisions?.[id] || {};
+    const saved = typeof entry.reason === 'string';
+    let {state, reason} = entry;
+    if (!saved) {
+      const e = s && exsOf(s,l).find(x=>x.id===id);
+      if (!e) { state = 'none'; reason = 'Paramètres de cet ancien exercice indisponibles.'; }
+      else {
+        const past = Object.fromEntries(all.slice(0,i+1));
+        for (const [name,other] of Object.entries(db.logs)) if (!other.done && name.split('|')[0]<key) past[name]=other;
+        ({state,reason} = trendFor(e,sid,key,past));
+        if (l.light && state !== 'protect') { state='light'; reason='Séance exclue de la comparaison.'; }
+      }
+    }
+    const label = state === 'light' ? 'Semaine allégée' : Object.hasOwn(TREND_NAMES,state) ? TREND_NAMES[state] : TREND_NAMES.none;
+    const field = (title,value) => value ? `<div style="margin-top:6px"><b>${title}</b> · ${esc(value)}</div>` : '';
+    const date = isDate(l.date) ? frDate(l.date) : 'Semaine du '+frDate(key);
+    items.push(`<details class="more"><summary>${esc(date)} · ${label}${saved ? '' : ' · Reconstitué'}</summary>
+      <div class="mut">${esc(entry.session || s?.name || sid)}</div>
+      ${field('Objectif de départ',entry.goal)}${field('Alerte au départ',entry.warning)}
+      ${field('Après la première série',entry.advice || (entry.goal ? 'Aucun ajustement proposé.' : ''))}
+      ${field('Bilan articulaire',entry.joints)}${field('Fin de séance',reason)}</details>`);
+  }
+  if (limit !== Infinity) return items.length ? `<details class="more"><summary>Journal · dernières séances (${items.length})</summary>${items.join('')}</details>` : '';
+  return '<h2>Journal des décisions</h2><div class="card">'+(items.join('') || '<div class="mut">Le journal apparaîtra après ta première séance terminée.</div>')+'</div>';
 }
 
 function trendBadge(t) {
@@ -345,6 +412,7 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two, ssr }) {
   h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))}</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   h += trendCard(e, s, log, w);
+  if (!sec) h += decisionJournal(e.id,3);
   const note = db.notes[e.id] || '';
   h += `<details class="more"${note && !two ? ' open' : ''}><summary>Note perso${two ? '' : ' (réglages, banc, poulie)'}</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
   const lastTimes = pastTimes(db.logs, e, sid, key, Date.now()).slice(-3).reverse();
@@ -364,12 +432,16 @@ function warmTable({ e, tag, sets, hint }, exs, log) {
 }
 
 // Une ligne de série. Superset : légende autonome au-dessus (A · S1, nom, unités), car A et B peuvent avoir des unités différentes
-function seriesAdvice(e, sets, hint) {
+function adviceText(e, sets, hint) {
   const target = rirFor(progWeek(wk()), e, prevFatigue(wk()));
   const advice = firstSetAdvice(e, sets, target, hint.blockAdvice);
   if (!advice) return '';
   const action = advice.reduction ? 'réduire la charge de 5 à 10 %' : `essayer ${String(advice.kg).replace('.', ',')} kg`;
-  return `<div class="banner mid"><b>${esc(e.n)} · Série 2</b><br>RIR ${sets[0].rir} pour une cible de ${esc(target)}. Tu peux ${action}.</div>`;
+  return `RIR ${sets[0].rir} pour une cible de ${target}. Tu peux ${action}.`;
+}
+function seriesAdvice(e, sets, hint) {
+  const text = adviceText(e,sets,hint);
+  return text ? `<div class="banner mid"><b>${esc(e.n)} · Série 2</b><br>${esc(text)}</div>` : '';
 }
 
 function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
@@ -519,6 +591,7 @@ function toggleSet(exId, i) {
   if (sec && x.reps > 600) { ui.err[exId] = 'Durée de 600 s au plus.'; return render(); }
   delete ui.err[exId];
   x.done = !x.done;
+  if (i === 0) rememberStart(log,sessionState().exs.find(e=>e.id===exId),ui.sid);
   if (x.done) {
     if (!log.start) log.start = Date.now();
     log.light = light(key);
@@ -1059,6 +1132,7 @@ function viewStats() {
   let h = `<h1>Progrès</h1>${trendSummary()}${viewMuscleMap()}<h2>Progression</h2><div class="card"><select data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${opts.map(option).join('')}${olds.length ? `<optgroup label="Anciens exercices">${olds.map(option).join('')}</optgroup>` : ''}</select>`;
   h += `<div class="row" style="margin:10px 0 4px"><span class="mut">Charge estimée sur 1 rep</span><b>${ws.length ? fmt(data[ws[ws.length - 1]]) + ' kg' : '—'}</b></div>${chart(ui.chartEx)}<div class="mut">Les pointillés marquent les semaines allégées.</div></div>`;
 
+  h += decisionJournal(ui.chartEx);
   if ((P.keyLifts || []).length) h += `<h2>Objectifs de charge (+7 à 10 %)</h2><div class="card">`;
   for (const id of (P.keyLifts || []).filter(exById)) {
     const d = bestByWeek(id), k = Object.keys(d).sort();
@@ -1779,8 +1853,9 @@ document.addEventListener('click', ev => {
     const { pages, log } = sessionState(), pi = pages.findIndex(p => p.some(e => e.id === ui.open));
     if (pi < pages.length - 1) ui.open = pages[pi + 1][0].id;
     else {
-      captureTrendMeta(sessionState());
-      log.done = true; log.date = today(); ui.focus = false; ui.rest = null; save();
+      const current = sessionState();
+      captureTrendMeta(current);
+      log.done = true; log.date = today(); finishJournal(current); ui.focus = false; ui.rest = null; save();
     }
     window.scrollTo(0, 0); render();
   }
@@ -1794,7 +1869,7 @@ document.addEventListener('click', ev => {
   else if (a === 'finish') {
     const current = sessionState(), l = current.log;
     l.done = !l.done; l.date = today();
-    if (l.done) captureTrendMeta(current);
+    if (l.done) { captureTrendMeta(current); finishJournal(current); }
     save();
     if (l.done && allAnswered(l) && !oddOf(week(), l, current.exs).length) return celebrate(l);
     render(); if (l.done) window.scrollTo(0, 0);
@@ -1844,6 +1919,7 @@ document.addEventListener('click', ev => {
     const l = logFor(key, ui.sid), c = l.checkin || (l.checkin = {}), z = t.dataset.z, v = +t.dataset.v;
     const was = allAnswered(l);
     if (c[z] === v) delete c[z]; else c[z] = v;
+    finishJournal(sessionState());
     save();
     if (!was && allAnswered(l)) return celebrate(l);
     render();
@@ -1925,12 +2001,14 @@ document.addEventListener('input', ev => {
   const i = ev.target;
   if (['kg', 'reps', 'rir'].includes(i.dataset.in)) {
     const log = logFor(wk(), ui.sid), x = setAt(log.ex[i.dataset.ex] || (log.ex[i.dataset.ex] = []), +i.dataset.i);
-    setField(x, i); save();
+    setField(x, i);
     if (i.dataset.i === '0' && x.done) {
       const box = document.querySelector(`[data-advice="${i.dataset.ex}"]`);
       const e = sessionState().exs.find(v => v.id === i.dataset.ex);
+      rememberStart(log,e,ui.sid);
       if (box && e) box.innerHTML = seriesAdvice(e, log.ex[e.id], hintFor(e, ui.sid));
     }
+    save();
     if (i.dataset.in === 'kg' && i.dataset.i === '0') {
       const e = sessionState().exs.find(v => v.id === i.dataset.ex), kg = x.kg ?? hintFor(e, ui.sid).kg;
       document.querySelectorAll('[data-wpct]').forEach(c => { c.innerHTML = warmLoad(e, kg, +c.dataset.wpct); });

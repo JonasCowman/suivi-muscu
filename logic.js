@@ -886,6 +886,18 @@ function cleanOldEx(v) {
 }
 
 // Check-in d'une séance : { zone: 0 rien, 1 gêne, 2 douleur } ; zone sans réponse : absente
+function cleanDecisions(value) {
+  const out = {};
+  for (const [id, entry] of Object.entries(isObj(value) ? value : {})) {
+    if (!isId(id) || !isObj(entry)) continue;
+    out[id] = {};
+    for (const field of ['session','goal','warning','advice','joints','state','reason']) {
+      if (typeof entry[field] === 'string') out[id][field] = entry[field];
+    }
+  }
+  return out;
+}
+
 function cleanCheckin(v) {
   const out = {};
   for (const [id, n] of Object.entries(isObj(v) ? v : {})) if (isId(id) && isInt(n, 0, 2)) out[id] = n;
@@ -1359,7 +1371,7 @@ function migrate(d, defaultProgram, today) {
       key = mondayOf(log.start > 0 ? new Date(log.start).toLocaleDateString('sv-SE') : isDate(log.date) ? log.date : weekKey(+w));
       while (logs[key + '|' + sid]) key = addDays(key, -7);
     }
-    logs[key + '|' + sid] = { ...log, ex, ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
+    logs[key + '|' + sid] = { ...log, ex, ...('decisions' in log && { decisions: cleanDecisions(log.decisions) }), ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
   }
   const fatigue = {};
   for (const [k, f] of Object.entries(isObj(d.fatigue) ? d.fatigue : {})) {
