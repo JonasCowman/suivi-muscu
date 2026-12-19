@@ -582,6 +582,36 @@ function correctedSets(sets, edits) {
   return result;
 }
 
+// Date civile de la séance, indépendante du lundi de programmation et du chrono.
+function sessionStartDay(log) {
+  if (!Number.isFinite(log.start) || log.start<=0) return null;
+  const day=new Date(log.start).toLocaleDateString('sv-SE');
+  return isDate(day)?day:null;
+}
+
+function setSessionDone(log,done,today) {
+  log.done=done;
+  if (!done || isDate(log.date)) return;
+  const day=sessionStartDay(log);
+  log.date=day && day<=today?day:today;
+}
+
+function sessionDateIssues(logs,today) {
+  const issues=[];
+  for(const [k,l] of Object.entries(logs)) {
+    if (!l.done && !isDate(l.date)) continue;
+    const day=sessionStartDay(l);
+    if (!day || day>today || l.date===day || (l.confirmedDate===l.date && isDate(l.date))) continue;
+    issues.push({k,day});
+  }
+  return issues.sort((a,b)=>b.day.localeCompare(a.day));
+}
+
+function withSessionDate(log,date,today) {
+  if (!isDate(date) || date>today) return null;
+  return {...log,date,confirmedDate:date};
+}
+
 function performanceRows(logs,id) {
   const rows = [];
   for (const [k,log] of Object.entries(logs)) {
@@ -1552,7 +1582,7 @@ function calcBaseNutrition({ sexe, poids, taille, age, activity, goal, sessions 
 // Jour d'entraînement : séance commencée ce jour-là, ou séance prévue ce jour de la semaine (programme avec dow)
 function isTrainingDay(date, logs, sessions) {
   const dow = new Date(date + 'T12:00:00').getDay();
-  return Object.values(logs).some(l => l.start > 0 && new Date(l.start).toLocaleDateString('sv-SE') === date) || sessions.some(s => s.dow === dow);
+  return Object.values(logs).some(l => (isDate(l.confirmedDate) && l.confirmedDate===l.date ? l.date : sessionStartDay(l)) === date) || sessions.some(s => s.dow === dow);
 }
 
 // Plancher d'un jour (choix de l'utilisateur, 06/12/2026) : protéines + lipides + 50 g de glucides ;
@@ -1689,4 +1719,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

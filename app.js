@@ -1127,7 +1127,7 @@ function performanceCard(r, editable, prev) {
   const change = !comparable ? '' : !delta ? ' · Stable' : ` · ${delta>0?'+':''}${delta} rép.`;
   return `<div class="card" data-history="${esc(r.k)}">
     <div class="row"><div><b>${esc(historyDate(r))}</b><div class="mut">${esc(session)}${db.logs[r.k].plateau?.[r.id]?.action==='ease'?' · Décharge ponctuelle':''}${r.light?' · Allégée':''}${r.edited?' · Corrigée':''}</div></div>
-    ${editable ? `<button class="ghost" style="min-height:44px" data-a="history-edit" data-k="${esc(r.k)}">Modifier</button>` : ''}</div>
+    </div>${editable ? `<div class="pe-tools"><button class="ghost" data-a="date-edit" data-k="${esc(r.k)}">Modifier la date</button><button class="ghost" data-a="history-edit" data-k="${esc(r.k)}">Modifier les séries</button></div>` : ''}
     <div class="hist-sets">${r.sets.map((s,i)=>`<div class="hist-set"><small>Série ${i+1}</small><strong>${esc(s.reps)}</strong>${esc(loadLabel(s.kg))}<small>${s.stop?'Arrêt':isRir(s.rir)?'RIR '+(s.rir===5?'5+':s.rir):'RIR —'}</small></div>`).join('')}</div>
     <div class="row"><b>${esc(r.reps)} rép.${change}</b><span class="mut">${r.volume ? fmt(r.volume)+' kg au total':'Poids du corps'}</span></div></div>`;
 }
@@ -1149,6 +1149,55 @@ function performanceChart(rows) {
 
 function jumpToHistory(k) {
   Array.from(document.querySelectorAll('[data-history]')).find(el=>el.dataset.history===k)?.scrollIntoView({block:'center'});
+}
+
+function dateReview() {
+  const issues=sessionDateIssues(db.logs,today());
+  if (!issues.length) return '';
+  return `<details class="more" id="dateReview" ${ui.reviewDates?'open':''}><summary>Dates à vérifier · ${issues.length}</summary>
+    <p class="mut">Le début et la date enregistrée diffèrent. Vérifie chaque séance avant de choisir sa date.</p>
+    ${issues.map(({k,day})=>{
+      const l=db.logs[k],sid=k.split('|')[1];
+      const name=l.recorded?.name || Object.values(l.decisions || {}).find(d=>d.session)?.session || P.sessions.find(s=>s.id===sid)?.name || sid;
+      return `<div class="card"><b>${esc(name)}</b>${l.done?'':' · Non terminée'}
+        <p>Début · ${esc(frDate(day))}<br>Enregistrée · ${isDate(l.date)?esc(frDate(l.date)):'inconnue'}</p>
+        <button data-a="date-review" data-k="${esc(k)}" style="min-height:44px">Vérifier la date</button></div>`;
+    }).join('')}</details>`;
+}
+
+function editSessionDate(k,review) {
+  const l=db.logs[k];
+  if (!l) return;
+  const day=sessionStartDay(l), date=isDate(l.date)?l.date:'';
+  const dlg=document.createElement('dialog');
+  dlg.className='hist-dialog';
+  dlg.setAttribute('aria-labelledby','session-date-title');
+  dlg.innerHTML=`<form><h2 id="session-date-title">Date de la séance</h2>
+    <p>Enregistrée · ${date?esc(frDate(date)):'inconnue'}</p>
+    ${day && day!==date && day<=today()?`<button type="button" data-start>Utiliser le début · ${esc(frDate(day))}</button>`:''}
+    <p><label>Date à conserver<input type="date" required style="width:100%;min-height:44px" max="${today()}" value="${date || day || ''}"></label></p>
+    <p class="mut">Tous les exercices de cette séance prendront cette date. La semaine du programme, les séries et le statut restent inchangés.</p>
+    <p role="alert"></p><div class="row"><button type="button" data-cancel>Annuler</button><button type="submit" class="primary">Confirmer</button></div></form>`;
+  const field=dlg.querySelector('input'), start=dlg.querySelector('[data-start]'), error=dlg.querySelector('[role=alert]');
+  if(start) start.onclick=()=>{field.value=day;};
+  dlg.querySelector('[data-cancel]').onclick=()=>dlg.close();
+  dlg.onclose=()=>dlg.remove();
+  dlg.querySelector('form').onsubmit=ev=>{
+    ev.preventDefault();
+    const next=withSessionDate(l,field.value,today());
+    if(!next) {error.textContent='Choisis une date valide, au plus tard aujourd’hui.';return;}
+    db.logs[k]=next;
+    try { save(); } catch {
+      db.logs[k]=l;error.textContent='Enregistrement impossible. La date initiale est conservée.';return;
+    }
+    dlg.close();
+    ui.reviewDates=review; ui.chartWk=null;
+    ui.dateMessage='Date confirmée · '+frDate(next.date);
+    render();
+    if(review) $('#dateResult')?.scrollIntoView({block:'center'});
+    else jumpToHistory(k);
+  };
+  document.body.appendChild(dlg); dlg.showModal();
 }
 
 function editHistory(k,id) {
@@ -1279,7 +1328,7 @@ function viewStats() {
   if (![...visible,...archived].some(e=>e.id===ui.chartEx)) ui.chartEx = (P.keyLifts || []).find(id=>visible.some(e=>e.id===id)) || visible[0]?.id || archived[0]?.id;
   const filters=olds.length ? `<div class="pe-tools">${[['all','Tous'],['active','Actuels'],['old','Archivés']].map(([k,label])=>`<button data-a="chart-scope" data-v="${k}" aria-pressed="${scope===k}" class="${scope===k?'primary':'ghost'}">${label}</button>`).join('')}</div>` : '';
   const rows = performanceRows(db.logs,ui.chartEx);
-  let h = `<h1>Progrès</h1><button style="width:100%;margin-bottom:12px" data-a="report-open">Bilan de mésocycle ›</button><div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
+  let h = `<h1>Progrès</h1>${ui.dateMessage?'<p role="status" id="dateResult">'+esc(ui.dateMessage)+'</p>':''}${dateReview()}<button style="width:100%;margin-bottom:12px" data-a="report-open">Bilan de mésocycle ›</button><div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
   const latest = rows[0], session = latest && P.sessions.find(s=>s.id===latest.sid);
   const active = session && exsOf(session,db.logs[latest.k]).find(e=>e.id===ui.chartEx);
   if (active) {
@@ -1970,7 +2019,7 @@ document.addEventListener('click', ev => {
   const t = ev.target.closest('[data-tab],[data-a]');
   unlockAudio();
   if (!t || ui.blocked) return;
-  if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.profSec = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
+  if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.profSec = null; ui.gen = null; ui.peek = false; ui.dateMessage=''; ui.reviewDates=false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
   if (a==='report-open' || a==='report-close') { ui.report=a==='report-open'; ui.blockFrom=null; window.scrollTo(0,0); return render(); }
   if (a==='report-ex') {
@@ -1992,6 +2041,7 @@ document.addEventListener('click', ev => {
   else if (a === 'open-session' || a === 'pick') { ui.sid = t.dataset.sid; ui.open = null; ui.focus = false; ui.tab = 'work'; window.scrollTo(0, 0); render(); }
   else if (a === 'focus-ex' || a === 'start') { if (t.dataset.ex) ui.open = t.dataset.ex; ui.focus = true; window.scrollTo(0, 0); render(); }
   else if (a === 'back') { ui.focus = false; render(); }
+  else if (a==='date-edit' || a==='date-review') editSessionDate(t.dataset.k,a==='date-review');
   else if (a === 'history-edit') editHistory(t.dataset.k,ui.chartEx);
   else if (a === 'history-metric') { ui.histMetric = t.dataset.v; render(); }
   else if (a === 'history-jump') jumpToHistory(t.dataset.k);
@@ -2225,7 +2275,7 @@ document.addEventListener('click', ev => {
     else {
       const current = sessionState();
       captureTrendMeta(current);
-      log.done = true; log.date = today(); finishJournal(current); ui.focus = false; ui.rest = null; save();
+      setSessionDone(log,true,today()); finishJournal(current); ui.focus = false; ui.rest = null; save();
     }
     window.scrollTo(0, 0); render();
   }
@@ -2255,7 +2305,7 @@ document.addEventListener('click', ev => {
   else if (a === 'hold') { if (ui.hold && ui.hold.ex === t.dataset.ex && ui.hold.i === +t.dataset.i) { const r = stopHold(); render(); sayHold(`Chronomètre arrêté : ${r.sec} secondes`); } else startHold(t.dataset.ex, +t.dataset.i); }
   else if (a === 'finish') {
     const current = sessionState(), l = current.log;
-    l.done = !l.done; l.date = today();
+    setSessionDone(l,!l.done,today());
     if (l.done) { captureTrendMeta(current); finishJournal(current); }
     save();
     if (l.done && allAnswered(l) && !oddOf(week(), l, current.exs).length) return celebrate(l);

@@ -65,6 +65,32 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert.strictEqual(L.pastTimes(restored.logs,e,s.id,'2026-01-19',1).length,1);
   L.setProgram(DEF);
 }
+{
+  const monday='2026-03-02', saturday='2026-03-07', k=monday+'|test';
+  const l={start:new Date(monday+'T23:45:00').getTime(),ex:{a:[{kg:5,reps:8,done:true}],b:[{kg:7,reps:6,done:true}]}};
+  L.setSessionDone(l,true,saturday);
+  assert.strictEqual(l.date,monday);
+  L.setSessionDone(l,false,saturday);
+  assert.strictEqual(l.date,monday);
+  L.setSessionDone(l,true,saturday);
+  assert.strictEqual(l.date,monday);
+  const old={...l,date:saturday}, logs={[k]:old};
+  assert.deepStrictEqual(L.sessionDateIssues(logs,saturday),[{k,day:monday}]);
+  assert.strictEqual(L.sessionDateIssues({[k]:{...old,done:false}},saturday).length,1);
+  assert(!L.withSessionDate(old,'2026-03-08',saturday));
+  assert(!L.withSessionDate(old,'2026-02-31',saturday));
+  const fixed=L.withSessionDate(old,'2026-03-03',saturday);
+  assert.strictEqual(fixed.ex,l.ex);
+  assert.strictEqual(fixed.start,l.start);
+  assert.strictEqual(old.date,saturday);
+  L.setSessionDone(fixed,false,saturday);L.setSessionDone(fixed,true,saturday);
+  const restored=L.migrate({v:2,logs:{[k]:fixed}},DEF,saturday);
+  assert.deepStrictEqual(L.sessionDateIssues(restored.logs,saturday),[]);
+  for(const id of ['a','b']) assert.strictEqual(L.performanceRows(restored.logs,id)[0].date,'2026-03-03');
+  assert(L.isTrainingDay('2026-03-03',restored.logs,[]));
+  assert(!L.isTrainingDay(monday,restored.logs,[]));
+  const empty={};L.setSessionDone(empty,true,saturday);assert.strictEqual(empty.date,saturday);
+}
 // Éditeur de programmes : historique, indépendance et application différée.
 {
   const lib=require('./catalogue.js'), p=clone(DEF), s=p.sessions[0], e=s.ex[0];
