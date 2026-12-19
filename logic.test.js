@@ -1665,5 +1665,30 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
     assert.strictEqual(C(7400), '1 mammouth', 'mammouth entre éléphant et T. rex');
     assert.strictEqual(C(2300), '2 voitures', 'reste plus proche du même objet : un de plus');
     assert.deepStrictEqual(L.weightCompare(500), [{ icon: '🎹', n: 2, label: 'pianos' }], 'pluriel à partir de 2'); }
+  {
+    const set = (kg,reps) => ({kg,reps,done:true});
+    const log = (...sets) => ({done:true,ex:{x:sets}});
+    const key='2026-03-16|a', now=log(set(60,10),set(60,8));
+    const logs={[key]:now}, ex={id:'x',n:'Test'};
+    const result = () => L.sessionHighlights(logs,key,[ex]);
+    const empty={records:[],gains:[]};
+    assert.deepStrictEqual(result(),empty);
+    logs['2026-03-02|b']=log(set(55,10));
+    logs['2026-03-09|a']=log(set(60,9),set(60,7));
+    logs['2026-03-23|a']=log(set(60,15));
+    assert.deepStrictEqual(result().records.map(r=>r.metric),['kg','reps']);
+    assert.deepStrictEqual(result().gains,[{n:'Test',kg:60,delta:2}]);
+    assert.deepStrictEqual(L.sessionHighlights(logs,key,[{...ex,unit:'s'}]),empty);
+    now.light=true;
+    assert.deepStrictEqual(result().gains,[]);
+    now.light=false;
+    now.ex.x[0].stop=true;
+    assert.deepStrictEqual(result(),empty);
+    now.ex.x[0].stop=false;
+    logs['2026-03-09|a']=log(set(60,10),set(60,8));
+    assert.deepStrictEqual(result(),empty);
+    logs['2026-03-09|a']=log(set(60,11),set(65,10));
+    assert.deepStrictEqual(result(),empty);
+  }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });

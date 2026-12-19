@@ -1121,8 +1121,7 @@ const historyDate = r => (r.dated ? '' : 'Semaine du ') + frDate(r.date);
 const loadLabel = kg => kg === 0 ? 'PDC' : String(kg).replace('.',',')+' kg';
 function performanceCard(r, editable, prev) {
   const session = db.logs[r.k].decisions?.[r.id]?.session || db.logs[r.k].recorded?.name || P.sessions.find(s=>s.id===r.sid)?.name || r.sid;
-  const ready = x => !x.light && x.low === x.kg && !x.sets.some(s=>s.stop);
-  const comparable = prev && db.logs[r.k].plateau?.[r.id]?.action!=='ease' && db.logs[prev.k].plateau?.[r.id]?.action!=='ease' && (r.sid === prev.sid || P.linked?.includes(r.id)) && ready(r) && ready(prev) && r.kg === prev.kg && r.sets.length === prev.sets.length;
+  const comparable = comparablePerformance(db.logs,P.linked,r,prev);
   const delta = comparable ? r.reps - prev.reps : 0;
   const change = !comparable ? '' : !delta ? ' · Stable' : ` · ${delta>0?'+':''}${delta} rép.`;
   return `<div class="card" data-history="${esc(r.k)}">
@@ -1885,19 +1884,29 @@ const FIN_MARK = {
   warn: '<g class="m"><rect x="911" y="1380" width="110" height="290" rx="55"/><circle cx="966" cy="1760" r="60"/></g>',
   pain: '<g transform="rotate(-30 966 1600)"><g class="m"><rect x="716" y="1490" width="500" height="220" rx="110"/><rect x="886" y="1510" width="160" height="180" rx="20" class="p"/></g></g>'
 };
+function finishHighlights({key,sid,exs}) {
+  const {records,gains} = sessionHighlights(db.logs,key+'|'+sid,exs,P.linked);
+  const load = kg => kg ? kg.toLocaleString('fr-FR')+' kg' : 'Poids du corps';
+  const group = (title,lines) => lines.length ? '<span class="result"><b>'+title+'</b>'+lines.map(x=>'<span>'+x+'</span>').join('')+'</span>' : '';
+  return group(records.length===1 ? '1 record personnel' : records.length+' records personnels',
+    records.map(r=>esc(r.n)+' · '+(r.metric==='kg' ? 'Charge max · '+load(r.kg)+' pour '+r.reps+' rép.' : 'Max de rép. · '+r.reps+' à '+load(r.kg))))
+    + group('Progrès à charge et séries identiques',
+      gains.map(g=>esc(g.n)+' · +'+g.delta+' rép. · '+load(g.kg)));
+}
 function celebrate(l) {
+  const current = sessionState(), summary = finishHighlights(current);
   const n = finishNote((db.profile.trackedZones || []).map(z => ({ a: (l.checkin || {})[z.id], before: zoneState(z) })), light(wk()));
-  const kg = Math.round(sessionTonnage(sessionState().exs, l, e => plannedSets(wk(), e))), cmp = weightCompare(kg);
+  const kg = Math.round(sessionTonnage(current.exs, l, e => plannedSets(wk(), e))), cmp = weightCompare(kg);
   const kgTxt = v => v.toLocaleString('fr-FR') + ' kg', cmpTxt = cmp ? '≈ ' + cmp.map(p => `${p.n} ${p.label}`).join(' + ') : '';
   // Compteur visible masqué au lecteur d'écran (il lirait « 0 kg ») : total final dans .sr
   const ton = kg ? `<span class="ton" aria-hidden="true">Tu as soulevé<b data-kg>0 kg</b>${cmp ? `<span class="cmp">${cmp.map((p, i) => `<span class="cp">${i ? '+ ' : '≈ '}<span class="ico">${p.icon}</span> ${p.n} ${p.label}</span>`).join(' ')}</span>` : ''}</span><span class="sr">Tu as soulevé ${kgTxt(kg)} ${cmpTxt}</span>` : '';
   const o = document.createElement('button');
-  o.className = 'fin ' + n.kind;
-  o.innerHTML = `<svg viewBox="150 250 1632 1650" aria-hidden="true"><path class="bell" d="${BELL}"/>${FIN_MARK[n.kind]}</svg><span class="disp">${n.title}</span>${ton}${n.text.map(t => `<span>${t}</span>`).join('')}<span class="mut">Toucher pour continuer</span>`;
+  o.className = 'fin ' + n.kind + (summary ? ' summary' : '');
+  o.innerHTML = `<svg viewBox="150 250 1632 1650" aria-hidden="true"><path class="bell" d="${BELL}"/>${FIN_MARK[n.kind]}</svg><span class="disp">${n.title}</span>${ton}${n.text.map(t => `<span>${t}</span>`).join('')}${summary}<span class="mut">Toucher pour continuer</span>`;
   let raf;
   const close = () => { cancelAnimationFrame(raf); o.remove(); };
   o.addEventListener('click', close);
-  setTimeout(close, (n.text.length ? 6000 : 2500) + (kg ? 2500 : 0));
+  if (!summary) setTimeout(close, (n.text.length ? 6000 : 2500) + (kg ? 2500 : 0));
   if (kg) {
     // Part de 0 après le lever de l'haltère (0,8 s), monte en 1,5 s en ralentissant ; direct si animations réduites
     const b = o.querySelector('[data-kg]'), still = matchMedia('(prefers-reduced-motion: reduce)').matches, t0 = performance.now() + 800;
@@ -2276,6 +2285,7 @@ document.addEventListener('click', ev => {
       const current = sessionState();
       captureTrendMeta(current);
       setSessionDone(log,true,today()); finishJournal(current); ui.focus = false; ui.rest = null; save();
+      if (allAnswered(log) && !oddOf(week(),log,current.exs).length) return celebrate(log);
     }
     window.scrollTo(0, 0); render();
   }
