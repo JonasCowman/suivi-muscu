@@ -372,6 +372,14 @@ function viewFocus() {
   let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="back" aria-label="Retour à la séance" style="padding:4px 10px;font-size:22px">‹</button><div class="disp" style="flex:1;font-weight:700;font-size:21px">${esc(s.name)}</div><span class="mut">${pi + 1} / ${pages.length}</span></div>`;
   h += `<div class="mut" id="elapsed">${log.start ? '' : 'Pas commencée'}</div><div class="bar" style="margin:6px 0 14px"><div style="width:${pct}%"></div></div>`;
   h += `<div class="card">`;
+  if (!log.done && typeof navigator !== 'undefined' && navigator.mediaSession?.setActionHandler) {
+    h += `<div class="row"><button class="ghost" style="min-height:44px" data-a="watch" aria-pressed="${!!ui.watch}">${ui.watch?'Désactiver':'Activer'} la montre</button><span class="mut">COROS · PACE 3</span></div>
+      <div id="watch-status" class="mut" role="status">${esc(ui.watchError || '')}</div>
+      <details class="more"><summary>Commandes de la montre</summary>
+      <p>Ouvre « Musique du téléphone ». Suivant valide la série en surbrillance avec les valeurs affichées. Si une fourchette apparaît, saisis les répétitions avant de valider. Les échauffements et les exercices en durée restent manuels.</p>
+      <p>Pause et Lecture contrôlent le repos. Précédent annule la dernière validation faite à distance sur cette page. En superset, valide A puis B.</p>
+      <p>Un son discret toutes les 12 secondes maintient le lecteur actif. Les écouteurs et la notification Android peuvent aussi envoyer ces commandes. Quitter la fiche coupe la télécommande.</p></details>`;
+  }
   if (two) h += `<div class="sslab">Superset · enchaîne sans pause, repos après ${esc(info[1].e.n)}</div>`;
   const ssr = two ? ssRest(info[0].e, info[1].e) : 0;
   for (const x of info) h += exHead(x, { s, log, w, f, sid, key, two, ssr });
@@ -580,7 +588,8 @@ function setField(x, inp) {
   x[inp.dataset.in] = v === '' || v === 'stop' ? undefined : +v;
 }
 
-function toggleSet(exId, i) {
+function toggleSet(exId, i, remote = false) {
+  if (!remote && ui.watch) ui.watch.undo = null;
   const key = wk(), log = logFor(key, ui.sid);
   if (ui.hold && ui.hold.ex === exId && ui.hold.i === i) stopHold();
   const sets = log.ex[exId] || (log.ex[exId] = []), sec = (sessionState().exs.find(e => e.id === exId) || {}).unit === 's';
@@ -619,13 +628,13 @@ function tick() {
     if (e && log && log.start && !log.done) { const s = Math.floor((Date.now() - log.start) / 1000); e.textContent = `Séance en cours · ${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
   }
   if (ui.hold) { const t = $('#holdT'); if (t) t.textContent = mmss(holdSec()); if (holdSec() >= 600) { stopHold(); render(); } }
-  const big = $('#bigT'), left = ui.rest ? Math.max(0, Math.round((ui.rest.end - Date.now()) / 1000)) : 0;
+  const big = $('#bigT'), left = ui.rest ? Math.max(0, Math.round((ui.rest.pausedMs ?? (ui.rest.end - Date.now())) / 1000)) : 0;
   if (ui.rest && restWarn(left, ui.rest.total, ui.rest.warned)) { ui.rest.warned = true; if (navigator.vibrate) navigator.vibrate(150); beep(660, [0]); }
   if (ui.rest && left === 0) { ui.rest = null; ui.restEnd = Date.now(); if (navigator.vibrate) navigator.vibrate([300, 150, 300]); beep(); }
   const over = !ui.rest && Date.now() - ui.restEnd < 15000; // "C'est reparti" reste affiché 15 s
   if (big) {
     big.textContent = ui.rest ? mmss(left) : over ? 'GO' : mmss(+big.dataset.rest);
-    $('#bigL').textContent = over ? 'C\'est reparti' : 'Temps de repos';
+    $('#bigL').textContent = over ? 'C\'est reparti' : ui.rest?.pausedMs ? 'Repos en pause' : 'Temps de repos';
     $('#bigRing').setAttribute('stroke', over ? '#10b981' : '#f59e0b');
     $('#bigRing').setAttribute('stroke-dashoffset', ui.rest ? (502.7 * (1 - left / ui.rest.total)).toFixed(1) : '0');
   }
@@ -633,9 +642,10 @@ function tick() {
   const r = big && big.getBoundingClientRect(), seen = r && r.top >= 0 && r.bottom <= $('.bottom').getBoundingClientRect().top;
   el.style.display = ui.rest && !seen ? 'flex' : 'none';
   if (ui.rest) {
-    $('#restT').textContent = mmss(left);
+    $('#restT').textContent = (ui.rest.pausedMs ? 'Ⅱ ' : '') + mmss(left);
     $('#ring').setAttribute('stroke-dashoffset', (175.9 * (1 - left / ui.rest.total)).toFixed(1));
   }
+  if (ui.watch) watchDisplay();
 }
 // iPhone : pas de vibration, et le son ne part que s'il a été débloqué par un toucher
 let ac = null;
@@ -1678,10 +1688,12 @@ function curPage() { const { pages } = sessionState(); return (pages.find(p => p
 
 function render() {
   applyNext();
+  if (ui.watch && !watchContext()) stopWatch();
   // Chronomètre de série oublié : arrêté (600 s au plus) dès qu'on quitte l'exercice
   if (ui.hold && (ui.tab !== 'work' || !ui.focus || ui.sid !== ui.hold.sid || !curPage().includes(ui.hold.ex))) stopHold();
   const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : ui.pe ? viewProgEdit() : { dash: viewDash, work: viewWork, nutri: viewNutri, stats: viewStats, prof: viewProf }[ui.tab]();
   $('#view').innerHTML = v;
+  if (ui.watch && !$('#watch-status')) stopWatch();
   document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.body.classList.toggle('focus', ui.blocked || !db.profile || !!ui.pe || (ui.tab === 'work' && !!ui.focus));
   tick(); keepAwake();
@@ -1693,6 +1705,7 @@ document.addEventListener('click', ev => {
   if (!t || ui.blocked) return;
   if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.profSec = null; ui.gen = null; ui.peek = false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
+  if (a === 'watch') return ui.watch ? stopWatchAndRender() : startWatch();
   if (ui.pe && a.startsWith('pe-')) return peClick(a, t);
   if (a === 'pe-open') { openPe(); window.scrollTo(0, 0); return render(); }
   if (a === 'prof-sec') { ui.profSec = t.dataset.v; window.scrollTo(0, 0); render(); return $('#view h1').focus(); }
@@ -1953,7 +1966,7 @@ document.addEventListener('click', ev => {
     if (l.done && allAnswered(l) && !oddOf(week(), l, current.exs).length) return celebrate(l);
     render(); if (l.done) window.scrollTo(0, 0);
   }
-  else if (a === 'rest-add' && ui.rest) { ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; tick(); }
+  else if (a === 'rest-add' && ui.rest) { if (ui.rest.pausedMs) ui.rest.pausedMs += 30000; else ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; tick(); }
   else if (a === 'rest-skip') { ui.rest = null; tick(); }
   else if (a === 'peek') { ui.peek = t.dataset.v === '1'; render(); window.scrollTo(0, 0); }
   else if (a === 'go-fatigue') { ui.tab = 'stats'; render(); $('#fatigue').scrollIntoView(); }

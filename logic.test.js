@@ -4,6 +4,32 @@ const L = require('./logic.js');
 const DEF = require('./programme-defaut.js');
 const clone = o => JSON.parse(JSON.stringify(o));
 
+// Télécommande réelle : une commande ne doit jamais cocher deux séries.
+{
+  const src = require('fs').readFileSync(__dirname+'/watch.js','utf8');
+  const log = {ex:{test:[]}}, key = '2026-12-14';
+  const w = {key,sid:'A',page:'test',last:0,audio:{paused:false,pause(){this.paused=true;}}};
+  const ui = {tab:'work',focus:true,open:'test',sid:'A',watch:w};
+  const reps = {value:'',placeholder:'8-12',validity:{}};
+  const row = {querySelector:s=>s.includes('kg')?{valueAsNumber:60}:s.includes('reps')?reps:{dataset:{ex:'test',i:'0'}}};
+  let calls = 0;
+  const ctx = require('vm').createContext({ui,db:{logs:{[key+'|A']:log}},wk:()=>key,
+    window:{addEventListener(){}}, document:{querySelector:()=>null}, navigator:{mediaSession:{}},
+    $:()=>row,curPage:()=>['test'],beep(){},tick(){},
+    toggleSet(id,i){calls++;log.ex[id][i]={done:!log.ex[id][i]?.done};}});
+  require('vm').runInContext(src,ctx);
+  ctx.watchNotice=()=>{};
+  const next=()=>ctx.watchCommand(w,'nexttrack');
+  next(); assert.equal(calls,0);
+  reps.placeholder='10'; next(); next(); assert.equal(calls,1);
+  w.last=0;ctx.watchCommand(w,'previoustrack');assert.equal(calls,2);
+  w.last=0;ctx.watchCommand(w,'previoustrack');assert.equal(calls,2);
+  ui.rest={end:Date.now()+30000};next();assert.equal(calls,2);
+  ctx.watchCommand(w,'pause');assert(ui.rest.pausedMs>0);
+  ctx.watchResumeRest();assert(!ui.rest.pausedMs && ui.rest.end>Date.now());
+  ui.watch=null;next();assert.equal(calls,2);
+}
+
 // Prototype isolé de la montre. Temps fictif, commandes Android simulées.
 {
   const html = require('fs').readFileSync(__dirname+'/test-coros.html','utf8');
