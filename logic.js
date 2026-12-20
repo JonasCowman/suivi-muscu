@@ -330,6 +330,39 @@ function cleanPlateau(v) {
     .map(([id,x])=>[id,x.action==='ease'?{action:'ease',target:x.target}:{action:'keep'}]));
 }
 
+// Série de plus à la place de la hausse de charge (choix de l'utilisateur, 20/12/2026). null : rien à proposer.
+// list : exercices de la séance au programme, dans l'ordre ; i : rang de l'exercice ; n : séries prévues cette semaine ;
+// range : fourchette de la semaine ; rows : séances passées de l'exercice, la plus récente en dernier, { sets, target, range } ;
+// phase : practicePhase() ; ready : conditions vérifiées par l'écran (bilan de fatigue à 0 ou 1 signal, rien en baisse
+// ni en protection, semaine normale, pas de modification prévue) ; lastAdd : date du dernier ajout dans cette séance
+function volumeOffer({ list, i, n, range, rows, phase, ready, lastAdd, today, inc }) {
+  const ex = list[i], solo = j => !list[j].unit && !list[j].pair && !(list[j - 1] || {}).pair;
+  if (!ex || !ready || !phase || phase.key === 'debutant' || !solo(i) || ex.s !== 3 || n !== 3) return null;
+  // 1er exercice d'abord : ceux à 3 séries placés avant doivent déjà être à 4, et le dernier ajout dater d'au moins 7 jours
+  if (list.slice(0, i).some((x, j) => solo(j) && x.s === 3) || (lastAdd && dayDiff(lastAdd, today) < 7)) return null;
+  const recent = rows.slice(-3);
+  if (recent.length < 3) return null;
+  // Réserve nette sur 3 séances : dernière série au-dessus du haut du RIR visé, 3 séries, même fourchette, sans « Arrêt »
+  for (const r of recent) {
+    const m = /^\s*(\d)(?:\s*-\s*(\d))?\s*$/.exec(r.target), sets = r.sets || [];
+    if (!m || sets.length !== 3 || sets.some(s => s.stop) || r.range[0] !== range[0] || r.range[1] !== range[1]) return null;
+    if (!isRir(sets[2].rir) || sets[2].rir <= +(m[2] || m[1])) return null;
+  }
+  // Dernière séance au haut de la fourchette sur toutes les séries, à une seule charge (là où la hausse serait proposée)
+  const last = recent[2].sets, kg = last[0].kg;
+  if (!(kg >= 0) || last.some(s => s.kg !== kg || !(s.reps >= range[1]))) return null;
+  return { kg, up: +(kg + inc).toFixed(2) };
+}
+
+// 1re séance avec la série ajoutée : haut de fourchette sur les séries d'avant, bas sur la nouvelle
+const addedSetTarget = (range, n) => [...Array(n - 1).fill(range[1]), range[0]];
+
+// Choix enregistré dans la séance, par exercice : 'add' (série ajoutée) ou 'load' (hausse de charge gardée)
+function cleanVolume(v) {
+  if (!isObj(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter(([id, x]) => isId(id) && (x === 'add' || x === 'load')));
+}
+
 function blockRecommendations(r) {
   const advice=[];
   const add=(title,text,items=[])=>advice.push({title,text,items:items.map(x=>({id:x.id,sid:x.sid,name:x.name,session:x.session}))});
@@ -458,12 +491,8 @@ function blockOptions(db,r,date) {
     return plan;
   }
   const exercises=P.sessions.flatMap(s=>s.ex);
-  for (const x of r.exercises) {
-    if (!x.ready || x.state!=='plateau') continue;
-    const e=P.sessions.find(s=>s.id===x.sid)?.ex.find(e=>e.id===x.id);
-    if (!e || e.extra || e.s>=10 || exercises.filter(a=>a.id===e.id).length!==1) continue;
-    plan.choices.push({kind:'volume',id:e.id});
-  }
+  // Plus d'ajout de série en plateau (choix de l'utilisateur, 20/12/2026) : la série de plus se propose au haut de la fourchette
+  // avec de la réserve (volumeOffer). Une adaptation « volume » déjà enregistrée reste lue par setsFor().
   if (next.bigR[0]>=6 && next.to>next.from &&
       r.exercises.some(x=>x.ready && x.state==='up' && exercises.some(e=>e.id===x.id && e.big && !e.noFail)))
     plan.choices.push({kind:'force'});
@@ -1988,7 +2017,7 @@ function migrate(d, defaultProgram, today) {
       key = mondayOf(log.start > 0 ? new Date(log.start).toLocaleDateString('sv-SE') : isDate(log.date) ? log.date : weekKey(+w));
       while (logs[key + '|' + sid]) key = addDays(key, -7);
     }
-    logs[key + '|' + sid] = { ...log, ex, ...('plateau' in log && {plateau:cleanPlateau(log.plateau)}), ...('decisions' in log && { decisions: cleanDecisions(log.decisions) }), ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
+    logs[key + '|' + sid] = { ...log, ex, ...('plateau' in log && {plateau:cleanPlateau(log.plateau)}), ...('volume' in log && {volume:cleanVolume(log.volume)}), ...('decisions' in log && { decisions: cleanDecisions(log.decisions) }), ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
   }
   const fatigue = {};
   for (const [k, f] of Object.entries(isObj(d.fatigue) ? d.fatigue : {})) {
@@ -2020,4 +2049,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, ...(earlyEdit && {earlyEdit}), ...(isDate(d.earlyStart) && d.earlyStart<=today && {earlyStart:d.earlyStart}), logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { volumeOffer, addedSetTarget, cleanVolume, practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

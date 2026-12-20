@@ -103,7 +103,58 @@ function hintFor(e, sid, key = wk()) {
     hint.target=null;
     hint.blockAdvice=true;
   }
+  // Série ajoutée dans cette séance (choix de l'utilisateur, 20/12/2026) : même charge, haut de fourchette puis bas sur la nouvelle
+  if (db.logs[key+'|'+sid]?.volume?.[e.id]==='add' && last && !hint.blockAdvice) {
+    const kg=last.sets[0]?.kg;
+    hint.kg=kg; hint.cut=false;
+    hint.target=addedSetTarget(rangeFor(progWeek(key),e),plannedSets(key,e));
+    hint.text='Série ajoutée : objectif '+hint.target.join('-')+(kg?' à '+fmt(kg)+' kg.':' au poids du corps.');
+  }
   return hint;
+}
+
+// Série de plus proposée au haut de la fourchette (choix de l'utilisateur, 20/12/2026). null : rien à proposer
+function volumeFor(e, s, log, key = wk()) {
+  const i = s.ex.findIndex(x => x.id === e.id), f = db.fatigue[key] || db.fatigue[addDays(key, -7)], phase = practicePhase(db.profile.since, today());
+  if (i < 0 || e.s !== 3 || plannedSets(key, e) !== 3 || !phase || !f || f.count > 1 || light(key) || db.pendingEdit || log.plateau?.[e.id]) return null;
+  const ready = !hintFor(e, s.id, key).blockAdvice &&
+    exsOf(s, log).every(x => x.unit === 's' || (guardOf(x, s.id, key).state === 'ok' && trendFor(x, s.id, key).state !== 'down'));
+  if (!ready) return null;
+  const rows = pastTimes(db.logs, e, s.id, key, Date.now()).map(t => ({ sets: t.sets, target: rirFor(progWeek(t.key), e, prevFatigue(t.key)),
+    range: (db.logs[t.k].trendMeta?.[e.id]?.range || rangeFor(progWeek(t.key), e).join('-')).split('-').map(Number) }));
+  return volumeOffer({ list: s.ex, i, n: 3, range: rangeFor(progWeek(key), e), rows, phase, ready, lastAdd: lastVolumeAdd(s.id), today: today(), inc: incFor(e) });
+}
+
+// Date du dernier ajout de série dans la séance sid, semaine en cours comprise (null : aucun)
+function lastVolumeAdd(sid) {
+  let last = null;
+  for (const [k, l] of Object.entries(db.logs)) {
+    if (!k.endsWith('|' + sid) || !Object.values(l.volume || {}).includes('add')) continue;
+    const d = calendarDate(l) || k.slice(0, 10);
+    if (!last || d > last) last = d;
+  }
+  return last;
+}
+
+// Nombre de séries de l'exercice dans la séance sid, et dans toutes ses séances s'il est à progression commune
+function setVolume(sid, id, sets) {
+  const p = JSON.parse(JSON.stringify(db.program)), all = p.linked?.includes(id);
+  for (const s of p.sessions) if (all || s.id === sid) for (const x of s.ex) if (x.id === id) x.s = sets;
+  // Programme invalide : il serait illisible au prochain lancement, rien n'est enregistré
+  if (validateProgram(p).length) { alert('Changement impossible : le programme obtenu ne serait pas valide.'); return false; }
+  db.program = p;
+  return true;
+}
+
+// Panneau de la série de plus : proposé avant la 1re série, annulable tant qu'aucune série n'est validée
+function volumeActions(e, s, log) {
+  const choice = log.volume?.[e.id], busy = log.done || doneSets(log.ex[e.id]).length > 0;
+  const undo = busy ? '' : `<button data-a="volume" data-v="undo" data-ex="${e.id}">Annuler le choix</button>`;
+  if (choice) return `<div class="banner info">${choice === 'add' ? 'Série ajoutée à ton programme : une série de plus à la même charge.' : 'Hausse de charge choisie pour cette séance.'}${undo}</div>`;
+  const o = busy ? null : volumeFor(e, s, log);
+  if (!o) return '';
+  return `<div class="banner info"><b>Haut de fourchette atteint, avec de la réserve sur 3 séances.</b><br>Tu peux ajouter une série à la même charge plutôt que monter.</div>
+    <div class="pe-tools"><button data-a="volume" data-v="add" data-ex="${e.id}">Ajouter une 4e série · ${o.kg ? fmt(o.kg) + ' kg' : 'poids du corps'}</button><button data-a="volume" data-v="load" data-ex="${e.id}">Monter à ${fmt(o.up)} kg${o.kg ? '' : ' de lest'}</button></div>`;
 }
 
 function bestByWeek(exId) {
@@ -495,6 +546,7 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two, ssr }) {
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
   h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))} · dernière série</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
+  if (!sec) h += volumeActions(e, s, log);
   h += trendCard(e, s, log, w);
   if (!sec) {
     const recent = performanceRows(db.logs,e.id).filter(r=>r.k !== key+'|'+sid).slice(0,3);
@@ -1624,7 +1676,6 @@ function viewAdaptation(r) {
   const early=earlyRestart(db,today());
   if (early && early.from===plan.from) h+='<p>La semaine actuelle est déjà allégée. Reprendre le '+esc(frDate(early.start))+' au lieu du '+esc(frDate(early.original))+' prolonge le prochain bloc d’une semaine. Les dates suivantes restent fixes.</p><button class="ghost" data-a="adapt-early">Regrouper les deux semaines allégées</button>';
   h+='<p>'+esc(plan.reason)+'</p>';
-  if (plan.choices.some(c=>c.kind==='volume')) h+='<p>Plateau sur trois séances. Vérifie le repos et les paliers de charge avant d’ajouter une série au muscle prioritaire.</p>';
   return h+plan.choices.map((c,i)=>'<button class="ghost" style="width:100%;margin-top:8px;white-space:normal;min-height:44px" data-a="adapt-choose" data-index="'+i+'">'+esc(adaptLabel(c,m))+'</button>').join('')+'</div>';
 }
 
@@ -3018,6 +3069,18 @@ document.addEventListener('click', ev => {
       log.plateau[e.id]=action==='ease'?{action,target:options.target}:{action:'keep'};
     }
     save();render();
+  }
+  else if (a === 'volume') {
+    const { s, log, exs } = sessionState(), e = exs.find(x => x.id === t.dataset.ex), v = t.dataset.v, choice = log.volume?.[t.dataset.ex];
+    if (!e || log.done || doneSets(log.ex[e.id]).length) return;
+    if (v === 'undo') {
+      if (!choice || (choice === 'add' && !setVolume(s.id, e.id, 3))) return;
+      delete log.volume[e.id];
+    } else {
+      if (choice || !volumeFor(e, s, log) || (v === 'add' && !setVolume(s.id, e.id, 4))) return;
+      (log.volume ||= {})[e.id] = v === 'add' ? 'add' : 'load';
+    }
+    save(); applyProgram(); render();
   }
   else if (a === 'swap-open') { ui.swap = ui.swap === t.dataset.ex ? null : t.dataset.ex; ui.swapPick = null; render(); }
   else if (a === 'swap-pick') { ui.swapPick = t.dataset.v; render(); }

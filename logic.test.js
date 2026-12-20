@@ -51,7 +51,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
   db.fatigue[date]={count:1,pain:4};
   assert.deepStrictEqual(options().choices,[{kind:'ease'}]);
   db.fatigue[date]={count:0};
-  assert.deepStrictEqual(options().choices,[{kind:'volume',id:e.id}]);
+  assert.deepStrictEqual(options().choices,[],'plus d\'ajout de série en plateau (20/12/2026)');
   const last=db.logs['2026-02-09|a'].ex[e.id][0];
   delete last.rir;
   assert.deepStrictEqual(options().choices,[]);
@@ -64,7 +64,8 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert.deepStrictEqual(L.rangeFor(8,{...e,noFail:true}),m.bigR);
   delete m.adapt;
   last.reps=9;
-  m.adapt=options().choices[0];
+  assert.deepStrictEqual(options().choices,[]);
+  m.adapt={kind:'volume',id:e.id}; // adaptation enregistrée avant le 20/12/2026 : plus proposée, toujours lue
   assert.deepStrictEqual(L.validateProgram(p),[]);
   assert.deepStrictEqual(L.migrate(clone(db),DEF,date).program.mesos[2].adapt,m.adapt);
   assert.strictEqual(L.setsFor(8,e),4);
@@ -1157,6 +1158,51 @@ assert.deepStrictEqual(L.migrate({ v: 2, logs: {}, profile: { ...prof, morpho: {
   const keep = s => L.migrate({ v: 2, logs: {}, profile: { ...prof, since: s }, program: mini }, DEF, '2026-12-20').profile;
   assert.strictEqual(keep('2022-09').since, '2022-09', 'ancienneté gardée par migrate()');
   for (const bad of ['2027-01', 'demain', 42]) { const p = keep(bad); assert.ok(!('since' in p) && p.prenom === 'X', 'valeur fausse retirée, profil gardé'); }
+}
+// Série de plus au haut de la fourchette (jalon 3, choix de l'utilisateur, 20/12/2026)
+{
+  const VS = (reps, rir, kg = 40) => reps.map((r, i) => ({ done: true, kg, reps: r, rir: i === reps.length - 1 ? rir : rir + 1 }));
+  const row = (reps, rir, o = {}) => ({ sets: VS(reps, rir, o.kg), target: o.target || '1-2', range: o.range || [8, 12] });
+  const list = [{ id: 'a', s: 3 }, { id: 'b', s: 3 }, { id: 'c', s: 2 }];
+  const rows = [row([10, 10, 11], 3), row([11, 11, 11], 3), row([12, 12, 12], 3)];
+  const base = { list, i: 0, n: 3, range: [8, 12], rows, phase: { key: 'intermediaire' }, ready: true, lastAdd: null, today: '2026-12-20', inc: 2.5 };
+  const O = o => L.volumeOffer({ ...base, ...o });
+  assert.deepStrictEqual(O({}), { kg: 40, up: 42.5 }, '3 séances avec réserve, haut de fourchette atteint');
+  assert.strictEqual(O({ phase: { key: 'debutant' } }), null, 'débutant');
+  assert.strictEqual(O({ phase: null }), null, 'phase inconnue');
+  assert.strictEqual(O({ phase: { key: 'avance' } }).kg, 40, 'avancé');
+  assert.strictEqual(O({ ready: false }), null, 'fatigue, baisse, protection, semaine allégée ou modification prévue');
+  assert.strictEqual(O({ rows: rows.slice(1) }), null, 'moins de 3 séances');
+  assert.strictEqual(O({ rows: [row([10, 10, 11], 2), ...rows.slice(1)] }), null, 'dernière série dans la cible : pas assez de réserve');
+  assert.strictEqual(O({ rows: [...rows.slice(0, 2), row([12, 12, 11], 3)] }), null, 'haut de fourchette pas atteint partout');
+  assert.strictEqual(O({ rows: [...rows.slice(0, 2), { ...rows[2], sets: [...VS([12, 12], 4), { done: true, kg: 42.5, reps: 12, rir: 3 }] }] }), null, 'charges mélangées');
+  assert.strictEqual(O({ rows: [row([10, 10, 11], 3, { range: [10, 15] }), ...rows.slice(1)] }), null, 'autre fourchette');
+  assert.strictEqual(O({ rows: [...rows.slice(0, 2), { ...rows[2], sets: rows[2].sets.map((s, i) => i === 1 ? { ...s, stop: true } : s) }] }), null, 'série arrêtée');
+  assert.strictEqual(O({ rows: [row([10, 11], 3), ...rows.slice(1)] }), null, 'pas 3 séries');
+  assert.strictEqual(O({ n: 4 }), null, 'séries prévues cette semaine différentes de 3');
+  assert.strictEqual(O({ i: 2 }), null, 'exercice à 2 séries : jamais (3 à 4 seulement)');
+  assert.strictEqual(O({ list: [{ id: 'a', s: 3, pair: true }, ...list.slice(1)] }), null, 'superset');
+  assert.strictEqual(O({ list: [{ id: 'a', s: 3, unit: 's' }, ...list.slice(1)] }), null, 'exercice en durée');
+  // Ordre : 1er exercice d'abord, puis le suivant 7 jours après l'ajout
+  assert.strictEqual(O({ i: 1 }), null, '1er exercice encore à 3 séries');
+  const after = [{ id: 'a', s: 4 }, ...list.slice(1)];
+  assert.strictEqual(O({ i: 1, list: after, lastAdd: '2026-12-15' }), null, 'ajout il y a 5 jours');
+  assert.deepStrictEqual(O({ i: 1, list: after, lastAdd: '2026-12-13' }), { kg: 40, up: 42.5 }, '7 jours après l\'ajout');
+  assert.deepStrictEqual(O({ i: 1, list: [{ id: 'x', s: 3, unit: 's' }, { id: 'b', s: 3 }] }), { kg: 40, up: 42.5 }, 'exercice en durée placé avant : ignoré');
+  assert.deepStrictEqual(O({ i: 1, list: [{ id: 'x', s: 2 }, { id: 'b', s: 3 }] }), { kg: 40, up: 42.5 }, 'exercice à 2 séries placé avant : ignoré');
+  assert.deepStrictEqual(O({ rows: rows.map(r => ({ ...r, sets: r.sets.map(s => ({ ...s, kg: 0 })) })) }), { kg: 0, up: 2.5 }, 'poids du corps : lest');
+  // 1re séance : haut, haut, haut, bas ; la suivante reprend « total +1 » sur 4 séries (lissage)
+  assert.deepStrictEqual(L.addedSetTarget([8, 12], 4), [12, 12, 12, 8]);
+  assert.deepStrictEqual(H(R(40, 12, 12, 12, 8), { past: [R(40, 12, 12, 12, 8)], efforts: ['soft'], n: 4, need: 4 }).target, [11, 11, 11, 12]);
+  // Choix enregistré dans la séance, nettoyé par migrate()
+  assert.deepStrictEqual(L.cleanVolume({ a: 'add', b: 'load', c: 'x', 'mauvais id': 'add' }), { a: 'add', b: 'load' });
+  assert.deepStrictEqual(L.cleanVolume(null), {});
+  const mv = L.migrate({ v: 2, logs: { '2026-12-14|a': { ex: {}, volume: { a: 'add', z: 9 } } }, profile: { ...prof }, program: mini }, DEF, '2026-12-20');
+  assert.deepStrictEqual(mv.logs['2026-12-14|a'].volume, { a: 'add' });
+  // Progression commune : la série est ajoutée dans toutes les séances de l'exercice, sinon le lien serait refusé
+  const lk = { ...clone(DEF), linked: ['latpoulie'] };
+  for (const s of lk.sessions) for (const x of s.ex) if (x.id === 'latpoulie') x.s = 4;
+  assert.deepStrictEqual(L.validateProgram(lk), []);
 }
 // Explication seulement si la règle change quelque chose : leg curl déjà en tête par « ischios en retard »
 assert.deepStrictEqual(mo(['ischios_retard', 'ant_genou']).why.map(w => w.txt), [M.rules[8].txt]);

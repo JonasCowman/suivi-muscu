@@ -79,7 +79,7 @@ Ils doivent couvrir toutes les semaines, de 1 à `weeks`, sans trou ni chevauche
 ### Ajustements enregistrés dans le bilan
 
 1. `{"kind":"ease"}` réduit le volume la première semaine et impose au moins 2 RIR hors allègement.
-2. `{"kind":"volume","id":"dc"}` ajoute une série à cet exercice pendant les semaines de travail avec moins de deux signaux. Le bilan ne propose que les exercices présents une seule fois, sans supplément déjà programmé.
+2. `{"kind":"volume","id":"dc"}` ajoute une série à cet exercice pendant les semaines de travail avec moins de deux signaux. Toujours lu, mais l'appli ne le propose plus depuis le 20/12/2026 : une série de plus se propose au haut de la fourchette, sur la page de l'exercice.
 3. `{"kind":"force"}` alterne les semaines de 4–6 répétitions et de `bigR` sur les mouvements principaux hors `noFail`. Les semaines lourdes gardent au moins 2 RIR.
 
 Le regroupement de deux semaines allégées est une modification du calendrier. Après confirmation, le bloc suivant commence une semaine plus tôt et conserve sa date de fin.
