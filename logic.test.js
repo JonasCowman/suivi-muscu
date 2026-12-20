@@ -1869,5 +1869,33 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
     assert.strictEqual(delayed[8].start,'2027-01-18');
     assert.strictEqual(delayed.at(-1).end,'2027-07-04');
   }
+  {
+    L.setProgram(DEF);
+    const sun='2026-12-20', mon='2026-12-21', id=DEF.sessions[0].id;
+    const db={v:2,logs:{},shifts:[],fatigue:{'2026-12-14':{count:3}}};
+    assert(L.canAdvanceWeek(db,sun));
+    assert(!L.canAdvanceWeek({...db,pendingEdit:{}},sun));
+    assert(!L.canAdvanceWeek(db,'2027-06-27'));
+    db.earlyStart=sun;
+    assert(L.canUndoAdvance(db,sun));
+    assert(!L.canAdvanceWeek(db,sun));
+    assert.strictEqual(L.trainingMonday(db,'2026-12-19'),'2026-12-14');
+    const key=L.trainingMonday(db,sun);
+    assert.strictEqual(key,mon);
+    const log=db.logs[key+'|'+id]={ex:{}};
+    assert(L.canUndoAdvance(db,sun));
+    log.start=new Date(sun+'T12:00:00').getTime();
+    assert(!L.canUndoAdvance(db,sun));
+    L.setSessionDone(log,true,sun);
+    for (const date of [sun,mon]) {
+      const saved=L.migrate(clone(db),DEF,date);
+      assert.strictEqual(L.trainingMonday(saved,date),mon);
+      assert.strictEqual(L.calendarDate(saved.logs[mon+'|'+id]),sun);
+      assert.strictEqual(L.cycleReport(saved,null,date).sessions,1);
+      assert.strictEqual(saved.fatigue['2026-12-14'].count,3);
+    }
+    assert(!L.canUndoAdvance(db,mon));
+    assert.strictEqual(L.trainingMonday(db,'2026-12-28'),'2026-12-28');
+  }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });

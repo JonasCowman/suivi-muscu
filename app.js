@@ -46,7 +46,7 @@ const shiftCount = () => db.shifts.filter(s => s >= mondayOf(P.start)).length;
 function nextMonday() { const d = new Date(); d.setDate(d.getDate() + ((8 - d.getDay()) % 7)); return d.toLocaleDateString('sv-SE'); }
 const $ = s => document.querySelector(s);
 const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const wk = () => mondayOf(today());
+const wk = () => trainingMonday(db,today());
 const progWeek = key => weekOf(key, db.shifts);
 const week = () => progWeek(wk());
 const prevFatigue = key => (db.fatigue[addDays(key, -7)] || {}).count || 0;
@@ -120,7 +120,7 @@ function sessionDone(key, sid) { return !!(db.logs[key + '|' + sid] || {}).done;
 function plannedSets(key, ex) { return setsFor(progWeek(key), ex, prevFatigue(key)); }
 
 // ---------- Dashboard ----------
-// Semaine suivante, en lecture seule : programme prévu, allégée si le bilan de cette semaine le demande
+// Aperçu de la semaine suivante
 function viewNextWeek() {
   const back = `<button class="ghost" style="width:100%;min-height:44px" data-a="peek" data-v="0">‹ Semaine en cours</button>`;
   const key = addDays(wk(), 7), from = key < mondayOf(P.start) ? mondayOf(P.start) : key;
@@ -134,6 +134,10 @@ function viewNextWeek() {
   else if (!db.fatigue[wk()] && key > mondayOf(P.start)) h += `<div class="banner info">Bilan de fatigue pas encore fait : la semaine peut encore devenir allégée.</div>`;
   // Charges : connues seulement quand la même séance de cette semaine est faite (choix de l'utilisateur)
   const started = wk() >= mondayOf(P.start);
+  if (canAdvanceWeek(db,today())) {
+    if (!db.fatigue[wk()]) h += '<button class="ghost" data-a="go-fatigue">Faire le bilan de fatigue avant de commencer</button>';
+    h += `<button class="primary" style="width:100%;min-height:44px;margin:12px 0" data-a="advance-week" data-key="${key}">Commencer cette semaine aujourd’hui</button>`;
+  }
   if (db.pendingEdit) h += '<div class="banner info">Modifications prévues lundi. Les objectifs seront recalculés à cette date.</div>';
   for (const s of (db.pendingEdit?.program || P).sessions) {
     const known = !db.pendingEdit && (!started || sessionDone(wk(), s.id));
@@ -147,10 +151,12 @@ function viewDash() {
   const key = wk(), w = week(), m = mesoOf(w), f = prevFatigue(key), t = today();
   const adv = fatigueAdvice(f,w), nd = nextDeload(w);
   const notStarted = t < P.start;
-  const isSunday = new Date().getDay() === 0 && !notStarted;
+  const isSunday = new Date().getDay() === 0 && !notStarted && key<=t;
   const hello = db.profile.prenom ? `${esc(db.profile.prenom)} · ` : '';
   let h = `<div class="row"><div><div class="mut">${hello}${esc(m.phase || '')}${m.kcal ? ' · ' + esc(m.kcal) : ''}</div><h1>${esc(m.name)} · Semaine ${w}</h1></div><span class="pill">RIR ${esc(rirFor(w, { big: true }, f))}</span></div>`;
   if (notStarted) h += `<div class="banner info">Le programme démarre le ${esc(frDate(P.start))}.</div>`;
+  if (key>t) h += `<div class="banner info">Semaine commencée en avance. Les séances seront conservées lundi. La semaine suivante commencera le ${esc(frDate(addDays(key,7)))}.
+    ${canUndoAdvance(db,t)?'<button class="ghost" style="width:100%;min-height:44px" data-a="undo-advance">Annuler le démarrage anticipé</button>':''}</div>`;
   h += `<div class="mut" style="margin-bottom:14px">Semaine ${w} sur ${P.weeks}${shiftCount() ? ` · calendrier décalé de ${shiftCount()} sem.` : ''}</div>`;
   h+='<button class="cal-shortcut" data-a="cal-open">Calendrier des séances <span>›</span></button>';
   if (!notStarted) {
@@ -161,7 +167,7 @@ function viewDash() {
   }
   { const nd = nutriDay(t); h += `<div class="card"><div class="row"><h2 style="margin:0">Nutrition du jour${nd.goal && nd.base.kcal ? ` · ${nd.day.light ? 'semaine allégée' : nd.day.training ? 'jour ON' : 'jour OFF'}` : ''}</h2><button class="ghost" style="min-height:44px" data-tab="nutri">Ouvrir ›</button></div>${renderMacroRings(nd.t, nd.g)}</div>`; }
   if (m.deload) h += `<div class="banner info">Semaine allégée : suis les séries indiquées et ajuste la charge au RIR cible de ${esc(lightTarget(w))}.</div>`;
-  const end = (P.generated || P.manual) ? cycleState(t, db.shifts) : null;
+  const end = (P.generated || P.manual) ? cycleState(key, db.shifts) : null;
   if (db.next) h += `<div class="banner info"><b>${esc(db.next.name)}</b> · début le ${esc(frDate(db.next.start))}.<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="next-cancel">Annuler ce nouveau cycle</button></div>`;
   else if (end) h += `<div class="banner info">${end === 'last' ? 'Dernière semaine du programme.' : 'Programme terminé. Les séances restent allégées jusqu\'au nouveau cycle.'}<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="gen-open" data-cycle="1">Préparer un nouveau cycle</button></div>`;
   if (!m.deload && f >= 2) h += `<div class="banner ${adv.level}">Bilan de la semaine dernière : ${f} signaux. ${esc(adv.text)}</div>`;
@@ -187,7 +193,7 @@ function viewDash() {
 // ---------- Workout ----------
 function defaultSid() {
   const dow = new Date().getDay();
-  return (P.sessions.find(s => s.dow === dow) || P.sessions.find(s => !sessionDone(wk(), s.id)) || P.sessions[0])?.id ?? null;
+  return (P.sessions.find(s => s.dow === dow && !sessionDone(wk(),s.id)) || P.sessions.find(s => !sessionDone(wk(), s.id)) || P.sessions[0])?.id ?? null;
 }
 
 function sessionState() {
@@ -914,7 +920,7 @@ function viewQuick() {
 // Jour ON / OFF : séance du jour (ou jour prévu), sauf choix à la main ; semaine allégée
 function dayMode(date) {
   const auto = isTrainingDay(date, db.logs, P.sessions), ov = (db.daily[date] || {}).trainingOverride, manual = typeof ov === 'boolean';
-  return { auto, manual, training: manual ? ov : auto, light: light(mondayOf(date)) };
+  return { auto, manual, training: manual ? ov : auto, light: light(trainingMonday(db,date)) };
 }
 
 // Calcul des cibles depuis le profil (chiffres choisis par l'utilisateur, métabolisme de base : Mifflin-St Jeor)
@@ -2254,7 +2260,7 @@ function openGen(cycle) {
   // Question « Ischios en retard » remplacée par Ischios prioritaires (28/11/2026)
   if (morpho.ischios === 'oui' && !(morpho.prio || []).length) morpho.prio = ['ischios'];
   delete morpho.ischios;
-  ui.gen = { equipment: saved.equipment || Object.keys(EQUIPMENT), refused: saved.refused || [], morpho, zones: true, sexe: db.profile ? db.profile.sexe : ui.setup.sexe, start: !db.profile ? ui.setup.start || nextMonday() : cycle && cycleState(today(), db.shifts) === 'last' ? addDays(wk(), 7) : P.generated && !cycle ? P.start : nextMonday(), res: null };
+  ui.gen = { equipment: saved.equipment || Object.keys(EQUIPMENT), refused: saved.refused || [], morpho, zones: true, sexe: db.profile ? db.profile.sexe : ui.setup.sexe, start: !db.profile ? ui.setup.start || nextMonday() : cycle && cycleState(wk(), db.shifts) === 'last' ? addDays(wk(), 7) : P.generated && !cycle ? P.start : nextMonday(), res: null };
 }
 
 function viewGen() {
@@ -2462,6 +2468,7 @@ function useProgram(p) {
   if (db.profile && db.program) db.prev = { program: db.program, start: db.profile.start };
   db.oldEx = { ...db.oldEx, ...oldExFrom(db.logs, P, p) };
   db.program = p; db.next = null; delete db.pendingEdit;
+  delete db.earlyStart;
   if (db.profile && (p.manual || progStart() !== before)) db.profile.start = null;
   save(); applyProgram(); ui.sid = null; ui.open = null; ui.chartEx = null; ui.focus = false;
 }
@@ -2506,6 +2513,22 @@ document.addEventListener('click', ev => {
   if (!t || ui.blocked) return;
   if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.profSec = null; ui.gen = null; ui.peek = false; ui.calMove=ui.calDay=null; ui.report=false; ui.dateMessage=''; ui.reviewDates=false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
+  if (a==='advance-week' || a==='undo-advance') {
+    const date=today(), previous=db.earlyStart;
+    if (a==='advance-week') {
+      if (!canAdvanceWeek(db,date) || t.dataset.key!==addDays(key,7)) return render();
+      const remaining=P.sessions.filter(s=>!sessionDone(key,s.id)).map(s=>s.name);
+      const warning=remaining.length?'\nSéances non terminées : '+remaining.join(', ')+'.':'';
+      if (!confirm('Commencer la semaine '+progWeek(t.dataset.key)+' aujourd’hui ?\nLa semaine actuelle sera clôturée. Tes données seront conservées.'+warning+'\nLes séances faites en avance compteront lundi. Tu peux annuler avant de commencer une séance ou de remplir le nouveau bilan, jusqu’à lundi.')) return;
+      db.earlyStart=date;
+    } else {
+      if (!canUndoAdvance(db,date)) return render();
+      delete db.earlyStart;
+    }
+    try { save(); } catch { db.earlyStart=previous; return alert('Enregistrement impossible. Semaine inchangée.'); }
+    ui.peek=false; ui.sid=ui.open=null; ui.focus=false; ui.rest=null;
+    window.scrollTo(0,0); return render();
+  }
   if(a==='stats-page') {
     ui.statsPage=t.dataset.v; ui.calMove=null; ui.dateMessage='';
     window.scrollTo(0,0); return render();
@@ -2938,7 +2961,7 @@ document.addEventListener('click', ev => {
     if (ui.err.gen) return showErr('gen');
     g.res = res; showGen();
   }
-  else if (a === 'gen-accept' && (P.generated || P.manual) && db.profile && cycleState(today(), db.shifts) && ui.gen.start > today()) {
+  else if (a === 'gen-accept' && (P.generated || P.manual) && db.profile && cycleState(wk(), db.shifts) && ui.gen.start > today()) {
     // Garde la semaine allégée en cours : le nouveau cycle attend sa date
     const { res, equipment, refused, morpho, start } = ui.gen;
     if (!confirm(`Commencer ce nouveau cycle le ${frDate(start)} ? Ton programme actuel continue jusque-là.`)) return;
