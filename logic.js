@@ -421,7 +421,7 @@ function cycleReport(db, from, date) {
   }
   for(const {history,...g} of groups.values()) {
     const {state,reason,rows}=exerciseTrend(history);
-    const ready=rows.length===3 && rows.every(x=>x.inRange && x.rir!==null && x.effort==='up' && x.target===rows[0].target);
+    const ready=rows.length===3 && rows.every(x=>x.kg!==null && x.inRange && x.rir!==null && x.effort==='up' && x.target===rows[0].target);
     report.exercises.push({...g,state,reason,ready,comparable:history.filter(r=>r?.best>0).length});
   }
   report.recommendations=blockRecommendations(report);
@@ -686,6 +686,7 @@ function trendRow(sets, n, range, target, key) {
   const effort = full ? effortOf(work, target) : null;
   const drop = kg !== null && n > 1 ? 100 * (1 - work[n-1].reps / work[0].reps) : null;
   return { key, kg, n, reps, rir, min, target, effort, drop, range: range.join('-'),
+    minKg: kg === null ? Math.min(...work.map(s => s.kg)) : null,
     first: work[0].reps, inRange: work.every(s => s.reps >= range[0] && s.reps <= range[1]),
     ...setStats(work) };
 }
@@ -703,13 +704,25 @@ function exerciseTrend(history, { protection = 'ok', fatigue = 0, light = false 
   const loss = (a,b) => (a.kg === b.kg && b.reps < a.reps) ||
     (b.kg < a.kg && b.reps <= a.reps) ||
     (same(a,b) && comparableRir(a,b) && a.rir - b.rir >= 1 - 1e-8);
+  let reference;
   for (const b of history) {
+    if (b && b.kg === null && reference?.kg > 0 && b.minKg === reference.kg &&
+        b.n === reference.n && b.range === reference.range) {
+      rows = [...rows.slice(-2), b];
+      count = 0;
+      state = 'build';
+      reason = 'Charge augmentée sur une partie des séries. Nouvelle charge à confirmer.';
+      continue;
+    }
+    const previous = reference;
+    reference = b;
     if (!b || b.kg === null) {
       rows = b ? [b] : []; count = 0; state = 'none';
       reason = b ? 'Charges variables. Volume et 1RM seuls sont interprétables.' : 'Nouvelle référence nécessaire.';
       continue;
     }
-    const a = rows.at(-1), p = rows.at(-2);
+    // Après une hausse partielle, comparer à la dernière séance uniforme.
+    const a = previous, p = rows.at(-1)?.kg === null || rows.at(-2)?.kg === null ? null : rows.at(-2);
     if (!a || a.kg === null || a.n !== b.n || a.range !== b.range || (!a.kg !== !b.kg)) {
       rows = [b]; count = 1; state = 'none'; reason = 'Première séance comparable.'; continue;
     }
