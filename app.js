@@ -221,7 +221,7 @@ function viewJoints(log) {
   // Les zones en protection d'abord, pour penser à les valider
   const all = (db.profile.trackedZones || []).map(z => ({ ...z, hot: zoneState(z) === 'protect' })), zones = [...all.filter(z => z.hot), ...all.filter(z => !z.hot)];
   if (!log.done || !zones.length) return '';
-  return `<div class="card"><div class="disp">Check-in articulaire</div><div class="mut">Facultatif. Enregistré dès que tu touches.</div>${zones.map(z => `<div class="${z.hot ? 'banner high' : ''}" style="margin:12px 0 0">${esc(z.label)}${z.hot ? ' : en protection, pense à la noter' : ''}</div><div class="lvls" role="group" aria-label="${esc(z.label)}">${['Rien', 'Gêne', 'Douleur'].map((l, n) => `<button class="lvl${n} ${v[z.id] === n ? 'on' : ''}" data-a="checkin" data-z="${z.id}" data-v="${n}" aria-pressed="${v[z.id] === n}">${v[z.id] === n ? '✓ ' : ''}${l}</button>`).join('')}</div>`).join('')}</div>`;
+  return `<div class="card" id="joints" style="margin-top:12px"><div class="disp">Check-in articulaire</div><div class="mut">Facultatif. Enregistré dès que tu touches.</div>${zones.map(z => `<div class="${z.hot ? 'banner high' : ''}" style="margin:12px 0 0">${esc(z.label)}${z.hot ? ' : en protection, pense à la noter' : ''}</div><div class="lvls" role="group" aria-label="${esc(z.label)}">${['Rien', 'Gêne', 'Douleur'].map((l, n) => `<button class="lvl${n} ${v[z.id] === n ? 'on' : ''}" data-a="checkin" data-z="${z.id}" data-v="${n}" aria-pressed="${v[z.id] === n}">${v[z.id] === n ? '✓ ' : ''}${l}</button>`).join('')}</div>`).join('')}</div>`;
 }
 
 const oddOf = (w, log, exs) => oddSets(exs.map(e => ({ e, range: rangeFor(w, e), sets: log.ex[e.id] })));
@@ -398,13 +398,21 @@ function trendSummary() {
     `<details class="more"><summary>${TREND_NAMES[k]} · ${groups[k].length}</summary>${groups[k].map(n=>'<div class="mut">'+esc(n)+'</div>').join('')}</details>`).join('') + (note ? '<p>'+note+'</p>' : '') + '</div>';
 }
 
+function showSessionEnd(current) {
+  const {log,exs}=current;
+  const typo=oddOf(week(),log,exs).length;
+  if (!typo && allAnswered(log)) return celebrate(log);
+  render();
+  if (typo) window.scrollTo(0,0);
+  else $('#joints').scrollIntoView({block:'center'});
+}
+
 function viewWork() {
   if (ui.focus) return viewFocus();
   const { key, w, f, sid, s, log, exs, pages, pct } = sessionState();
   let h = `<div class="chips">${P.sessions.map(x => `<button class="${x.id === sid ? 'on' : ''}" data-a="pick" data-sid="${x.id}">${esc(x.name.split(' — ')[0])}${sessionDone(key, x.id) ? ' ✓' : ''}</button>`).join('')}</div>`;
   h += `<h1>${esc(s.name)}</h1><div class="row mut" style="margin:4px 0 6px"><span>Semaine ${w} · ${esc(mesoOf(w).name)}</span><span id="elapsed">${log.start ? '' : 'Pas commencée'}</span></div>`;
   h += `<div class="bar" style="margin-bottom:14px"><div style="width:${pct}%"></div></div>`;
-  h += viewJoints(log);
   const odd = log.done ? oddOf(w, log, exs) : [];
   if (odd.length) h += `<div class="banner mid" role="status">Faute de frappe ? ${odd.map(x => `${esc(x.e.n)}, série ${x.i + 1} : ${x.reps}${x.e.unit === 's' ? ' s' : x.reps > 1 ? ' reps' : ' rep'}`).join(' · ')}. Touche l'exercice pour corriger.</div>`;
   if (!exs.length) h += `<div class="banner info">Aucun exercice prévu sur cette séance cette semaine.</div>`;
@@ -417,7 +425,7 @@ function viewWork() {
   };
   for (const pg of pages) h += pg.length === 2 ? `<div class="card ssbox" role="group" aria-label="Superset : ${esc(pg[0].n)} et ${esc(pg[1].n)}"><div class="sslab">Superset</div>${line(pg[0], 'ssline', 'A')}${line(pg[1], 'ssline', 'B')}</div>` : line(pg[0], 'card');
   h += `<button class="${log.done ? '' : 'ghost'}" style="width:100%;margin-top:8px" data-a="finish">${log.done ? 'Séance terminée ✓' : 'Terminer la séance'}</button>`;
-  return h;
+  return h + viewJoints(log);
 }
 
 // Page séance : un exercice, ou un superset (A et B, séries alternées), grand chrono circulaire
@@ -2425,10 +2433,11 @@ function downloadJson(obj, name) {
   const l = document.createElement('a'); l.href = url; l.download = name; l.click(); URL.revokeObjectURL(url);
 }
 
+const appVersion = new URL(document.currentScript.src).searchParams.get("v");
 function viewProf() {
   const nLogs = Object.values(db.logs).filter(l => l.done).length;
   const pr = db.profile, zones = pr.trackedZones || [], sec = PROF_SECS[ui.profSec];
-  if (!sec) return `<h1>Profil</h1><a class="card row" style="color:var(--txt);text-decoration:none" href="./test-coros.html"><div><b>Tester la montre COROS</b><div class="mut">PACE 3 · Commandes multimédias</div></div><span aria-hidden="true">›</span></a><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div><div class="ptiles">${profTile('me', 'prof-sec', [pr.prenom, pr.taille + ' cm', pr.sexe === 'f' ? 'Femme' : 'Homme'].map(esc).join(' · '))}${profTile('zones', 'prof-sec', zones.length ? zones.map(z => esc(z.label)).join(', ') : 'Aucune zone')}${profTile('prog', 'prof-sec', esc(P.name))}${profTile('cal', 'prof-sec', shiftCount() ? `Décalé de ${shiftCount()} sem.` : 'Décalage des semaines')}${profTile('nutri', 'prof-sec', 'Objectifs nutritionnels')}${profTile('save', 'prof-sec', 'Exporter et importer les données')}${profTile('reset', 'reset', 'Effacer toutes les données')}</div>`;
+  if (!sec) return `<div class="row"><h1>Profil</h1><span class="pill">Version ${esc(appVersion)}</span></div><a class="card row" style="color:var(--txt);text-decoration:none" href="./test-coros.html"><div><b>Tester la montre COROS</b><div class="mut">PACE 3 · Commandes multimédias</div></div><span aria-hidden="true">›</span></a><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div><div class="ptiles">${profTile('me', 'prof-sec', [pr.prenom, pr.taille + ' cm', pr.sexe === 'f' ? 'Femme' : 'Homme'].map(esc).join(' · '))}${profTile('zones', 'prof-sec', zones.length ? zones.map(z => esc(z.label)).join(', ') : 'Aucune zone')}${profTile('prog', 'prof-sec', esc(P.name))}${profTile('cal', 'prof-sec', shiftCount() ? `Décalé de ${shiftCount()} sem.` : 'Décalage des semaines')}${profTile('nutri', 'prof-sec', 'Objectifs nutritionnels')}${profTile('save', 'prof-sec', 'Exporter et importer les données')}${profTile('reset', 'reset', 'Effacer toutes les données')}</div>`;
   const body = {
     me: () => `<div class="card">${profileFields(ui.profDraft || pr, 'p')}${ui.err.prof ? `<div class="err">${esc(ui.err.prof)}</div>` : ''}<button class="primary" style="width:100%;margin-top:10px" data-a="prof-save">Enregistrer le profil</button></div>`,
     zones: viewZones, prog: viewProgramCard,
@@ -2811,7 +2820,7 @@ document.addEventListener('click', ev => {
       const current = sessionState();
       captureTrendMeta(current);
       setSessionDone(log,true,today()); finishJournal(current); ui.focus = false; ui.rest = null; save();
-      if (allAnswered(log) && !oddOf(week(),log,current.exs).length) return celebrate(log);
+      return showSessionEnd(current);
     }
     window.scrollTo(0, 0); render();
   }
@@ -2844,8 +2853,8 @@ document.addEventListener('click', ev => {
     setSessionDone(l,!l.done,today());
     if (l.done) { captureTrendMeta(current); finishJournal(current); }
     save();
-    if (l.done && allAnswered(l) && !oddOf(week(), l, current.exs).length) return celebrate(l);
-    render(); if (l.done) window.scrollTo(0, 0);
+    if (l.done) return showSessionEnd(current);
+    render();
   }
   else if (a === 'rest-add' && ui.rest) { if (ui.rest.pausedMs) ui.rest.pausedMs += 30000; else ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; tick(); }
   else if (a === 'rest-skip') { ui.rest = null; tick(); }
