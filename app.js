@@ -2546,29 +2546,20 @@ const FIN_MARK = {
   warn: '<g class="m"><rect x="911" y="1380" width="110" height="290" rx="55"/><circle cx="966" cy="1760" r="60"/></g>',
   pain: '<g transform="rotate(-30 966 1600)"><g class="m"><rect x="716" y="1490" width="500" height="220" rx="110"/><rect x="886" y="1510" width="160" height="180" rx="20" class="p"/></g></g>'
 };
-function finishHighlights({key,sid,exs}) {
-  const {records,gains} = sessionHighlights(db.logs,key+'|'+sid,exs,P.linked);
-  const load = kg => kg ? kg.toLocaleString('fr-FR')+' kg' : 'Poids du corps';
-  const group = (title,lines) => lines.length ? '<span class="result"><b>'+title+'</b>'+lines.map(x=>'<span>'+x+'</span>').join('')+'</span>' : '';
-  return group(records.length===1 ? '1 record personnel' : records.length+' records personnels',
-    records.map(r=>esc(r.n)+' · '+(r.metric==='kg' ? 'Charge max · '+load(r.kg)+' pour '+r.reps+' rép.' : 'Max de rép. · '+r.reps+' à '+load(r.kg))))
-    + group('Progrès à charge et séries identiques',
-      gains.map(g=>esc(g.n)+' · +'+g.delta+' rép. · '+load(g.kg)));
-}
 function celebrate(l) {
-  const current = sessionState(), summary = finishHighlights(current);
+  const current = sessionState();
   const n = finishNote((db.profile.trackedZones || []).map(z => ({ a: (l.checkin || {})[z.id], before: zoneState(z) })), light(wk()));
   const kg = Math.round(sessionTonnage(current.exs, l, e => plannedSets(wk(), e))), cmp = weightCompare(kg);
   const kgTxt = v => v.toLocaleString('fr-FR') + ' kg', cmpTxt = cmp ? '≈ ' + cmp.map(p => `${p.n} ${p.label}`).join(' + ') : '';
   // Compteur visible masqué au lecteur d'écran (il lirait « 0 kg ») : total final dans .sr
   const ton = kg ? `<span class="ton" aria-hidden="true">Tu as soulevé<b data-kg>0 kg</b>${cmp ? `<span class="cmp">${cmp.map((p, i) => `<span class="cp">${i ? '+ ' : '≈ '}<span class="ico">${p.icon}</span> ${p.n} ${p.label}</span>`).join(' ')}</span>` : ''}</span><span class="sr">Tu as soulevé ${kgTxt(kg)} ${cmpTxt}</span>` : '';
   const o = document.createElement('button');
-  o.className = 'fin ' + n.kind + (summary ? ' summary' : '');
-  o.innerHTML = `<svg viewBox="150 250 1632 1650" aria-hidden="true"><path class="bell" d="${BELL}"/>${FIN_MARK[n.kind]}</svg><span class="disp">${n.title}</span>${ton}${n.text.map(t => `<span>${t}</span>`).join('')}${summary}<span class="mut">Toucher pour continuer</span>`;
+  o.className = 'fin ' + n.kind;
+  o.innerHTML = `<svg viewBox="150 250 1632 1650" aria-hidden="true"><path class="bell" d="${BELL}"/>${FIN_MARK[n.kind]}</svg><span class="disp">${n.title}</span>${ton}${n.text.map(t => `<span>${t}</span>`).join('')}<span class="mut">Toucher pour continuer</span>`;
   let raf;
   const close = () => { cancelAnimationFrame(raf); o.remove(); };
   o.addEventListener('click', close);
-  if (!summary) setTimeout(close, (n.text.length ? 6000 : 2500) + (kg ? 2500 : 0));
+  setTimeout(close, (n.text.length ? 6000 : 2500) + (kg ? 2500 : 0));
   if (kg) {
     // Part de 0 après le lever de l'haltère (0,8 s), monte en 1,5 s en ralentissant ; direct si animations réduites
     const b = o.querySelector('[data-kg]'), still = matchMedia('(prefers-reduced-motion: reduce)').matches, t0 = performance.now() + 800;

@@ -199,13 +199,6 @@ nav button.on{color:var(--acc)}
 nav svg{width:22px;height:22px}
 /* Fin de séance : haltère soulevé + coche, gêne (!), douleur (pansement) */
 .fin{position:fixed;inset:0;z-index:60;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;border:0;border-radius:0;background:rgba(18,19,22,.97);text-align:center;font-size:18px}
-.fin.summary{overflow-y:auto;justify-content:flex-start;overscroll-behavior:contain;gap:8px}
-.fin.summary>*{flex:none;max-width:100%;overflow-wrap:anywhere}
-.fin.summary svg{width:min(36vw,18vh);margin-top:auto}
-.fin.summary .mut{margin-bottom:auto}
-.fin .result{width:min(100%,390px);text-align:left;background:var(--card);border-radius:14px;padding:12px;font-size:16px;line-height:1.4}
-.fin .result b,.fin .result span{display:block}
-.fin .result b{color:var(--acc);margin-bottom:4px}
 .fin svg{width:min(62vw,260px);height:auto;margin-bottom:8px}.fin .disp{font-size:28px}.fin .mut{margin-top:14px;font-size:15px}
 .fin .bell{fill:var(--acc);animation:fin-lift .9s ease-out both}.fin.warn .bell{animation-name:fin-half}.fin.pain .bell{animation-name:fin-settle}
 .fin .m{fill:var(--acc);transform-box:fill-box;transform-origin:center;animation:fin-pop .45s .8s both}
