@@ -1707,5 +1707,20 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
     logs['2026-03-09|a']=log(set(60,11),set(65,10));
     assert.deepStrictEqual(result(),empty);
   }
+  {
+    L.setProgram(DEF,'2026-11-23');
+    const weeks=L.programCalendar();
+    assert.strictEqual(weeks.length,31);
+    assert.strictEqual(weeks[5].m.id,'M1');
+    assert.strictEqual(weeks[6].m.deload,true);
+    assert.strictEqual(weeks[6].end,'2027-01-10');
+    assert.strictEqual(weeks[7].m.id,'M2');
+    assert.strictEqual(weeks.at(-1).end,'2027-06-27');
+    const delayed=L.programCalendar(['2026-12-07']);
+    assert.strictEqual(delayed[2].w,null);
+    assert.strictEqual(delayed[3].w,3);
+    assert.strictEqual(delayed[8].start,'2027-01-18');
+    assert.strictEqual(delayed.at(-1).end,'2027-07-04');
+  }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });

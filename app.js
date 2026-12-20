@@ -1173,19 +1173,35 @@ function calendarDetail(row) {
   return h+'</article>';
 }
 
+const shortDay = d => new Date(d+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short'});
+function blockDates(block,weeks) {
+  const span=weeks.filter(x=>x.w>=block.from && x.w<=block.to);
+  return span.length ? shortDay(span[0].start)+' – '+shortDay(span.at(-1).end) : '';
+}
+
 function viewCalendar() {
   const now=today(), month=ui.calMonth || now.slice(0,7), first=month+'-01';
+  const weeks=programCalendar(db.shifts), end=weeks.at(-1).end.slice(0,7);
   const days=calendarDays(db.logs,month,now), events=Object.values(days).flat();
   const next=adjacentMonth(month,1), move=ui.calMove && db.logs[ui.calMove];
   const label=new Date(first+'T12:00:00').toLocaleDateString('fr-FR',{month:'long',year:'numeric'});
   const badge=x=>`<span class="cal-badge ${x.done?'':'ongoing'}" style="--tone:${calendarColor(x.sid)}">${esc(Array.from(calendarName(x.k).trim())[0]?.toUpperCase() || '•')}</span>`;
   let h=`<section class="card cal" aria-label="Calendrier des séances">
     <div class="row"><b>Séances · ${events.length}</b><button class="ghost" data-a="cal-today">Aujourd’hui</button></div>
-    <div class="row"><button data-a="cal-prev" aria-label="Mois précédent">‹</button><h2 aria-live="polite">${esc(label)}</h2><button data-a="cal-next" aria-label="Mois suivant" ${next>now.slice(0,7)?'disabled':''}>›</button></div>`;
+    <div class="row"><button data-a="cal-prev" aria-label="Mois précédent">‹</button><h2 aria-live="polite">${esc(label)}</h2><button data-a="cal-next" aria-label="Mois suivant" ${next>now.slice(0,7) && (move || next>end)?'disabled':''}>›</button></div>`;
   if(move) h+=`<div class="banner info"><b>${esc(calendarName(ui.calMove))}</b> · ${esc(frDate(calendarDate(move)))}<p>Choisis le nouveau jour dans le calendrier.</p><button data-a="cal-cancel">Annuler le déplacement</button></div>`;
   h+='<div class="cal-grid">'+['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'].map(d=>'<span class="mut">'+d+'</span>').join('');
-  h+='<span></span>'.repeat(dayDiff(mondayOf(first),first));
+
   for(let d=first;d<next+'-01';d=addDays(d,1)) {
+    if(d===first || d===mondayOf(d)) {
+      const row=weeks.find(x=>x.end===addDays(mondayOf(d),6) && x.start<next+'-01');
+      if(row) {
+        const {m,w,start,end}=row;
+        const title=m ? 'S'+w+' · '+m.name+(m.phase?' · '+m.phase:'') : 'Pause du programme';
+        h+='<div class="cal-week '+(m?.deload?'easy':now>=start && now<=end?'current':'')+'">'+esc(title)+'</div>';
+      }
+      if(d===first) h+='<span></span>'.repeat(dayDiff(mondayOf(first),first));
+    }
     const list=days[d] || [], warning=list.some(x=>x.warning);
     const enabled=move?d<=now && d!==calendarDate(move):list.length>0;
     const desc=[frDate(d),...list.map(x=>calendarName(x.k)+(x.done?'':' en cours')),warning?'Date à vérifier':''].join(' ');
@@ -1195,7 +1211,7 @@ function viewCalendar() {
   }
   const legend=[...new Map(events.map(x=>[x.sid,x])).values()];
   h+='</div><div class="cal-key">'+legend.map(x=>'<span>'+badge({...x,done:true})+' '+esc(calendarName(x.k))+'</span>').join('')+'</div>';
-  if(!events.length && !move) h+='<p class="mut">Aucune séance enregistrée ce mois-ci.</p>';
+  if(!events.length && !move && month<=now.slice(0,7)) h+='<p class="mut">Aucune séance enregistrée ce mois-ci.</p>';
   if(events.some(x=>!x.done)) h+='<p class="mut">Contour coloré · séance en cours</p>';
   if(events.some(x=>x.warning)) h+='<p class="cal-alert">⚠ Date à vérifier</p>';
   h+='</section>';
@@ -1207,7 +1223,7 @@ function calendarClick(action,t) {
   const now=today(),month=ui.calMonth || now.slice(0,7);
   const k=t.dataset.k, day=t.dataset.v;
   if(action==='cal-open') {
-    ui.tab='stats';ui.report=false;ui.calMove=ui.calDay=null;ui.calMonth=now.slice(0,7);
+    ui.tab='stats';ui.statsPage='calendar';ui.report=false;ui.calMove=ui.calDay=null;ui.calMonth=now.slice(0,7);
   } else if(action==='cal-day') {
     if(ui.calMove) return editSessionDate(ui.calMove,false,day);
     ui.calDay=ui.calDay===day?null:day;
@@ -1222,7 +1238,7 @@ function calendarClick(action,t) {
   ui.dateMessage='';
   render();
   if (action==='cal-day' && ui.calDay) $('#calSelection')?.scrollIntoView({block:'start'});
-  else $('.cal')?.scrollIntoView({block:'start'});
+  else window.scrollTo(0,0);
 }
 
 function dateReview() {
@@ -1352,19 +1368,22 @@ function muscleStats(period) {
 
 function viewMuscleMap() {
   const p = ui.period || 4, st = muscleStats(p), sel = ui.muscle;
-  let h = `<h2>Carte musculaire</h2><div class="chips">${[[4, 'Dernier mois'], [13, '3 derniers mois'], ['all', 'Saison']].map(([v, l]) => `<button class="${v === p ? 'on' : ''}" data-a="period" data-p="${v}">${l}</button>`).join('')}</div>`;
-  h += `<div class="card"><div style="display:flex;justify-content:space-around">${bodySvg(sex(), 'front', st.fills, sel, 140)}${bodySvg(sex(), 'back', st.fills, sel, 140)}</div>`;
+  const targets=Object.keys(st.plan).filter(m=>st.plan[m]>0);
+  const met=targets.filter(m=>st.fills[m]>=1).length;
+  let h = `<h2>Volume par muscle</h2><div class="chips">${[[4, 'Dernier mois'], [13, '3 derniers mois'], ['all', 'Saison']].map(([v, l]) => `<button class="${v === p ? 'on' : ''}" data-a="period" data-p="${v}">${l}</button>`).join('')}</div>`;
+  h += `<div class="card"><b>${targets.length ? 'Volume atteint pour '+met+' groupes musculaires sur '+targets.length : 'Aucun volume prévu'}</b>
+    <p class="mut">Moyenne sur ${st.n} semaine${st.n>1?'s':''}, semaine en cours comprise. La carte montre les séries réalisées, pas la prise de muscle.</p><div style="display:flex;justify-content:space-around">${bodySvg(sex(), 'front', st.fills, sel, 140)}${bodySvg(sex(), 'back', st.fills, sel, 140)}</div>`;
   h += `<div class="mut" style="display:flex;justify-content:space-around;margin-top:4px"><span>Face</span><span>Dos</span></div>`;
   if (sel) {
     const per = (st.sets[sel] || 0) / st.n;
     h += `<div class="banner info" style="margin:10px 0 0"><b style="font-size:18px">${esc(MUSCLES[sel])}</b><br>${fmt(st.sets[sel] || 0)} séries sur ${st.n} semaine${st.n > 1 ? 's' : ''} · ${fmt(per)} par semaine (${st.plan[sel] ? `prévu ${fmt(st.plan[sel])}` : 'non prévu'})</div>`;
-  } else h += `<div class="mut" style="text-align:center;margin-top:6px">Touche un muscle pour le détail. Plus c'est rouge, plus tu es proche du volume prévu.</div>`;
-  h += `</div><div class="card">`;
+  } else h += `<div class="mut" style="text-align:center;margin-top:6px">Touche un muscle pour le détail. Une barre pleine indique que le volume prévu est atteint.</div>`;
+  h += `</div><details class="more" ${sel?'open':''}><summary>Séries réalisées / prévues par semaine</summary>`;
   for (const m of Object.keys(MUSCLES).filter(m => st.plan[m] || st.sets[m]).sort((a, b) => (st.plan[b] || 0) - (st.plan[a] || 0))) {
     const per = (st.sets[m] || 0) / st.n, plan = st.plan[m], pct = plan ? Math.min(100, Math.round(per / plan * 100)) : 0;
     h += `<div data-a="muscle" data-m="${m}" style="padding:6px 0;cursor:pointer${m === sel ? ';color:var(--acc)' : ''}"><div class="row"><span>${esc(MUSCLES[m])}</span><span class="mut">${plan ? `${fmt(per)} / ${fmt(plan)} séries par sem.` : `${fmt(per)} séries par sem. · non prévu`}</span></div>${plan ? `<div class="bar" style="margin-top:4px"><div style="width:${pct}%"></div></div>` : ''}</div>`;
   }
-  return h + `<div class="mut" style="margin-top:6px">Un muscle secondaire compte pour une demi-série (ex. triceps au développé).</div></div>`;
+  return h + `<div class="mut" style="margin-top:6px">Un muscle secondaire compte pour une demi-série (ex. triceps au développé).</div></details>`;
 }
 
 function viewRecommendations(report) {
@@ -1377,6 +1396,8 @@ function viewRecommendations(report) {
 
 function viewCycleReport() {
   const r=cycleReport(db,ui.blockFrom,today()), b=r.block;
+  const weeks=programCalendar(db.shifts);
+  const gains=r.exercises.filter(x=>x.state==='up'), up=gains.length;
   const list=cycleBlocks().filter(x=>x.from<=week());
   const select=list.map(x=>`<option value="${x.from}" ${x.from===b.from?'selected':''}>S${x.from}–${x.to} · ${esc(x.name)}</option>`).join('');
   const metric=(label,v)=>'<div class="row" style="padding:6px 0"><span>'+label+'</span><b>'+v+'</b></div>';
@@ -1385,23 +1406,39 @@ function viewCycleReport() {
     ${g.ease?'<p>Décharges ponctuelles hors progression · '+g.ease+'</p>':''}
     ${g.flagged?'<p>Une alerte ou une protection a interrompu la comparaison.</p>':''}</details>`).join('');
   return `<button class="ghost" data-a="report-close">‹ Progrès</button><h1>Bilan de mésocycle</h1>
-    <div class="pe-panel"><label>Bloc du programme<select id="cycleBlock">${select}</select></label></div>
+    <p>Un mésocycle est une étape de ton programme. Son bilan se met à jour après chaque séance terminée. Si une semaine allégée suit cette étape, elle fait partie du même bilan.</p>
+    <div class="pe-panel"><label>Étape à consulter<select id="cycleBlock">${select}</select></label></div>
     <div class="card"><h2>${r.closed?'Bloc terminé':today()<P.start?'Bloc à venir':'Bilan provisoire'}</h2>
+    <p>${esc(blockDates(b,weeks))} · Semaines ${b.from} à ${b.to}</p>
     ${metric('Séances terminées',r.sessions+' / '+r.planned)}
-    <p class="mut">Semaines entamées incluses. ${r.estimated?'Objectif estimé selon le programme actuel pour les semaines sans effectif enregistré.':''}</p>
+    <p class="mut">Le total prévu inclut toute la semaine dès le lundi. Une séance déplacée reste dans sa semaine de programme. ${r.estimated?'Si le nombre prévu manque, on utilise le programme actuel.':''}</p>
+    <p>${up ? up+' progression'+(up>1?'s':'')+' confirmée'+(up>1?'s':'')+' · '+gains.map(x=>esc(x.name)).join(', ') : r.exercises.some(x=>x.comparable>=2)?'Aucune hausse confirmée pour le moment. Consulte les tendances ci-dessous.':'Il faut au moins deux séances comparables pour évaluer un exercice.'}</p>
+    <details class="more"><summary>Volume, fatigue et articulations</summary>
     ${metric('Séances allégées',r.light)}${metric('Séries de travail',r.sets)}${metric('Volume soulevé',fmt(r.volume)+' kg')}
     ${P.daily || r.daily?metric('Protocole validé',r.daily+' / '+r.days+' jours'):''}
     ${metric('Bilans articulaires',r.checks)}${r.checks?metric('Gênes · douleurs',r.orange+' · '+r.red):''}
     ${r.fatigue.length?'<p>Signaux de fatigue · '+r.fatigue.map(x=>'S'+x.week+' ('+x.count+')').join(' · ')+'</p>':''}
-    </div>
+    </details></div>
     ${viewRecommendations(r)}
-    ${items?'<h2>Évolution par séance</h2><p class="mut">1RM estimé entre première et dernière performances complètes du bloc. Le volume inclut les semaines allégées. Elles sont exclues des tendances et du 1RM estimé.</p>'+items:'<p>Aucune performance en répétitions à comparer.</p>'}
+    ${items?'<h2>Évolution par séance</h2><p class="mut">Le 1RM estime la charge que tu pourrais soulever une fois. La flèche compare la première et la dernière performance complète du bloc. Le volume inclut les semaines allégées. Elles sont exclues des tendances et du 1RM estimé.</p>'+items:'<p>Aucune performance en répétitions à comparer.</p>'}
     <button class="primary" data-a="report-export">Exporter le bilan JSON</button>`;
 }
 
 function viewStats() {
   if(ui.report) return viewCycleReport();
-  const w = week(), key = wk();
+  const page=ui.statsPage || 'calendar';
+  const tabs=[['calendar','Calendrier'],['ex','Exercices'],['map','Muscles'],['body','Suivi']];
+  let h=`<h1>Progrès</h1><div class="progress-nav">${tabs.map(([id,label])=>`<button data-a="stats-page" data-v="${id}" aria-pressed="${page===id}">${label}</button>`).join('')}</div>
+    ${ui.dateMessage?'<p role="status" id="dateResult">'+esc(ui.dateMessage)+'</p>':''}`;
+  if(page==='calendar') {
+    const b=cycleBlocks().find(x=>x.from<=week() && x.to>=week());
+    return h+`<button class="cal-shortcut" data-a="report-open"><span>Bilan · ${esc(b.name)}<br><small>${esc(blockDates(b,programCalendar(db.shifts)))} · séances et progression</small></span> ›</button>`+viewCalendar()+dateReview();
+  }
+  if(page==='map') return h+viewMuscleMap();
+  return h+(page==='body'?viewTracking():viewExerciseStats());
+}
+
+function viewExerciseStats() {
   // Exercices en durée : pas de courbe de charge
   const opts = P.sessions.flatMap(s => s.ex).filter((e, i, a) => !e.unit && a.findIndex(x => x.id === e.id) === i);
   // Exercices sortis du programme ayant une courbe (nom inconnu si leur programme a été remplacé avant l'ajout de oldEx)
@@ -1412,7 +1449,7 @@ function viewStats() {
   if (![...visible,...archived].some(e=>e.id===ui.chartEx)) ui.chartEx = (P.keyLifts || []).find(id=>visible.some(e=>e.id===id)) || visible[0]?.id || archived[0]?.id;
   const filters=olds.length ? `<div class="pe-tools">${[['all','Tous'],['active','Actuels'],['old','Archivés']].map(([k,label])=>`<button data-a="chart-scope" data-v="${k}" aria-pressed="${scope===k}" class="${scope===k?'primary':'ghost'}">${label}</button>`).join('')}</div>` : '';
   const rows = performanceRows(db.logs,ui.chartEx);
-  let h = `<h1>Progrès</h1>${ui.dateMessage?'<p role="status" id="dateResult">'+esc(ui.dateMessage)+'</p>':''}${viewCalendar()}${dateReview()}<button style="width:100%;margin-bottom:12px" data-a="report-open">Bilan de mésocycle ›</button><div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
+  let h = `<div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
   const latest = rows[0], session = latest && P.sessions.find(s=>s.id===latest.sid);
   const active = session && exsOf(session,db.logs[latest.k]).find(e=>e.id===ui.chartEx);
   if (active) {
@@ -1424,7 +1461,7 @@ function viewStats() {
     h += '<h2>Historique des séances</h2>'+rows.map((r,i)=>performanceCard(r,true,rows[i+1])).join('');
     h += '<details class="more"><summary>Analyse et recommandations</summary><p class="mut">Les conseils enregistrés restent ceux du jour de la séance, même après correction.</p>'+decisionJournal(ui.chartEx)+'</details>';
   }
-  h += '<details class="more"><summary>Tendances de tous les exercices</summary>'+trendSummary()+'</details>'+viewMuscleMap();
+  h += '<details class="more"><summary>Tendances de tous les exercices</summary>'+trendSummary()+'</details>';
   if ((P.keyLifts || []).length) h += `<h2>Objectifs de charge (+7 à 10 %)</h2><div class="card">`;
   for (const id of (P.keyLifts || []).filter(exById)) {
     const d = bestByWeek(id), k = Object.keys(d).sort();
@@ -1434,6 +1471,12 @@ function viewStats() {
   }
   if ((P.keyLifts || []).length) h += `<div class="mut" style="margin-top:6px">Référence = ta première semaine enregistrée.${P.generated ? '' : ' En sèche, l\'objectif est de garder au moins 95 % de tes meilleures charges.'}</div></div>`;
 
+  return h;
+}
+
+function viewTracking() {
+  const w=week(), key=wk();
+  let h='';
   const f = db.fatigue[key] || {};
   const sig = [['perf', 'Performances en baisse (2 exercices, 2 séances de suite)'], ['motiv', 'Je traîne les pieds pour aller à la salle'], ['sleep', 'Sommeil sous 7 h, ou réveils fatigués 3 nuits ou plus'], ['courb', 'Courbatures encore là après 72 h'], ['poids', 'Perte de poids de plus de 0,7 kg cette semaine (en sèche)']];
   h += `<h2 id="fatigue">Bilan fatigue · semaine ${w}</h2><div class="card">${sig.map(([k, l]) => `<label class="chk"><span>${l}</span><input type="checkbox" data-fat="${k}" ${f[k] ? 'checked' : ''}></label>`).join('')}`;
@@ -2115,10 +2158,14 @@ document.addEventListener('click', ev => {
   if (!t || ui.blocked) return;
   if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.profSec = null; ui.gen = null; ui.peek = false; ui.calMove=ui.calDay=null; ui.report=false; ui.dateMessage=''; ui.reviewDates=false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
+  if(a==='stats-page') {
+    ui.statsPage=t.dataset.v; ui.calMove=null; ui.dateMessage='';
+    window.scrollTo(0,0); return render();
+  }
   if (a.startsWith('cal-')) return calendarClick(a,t);
   if (a==='report-open' || a==='report-close') { ui.calMove=null; ui.report=a==='report-open'; ui.blockFrom=null; window.scrollTo(0,0); return render(); }
   if (a==='report-ex') {
-    ui.report=false;ui.chartScope='all';ui.chartEx=t.dataset.ex;ui.chartWk=null;
+    ui.report=false;ui.statsPage='ex';ui.chartScope='all';ui.chartEx=t.dataset.ex;ui.chartWk=null;
     window.scrollTo(0,0);return render();
   }
   if (a==='report-export') {
@@ -2410,7 +2457,7 @@ document.addEventListener('click', ev => {
   else if (a === 'rest-add' && ui.rest) { if (ui.rest.pausedMs) ui.rest.pausedMs += 30000; else ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; tick(); }
   else if (a === 'rest-skip') { ui.rest = null; tick(); }
   else if (a === 'peek') { ui.peek = t.dataset.v === '1'; render(); window.scrollTo(0, 0); }
-  else if (a === 'go-fatigue') { ui.tab = 'stats'; render(); $('#fatigue').scrollIntoView(); }
+  else if (a === 'go-fatigue') { ui.tab = 'stats'; ui.statsPage='body'; ui.report=false; render(); $('#fatigue').scrollIntoView(); }
   else if (a === 'fat-save') {
     const f = { date: today() };
     document.querySelectorAll('[data-fat]').forEach(i => { f[i.dataset.fat] = i.type === 'checkbox' ? i.checked : +i.value; });
