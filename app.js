@@ -140,6 +140,7 @@ function viewDash() {
   let h = `<div class="row"><div><div class="mut">${hello}${esc(m.phase || '')}${m.kcal ? ' · ' + esc(m.kcal) : ''}</div><h1>${esc(m.name)} · Semaine ${w}</h1></div><span class="pill">RIR ${esc(rirFor(w, { big: true }, f))}</span></div>`;
   if (notStarted) h += `<div class="banner info">Le programme démarre le ${esc(frDate(P.start))}.</div>`;
   h += `<div class="mut" style="margin-bottom:14px">Semaine ${w} sur ${P.weeks}${shiftCount() ? ` · calendrier décalé de ${shiftCount()} sem.` : ''}</div>`;
+  h+='<button class="cal-shortcut" data-a="cal-open">Calendrier des séances <span>›</span></button>';
   { const nd = nutriDay(t); h += `<div class="card"><div class="row"><h2 style="margin:0">Nutrition du jour${nd.goal && nd.base.kcal ? ` · ${nd.day.light ? 'semaine allégée' : nd.day.training ? 'jour ON' : 'jour OFF'}` : ''}</h2><button class="ghost" style="min-height:44px" data-tab="nutri">Ouvrir ›</button></div>${renderMacroRings(nd.t, nd.g)}</div>`; }
   if (m.deload) h += `<div class="banner info">Semaine allégée : moitié des séries, mêmes charges, RIR ${esc(P.rirLight || '3-4')}.</div>`;
   const end = P.generated ? cycleState(t, db.shifts) : null;
@@ -1150,21 +1151,94 @@ function jumpToHistory(k) {
   Array.from(document.querySelectorAll('[data-history]')).find(el=>el.dataset.history===k)?.scrollIntoView({block:'center'});
 }
 
+function calendarName(k) {
+  const l=db.logs[k],sid=k.split('|')[1];
+  return l.recorded?.name || Object.values(l.decisions || {}).find(d=>d.session)?.session || P.sessions.find(s=>s.id===sid)?.name || sid;
+}
+
+function calendarDetail(row) {
+  const {k,sid,warning,done}=row, l=db.logs[k];
+  const s=l.recorded || P.sessions.find(x=>x.id===sid);
+  const title=calendarName(k);
+  const exercises=Object.entries(l.ex).filter(([,a])=>doneSets(a).length);
+  let h=`<article class="card cal-detail" style="--tone:${calendarColor(sid)}">
+    <h2>${esc(title)}</h2><p class="mut">${done?'Terminée':'En cours'} · ${exercises.length} exercice(s) · ${exercises.reduce((n,[,a])=>n+doneSets(a).length,0)} séries validées</p>
+    ${warning?'<p class="cal-alert">⚠ Début enregistré le '+esc(frDate(sessionStartDay(l)))+'</p>':''}
+    <button data-a="cal-move" data-k="${esc(k)}">Déplacer la séance</button>`;
+  for(const [id,a] of exercises) {
+    const e=s?.ex.find(x=>x.id===id) || exById(id) || db.oldEx[id];
+    const text=doneSets(a).map(x=>e?.unit==='s'?x.reps+' s':x.reps+' × '+loadLabel(x.kg)).join('  ·  ');
+    h+=`<button class="cal-ex" data-a="cal-edit" data-k="${esc(k)}" data-ex="${esc(id)}"><span><b>${esc(e?.n || id)}</b><span class="mut">${esc(text)}</span></span><span>Modifier ›</span></button>`;
+  }
+  return h+'</article>';
+}
+
+function viewCalendar() {
+  const now=today(), month=ui.calMonth || now.slice(0,7), first=month+'-01';
+  const days=calendarDays(db.logs,month,now), events=Object.values(days).flat();
+  const next=adjacentMonth(month,1), move=ui.calMove && db.logs[ui.calMove];
+  const label=new Date(first+'T12:00:00').toLocaleDateString('fr-FR',{month:'long',year:'numeric'});
+  const badge=x=>`<span class="cal-badge ${x.done?'':'ongoing'}" style="--tone:${calendarColor(x.sid)}">${esc(Array.from(calendarName(x.k).trim())[0]?.toUpperCase() || '•')}</span>`;
+  let h=`<section class="card cal" aria-label="Calendrier des séances">
+    <div class="row"><b>Séances · ${events.length}</b><button class="ghost" data-a="cal-today">Aujourd’hui</button></div>
+    <div class="row"><button data-a="cal-prev" aria-label="Mois précédent">‹</button><h2 aria-live="polite">${esc(label)}</h2><button data-a="cal-next" aria-label="Mois suivant" ${next>now.slice(0,7)?'disabled':''}>›</button></div>`;
+  if(move) h+=`<div class="banner info"><b>${esc(calendarName(ui.calMove))}</b> · ${esc(frDate(calendarDate(move)))}<p>Choisis le nouveau jour dans le calendrier.</p><button data-a="cal-cancel">Annuler le déplacement</button></div>`;
+  h+='<div class="cal-grid">'+['Lun','Mar','Mer','Jeu','Ven','Sam','Dim'].map(d=>'<span class="mut">'+d+'</span>').join('');
+  h+='<span></span>'.repeat(dayDiff(mondayOf(first),first));
+  for(let d=first;d<next+'-01';d=addDays(d,1)) {
+    const list=days[d] || [], warning=list.some(x=>x.warning);
+    const enabled=move?d<=now && d!==calendarDate(move):list.length>0;
+    const desc=[frDate(d),...list.map(x=>calendarName(x.k)+(x.done?'':' en cours')),warning?'Date à vérifier':''].join(' ');
+    h+=`<button class="cal-day" data-a="cal-day" data-v="${d}" aria-label="${esc(desc)}" ${enabled?'':'disabled'} ${now===d?'aria-current="date"':''} aria-pressed="${ui.calDay===d}">
+      <span>${Number(d.slice(8))}${warning?'<b class="cal-alert">⚠</b>':''}</span>
+      <span class="cal-marks">${list.slice(0,2).map(badge).join('')}${list.length>2?'<small>+'+(list.length-2)+'</small>':''}</span></button>`;
+  }
+  const legend=[...new Map(events.map(x=>[x.sid,x])).values()];
+  h+='</div><div class="cal-key">'+legend.map(x=>'<span>'+badge({...x,done:true})+' '+esc(calendarName(x.k))+'</span>').join('')+'</div>';
+  if(!events.length && !move) h+='<p class="mut">Aucune séance enregistrée ce mois-ci.</p>';
+  if(events.some(x=>!x.done)) h+='<p class="mut">Contour coloré · séance en cours</p>';
+  if(events.some(x=>x.warning)) h+='<p class="cal-alert">⚠ Date à vérifier</p>';
+  h+='</section>';
+  if(!move && days[ui.calDay]) h+='<section id="calSelection"><h2>'+esc(frDate(ui.calDay))+'</h2>'+days[ui.calDay].map(calendarDetail).join('')+'</section>';
+  return h;
+}
+
+function calendarClick(action,t) {
+  const now=today(),month=ui.calMonth || now.slice(0,7);
+  const k=t.dataset.k, day=t.dataset.v;
+  if(action==='cal-open') {
+    ui.tab='stats';ui.report=false;ui.calMove=ui.calDay=null;ui.calMonth=now.slice(0,7);
+  } else if(action==='cal-day') {
+    if(ui.calMove) return editSessionDate(ui.calMove,false,day);
+    ui.calDay=ui.calDay===day?null:day;
+  } else if(action==='cal-edit') return editHistory(k,t.dataset.ex,true);
+  else if(action==='cal-move') ui.calMove=k;
+  else if(action==='cal-cancel') {
+    ui.calDay=calendarDate(db.logs[ui.calMove]); ui.calMonth=ui.calDay.slice(0,7); ui.calMove=null;
+  } else {
+    ui.calMonth=action==='cal-today'?now.slice(0,7):adjacentMonth(month,action==='cal-prev'?-1:1);
+    ui.calDay=action==='cal-today'?now:null;
+  }
+  ui.dateMessage='';
+  render();
+  if (action==='cal-day' && ui.calDay) $('#calSelection')?.scrollIntoView({block:'start'});
+  else $('.cal')?.scrollIntoView({block:'start'});
+}
+
 function dateReview() {
   const issues=sessionDateIssues(db.logs,today());
   if (!issues.length) return '';
   return `<details class="more" id="dateReview" ${ui.reviewDates?'open':''}><summary>Dates à vérifier · ${issues.length}</summary>
     <p class="mut">Le début et la date enregistrée diffèrent. Vérifie chaque séance avant de choisir sa date.</p>
     ${issues.map(({k,day})=>{
-      const l=db.logs[k],sid=k.split('|')[1];
-      const name=l.recorded?.name || Object.values(l.decisions || {}).find(d=>d.session)?.session || P.sessions.find(s=>s.id===sid)?.name || sid;
+      const l=db.logs[k],name=calendarName(k);
       return `<div class="card"><b>${esc(name)}</b>${l.done?'':' · Non terminée'}
         <p>Début · ${esc(frDate(day))}<br>Enregistrée · ${isDate(l.date)?esc(frDate(l.date)):'inconnue'}</p>
         <button data-a="date-review" data-k="${esc(k)}" style="min-height:44px">Vérifier la date</button></div>`;
     }).join('')}</details>`;
 }
 
-function editSessionDate(k,review) {
+function editSessionDate(k,review,destination) {
   const l=db.logs[k];
   if (!l) return;
   const day=sessionStartDay(l), date=isDate(l.date)?l.date:'';
@@ -1172,9 +1246,11 @@ function editSessionDate(k,review) {
   dlg.className='hist-dialog';
   dlg.setAttribute('aria-labelledby','session-date-title');
   dlg.innerHTML=`<form><h2 id="session-date-title">Date de la séance</h2>
-    <p>Enregistrée · ${date?esc(frDate(date)):'inconnue'}</p>
+    <p><b>${esc(calendarName(k))}</b></p>
+    <p>Enregistrée · ${date?esc(frDate(date)):day?esc(frDate(day)):'inconnue'}</p>
+    ${destination?'<p class="mut">Jour sélectionné · '+esc(frDate(destination))+'</p>':''}
     ${day && day!==date && day<=today()?`<button type="button" data-start>Utiliser le début · ${esc(frDate(day))}</button>`:''}
-    <p><label>Date à conserver<input type="date" required style="width:100%;min-height:44px" max="${today()}" value="${date || day || ''}"></label></p>
+    <p><label>Date à conserver<input type="date" required style="width:100%;min-height:44px" max="${today()}" value="${destination || date || day || ''}"></label></p>
     <p class="mut">Tous les exercices de cette séance prendront cette date. La semaine du programme, les séries et le statut restent inchangés.</p>
     <p role="alert"></p><div class="row"><button type="button" data-cancel>Annuler</button><button type="submit" class="primary">Confirmer</button></div></form>`;
   const field=dlg.querySelector('input'), start=dlg.querySelector('[data-start]'), error=dlg.querySelector('[role=alert]');
@@ -1191,25 +1267,33 @@ function editSessionDate(k,review) {
     }
     dlg.close();
     ui.reviewDates=review; ui.chartWk=null;
+    ui.calMonth=next.date.slice(0,7); ui.calDay=next.date; ui.calMove=null;
     ui.dateMessage='Date confirmée · '+frDate(next.date);
     render();
-    if(review) $('#dateResult')?.scrollIntoView({block:'center'});
+    if(review || destination) $('#dateResult')?.scrollIntoView({block:'start'});
     else jumpToHistory(k);
   };
   document.body.appendChild(dlg); dlg.showModal();
 }
 
-function editHistory(k,id) {
-  const log = db.logs[k], row = performanceRows(db.logs,id).find(r=>r.k===k);
-  if (!row || !log.done) return;
+function editHistory(k,id,calendar=false) {
+  const log=db.logs[k];
+  if (!log || (!calendar && !log.done)) return;
+  const sets=doneSets(log.ex[id]);
+  if(!sets.length) return;
+  const session=log.recorded || P.sessions.find(s=>s.id===k.split('|')[1]);
+  const exercise=session?.ex.find(x=>x.id===id) || exById(id) || db.oldEx[id];
+  const timed=exercise?.unit==='s';
+  const date=calendarDate(log);
+  const row={sets,date:date || k.slice(0,10),dated:!!date};
   const dlg = document.createElement('dialog');
   dlg.className = 'hist-dialog';
   dlg.setAttribute('aria-labelledby','hist-title');
-  dlg.innerHTML = `<form><h2 id="hist-title">Corriger les séries</h2><b>${esc(exById(id)?.n || db.oldEx[id]?.n || id)}</b><p class="mut">${esc(historyDate(row))}</p>
+  dlg.innerHTML = `<form><h2 id="hist-title">Corriger les séries</h2><b>${esc(exercise?.n || id)}</b><p class="mut">${esc(historyDate(row))}</p>
     ${row.sets.map((s,i)=>`<div class="hist-edit"><div class="row"><b>Série ${i+1} · ${s.stop?'Arrêt':'RIR '+(s.rir===5?'5+':s.rir??'—')}</b>
-    <button type="button" aria-label="Supprimer la série ${i+1}">Supprimer</button></div>
-    <label>Répétitions<input type="number" inputmode="numeric" min="1" step="1" required value="${esc(s.reps)}"></label>
-    <label>Charge (kg)<input type="number" inputmode="decimal" min="0" step="any" required value="${esc(s.kg)}"></label></div>`).join('')}
+    <button type="button" ${log.done?'':'hidden'} aria-label="Supprimer la série ${i+1}">Supprimer</button></div>
+    <label>${timed?'Secondes':'Répétitions'}<input type="number" inputmode="numeric" min="1" ${timed?'max="600"':''} step="1" required value="${esc(s.reps)}"></label>
+    <label ${timed?'hidden':''}>Charge (kg)<input type="number" inputmode="decimal" min="0" step="any" required value="${esc(timed?0:s.kg)}"></label></div>`).join('')}
     <p class="mut">Le RIR reste inchangé. Les prochaines séances tiendront compte de tes corrections.</p>
     <p role="alert"></p><div class="row"><button class="ghost" type="button" data-cancel>Annuler</button><button class="primary" type="submit">Enregistrer</button></div></form>`;
   const lines = [...dlg.querySelectorAll('.hist-edit')], err = dlg.querySelector('[role=alert]');
@@ -1242,7 +1326,8 @@ function editHistory(k,id) {
       err.textContent = 'Enregistrement impossible. Les séries initiales sont conservées.'; return;
     }
     dlg.close(); render();
-    if (doneSets(next).length) jumpToHistory(k);
+    if (calendar) $('#calSelection')?.scrollIntoView({block:'start'});
+    else if (doneSets(next).length) jumpToHistory(k);
     else document.querySelector('[data-in="chart"]')?.scrollIntoView({block:'center'});
   };
   document.body.appendChild(dlg); dlg.showModal();
@@ -1327,7 +1412,7 @@ function viewStats() {
   if (![...visible,...archived].some(e=>e.id===ui.chartEx)) ui.chartEx = (P.keyLifts || []).find(id=>visible.some(e=>e.id===id)) || visible[0]?.id || archived[0]?.id;
   const filters=olds.length ? `<div class="pe-tools">${[['all','Tous'],['active','Actuels'],['old','Archivés']].map(([k,label])=>`<button data-a="chart-scope" data-v="${k}" aria-pressed="${scope===k}" class="${scope===k?'primary':'ghost'}">${label}</button>`).join('')}</div>` : '';
   const rows = performanceRows(db.logs,ui.chartEx);
-  let h = `<h1>Progrès</h1>${ui.dateMessage?'<p role="status" id="dateResult">'+esc(ui.dateMessage)+'</p>':''}${dateReview()}<button style="width:100%;margin-bottom:12px" data-a="report-open">Bilan de mésocycle ›</button><div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
+  let h = `<h1>Progrès</h1>${ui.dateMessage?'<p role="status" id="dateResult">'+esc(ui.dateMessage)+'</p>':''}${viewCalendar()}${dateReview()}<button style="width:100%;margin-bottom:12px" data-a="report-open">Bilan de mésocycle ›</button><div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
   const latest = rows[0], session = latest && P.sessions.find(s=>s.id===latest.sid);
   const active = session && exsOf(session,db.logs[latest.k]).find(e=>e.id===ui.chartEx);
   if (active) {
@@ -2028,9 +2113,10 @@ document.addEventListener('click', ev => {
   const t = ev.target.closest('[data-tab],[data-a]');
   unlockAudio();
   if (!t || ui.blocked) return;
-  if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.profSec = null; ui.gen = null; ui.peek = false; ui.dateMessage=''; ui.reviewDates=false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
+  if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.profSec = null; ui.gen = null; ui.peek = false; ui.calMove=ui.calDay=null; ui.report=false; ui.dateMessage=''; ui.reviewDates=false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
-  if (a==='report-open' || a==='report-close') { ui.report=a==='report-open'; ui.blockFrom=null; window.scrollTo(0,0); return render(); }
+  if (a.startsWith('cal-')) return calendarClick(a,t);
+  if (a==='report-open' || a==='report-close') { ui.calMove=null; ui.report=a==='report-open'; ui.blockFrom=null; window.scrollTo(0,0); return render(); }
   if (a==='report-ex') {
     ui.report=false;ui.chartScope='all';ui.chartEx=t.dataset.ex;ui.chartWk=null;
     window.scrollTo(0,0);return render();

@@ -91,6 +91,23 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert(!L.isTrainingDay(monday,restored.logs,[]));
   const empty={};L.setSessionDone(empty,true,saturday);assert.strictEqual(empty.date,saturday);
 }
+{
+  const k='2026-03-02|test', start=new Date('2026-03-02T18:00:00').getTime();
+  const logs={[k]:{done:true,start,date:'2026-03-07',ex:{}},'2026-03-02|copy':{start,ex:{}},'2026-03-02|empty':{ex:{}}};
+  const days=L.calendarDays(logs,'2026-03','2026-03-07');
+  assert.strictEqual(days['2026-03-07'][0].warning,true);
+  assert.strictEqual(days['2026-03-02'][0].done,false);
+  assert.strictEqual(Object.keys(days).length,2);
+  logs[k]=L.withSessionDate(logs[k],'2026-03-02','2026-03-07');
+  const moved=L.calendarDays(logs,'2026-03','2026-03-07');
+  assert.strictEqual(moved['2026-03-02'].length,2);
+  assert(!moved['2026-03-07']);
+  assert(moved['2026-03-02'].every(x=>!x.warning));
+  assert.deepStrictEqual(L.calendarDays(logs,'2026-04','2026-04-30'),{});
+  assert.strictEqual(L.adjacentMonth('2026-01',-1),'2025-12');
+  assert.strictEqual(L.adjacentMonth('2024-02',1),'2024-03');
+  assert.notStrictEqual(L.calendarColor('upper-a'),L.calendarColor('lower-a'));
+}
 // Éditeur de programmes : historique, indépendance et application différée.
 {
   const lib=require('./catalogue.js'), p=clone(DEF), s=p.sessions[0], e=s.ex[0];
