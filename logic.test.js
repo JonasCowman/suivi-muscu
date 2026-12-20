@@ -181,7 +181,8 @@ const clone = o => JSON.parse(JSON.stringify(o));
   for(const w of [6,12,18,24]) {
     const p=create(w);
     assert(L.validManualDraft(p));assert(L.validateProgram(p).length);
-    assert.strictEqual(p.mesos.at(-1).to,w);assert(p.mesos.at(-1).deload);
+    // Blocs de 6 semaines de travail, aucune semaine allégée prévue (choix de l'utilisateur, 20/12/2026)
+    assert.strictEqual(p.mesos.at(-1).to,w);assert(p.mesos.every(m=>!m.deload));assert.strictEqual(p.mesos.length,w/6);
     assert.strictEqual(L.manualSummary(p).empty.length,2);
     const db=L.migrate({v:2,logs:{},profile:{},program:DEF,manualDraft:p},DEF,start);
     assert.deepStrictEqual(db.manualDraft,p);
@@ -211,11 +212,12 @@ const clone = o => JSON.parse(JSON.stringify(o));
   const p=L.manualProgram('Cycles','2026-01-05',12,['a'],require('./catalogue.js').BLOCKS);
   const groups=L.cycleGroups(p), a=groups[0].work;
   Object.assign(a,{to:2,isoR:[13,17],weekly:[['3','2'],['1','0-1']],cut:75,lightRir:'4'});
-  groups[1].lights=[];
+  assert(groups.every(g=>!g.lights.length));
+  groups[0].lights=[{id:'A1',name:'Semaine allégée',from:7,to:7,deload:true,phase:'Récupération'}]; // case cochée dans l'écran Mésocycles
   const plan=L.cyclePlan(p,groups);
   assert(L.validManualDraft(plan));
-  assert.deepStrictEqual(plan.mesos.map(m=>[m.from,m.to]),[[1,2],[3,3],[4,8]]);
-  assert.equal(p.mesos[0].to,5);
+  assert.deepStrictEqual(plan.mesos.map(m=>[m.from,m.to]),[[1,2],[3,3],[4,9]]);
+  assert.equal(p.mesos[0].to,6);
   L.setProgram(plan);
   const iso={iso:true,s:4,r:[6,8],ranges:[]};
   assert.deepStrictEqual(L.rangeFor(2,iso),[13,17]);
@@ -226,8 +228,8 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert.equal(L.rirFor(3,iso),'4');
   assert.equal(L.setsFor(3,iso),1);
   assert.equal(L.setsFor(2,iso,3),1);
-  assert.equal(L.programCalendar().length,8);
-  assert.deepStrictEqual(L.cycleBlocks().map(b=>[b.from,b.to]),[[1,3],[4,8]]);
+  assert.equal(L.programCalendar().length,9);
+  assert.deepStrictEqual(L.cycleBlocks().map(b=>[b.from,b.to]),[[1,3],[4,9]]);
   const variable={iso:true,s:3,r:[10,12],ranges:[{from:7,r:[8,10]}],extra:{from:7,to:8,s:1}};
   assert.deepStrictEqual(L.rangeFor(4,variable),[8,10]);
   assert.equal(L.setsFor(4,variable),4);
@@ -238,8 +240,8 @@ const clone = o => JSON.parse(JSON.stringify(o));
   const moved=L.cyclePlan(plan,L.cycleGroups(plan).reverse());
   L.setProgram(moved);
   assert.deepStrictEqual(L.rangeFor(1,variable),[8,10]);
-  assert.equal(L.rirFor(7,iso),'0-1');
-  assert.equal(L.rirFor(8,iso),'4');
+  assert.equal(L.rirFor(8,iso),'0-1');
+  assert.equal(L.rirFor(9,iso),'4');
   L.setProgram(plan);
   assert(!L.blockStarted({'2026-01-05|a':{ex:{}}},p.start));
   assert(L.blockStarted({'2026-01-05|a':{done:true}},p.start));
@@ -984,15 +986,18 @@ for (let k = 0; k < 128 + LIB.CATALOGUE.length; k++) {
 // Blocs donnés par l'utilisateur : reps et RIR de chaque semaine
 L.setProgram(neutral.program);
 const gx = id => neutral.program.sessions.flatMap(s => s.ex).find(e => e.id === id);
+// Aucune semaine allégée prévue : la 6e semaine de chaque bloc est une semaine de travail, allégée seulement après 3 signaux de fatigue (choix de l'utilisateur, 20/12/2026)
+assert.ok(neutral.program.mesos.every(m => !m.deload) && neutral.program.mesos.length === 4);
 for (let w = 1; w <= 24; w++) {
-  const b = LIB.BLOCKS[Math.ceil(w / 6) - 1], lightWeek = w % 6 === 0;
-  assert.strictEqual(L.isLight(w), lightWeek);
-  for (const id of ['dchalteres', 'rowingmachine']) { assert.deepStrictEqual(L.rangeFor(w, gx(id)), b.poly); assert.strictEqual(L.rirFor(w, gx(id)), lightWeek ? '3' : b.rirPoly); }
-  assert.deepStrictEqual(L.rangeFor(w, gx('pecfly')), b.iso); assert.strictEqual(L.rirFor(w, gx('pecfly')), lightWeek ? '3' : b.rirIso);
+  const b = LIB.BLOCKS[Math.ceil(w / 6) - 1];
+  assert.strictEqual(L.isLight(w), false);
+  assert.strictEqual(L.isLight(w, 3), true);
+  for (const id of ['dchalteres', 'rowingmachine']) { assert.deepStrictEqual(L.rangeFor(w, gx(id)), b.poly); assert.strictEqual(L.rirFor(w, gx(id)), b.rirPoly); assert.strictEqual(L.rirFor(w, gx(id), 3), '3'); }
+  assert.deepStrictEqual(L.rangeFor(w, gx('pecfly')), b.iso); assert.strictEqual(L.rirFor(w, gx('pecfly')), b.rirIso);
   assert.deepStrictEqual([L.rangeFor(w, gx('latpoulie')), L.rangeFor(w, gx('oiseau')), L.rangeFor(w, gx('mollets'))], [[15, 20], [20, 30], [12, 20]]);
 }
 assert.strictEqual(L.rirFor(1, gx('pecfly'), 3), '3', 'semaine allégée anticipée : même RIR');
-assert.strictEqual(neutral.program.sessions.flatMap(s => s.ex).reduce((t, e) => t + L.setsFor(6, e), 0), 31);
+assert.strictEqual(neutral.program.sessions.flatMap(s => s.ex).reduce((t, e) => t + L.setsFor(6, e, 3), 0), 31);
 assert.ok(L.fatigueAdvice(3).text.includes('RIR 3.'));
 assert.deepStrictEqual(neutral.program.sessions[0].ex.map((e, i) => L.warmupFor(neutral.program.sessions[0].ex, i).length), [3, 2, 0, 2, 1, 0, 0], 'séries W selon la catégorie');
 L.setProgram(DEF);
@@ -1090,13 +1095,14 @@ assert.deepStrictEqual(pr(['triceps'], ['ant_coude']).short, [{ m: 'triceps', v:
 // Exercice ajouté : chaîne de remplacement si le matériel manque
 assert.strictEqual(list(pr(['fessiers'], [], FULL.filter(q => q !== 'poulie')))['lower-b'].split(' ')[0], 'kickbackelastique4');
 assert.strictEqual(list(pr(['adducteurs'], [], FULL.filter(q => q !== 'machines')))['lower-b'].split(' ')[0], 'sumosquat4');
-// Repos de 1 min 30 au plus en isolation ; bloc 4 : +1 série (extra), pas en semaine allégée
+// Repos de 1 min 30 au plus en isolation ; bloc 4 entier (semaines 19 à 24, choix de l'utilisateur, 20/12/2026) : +1 série (extra), pas en semaine allégée
 assert.ok(pecs.program.sessions.flatMap(s => s.ex).filter(e => e.muscles.pecs === 1 && e.iso).every(e => e.rest <= 90));
 const fly = exOf(pecs, 'pecfly');
-assert.deepStrictEqual(fly.extra, { from: 19, to: 23, s: 1 });
+assert.deepStrictEqual(fly.extra, { from: 19, to: 24, s: 1 });
 assert.ok(!('extra' in exOf(pecs, 'tractions')));
 L.setProgram(pecs.program);
-assert.deepStrictEqual([17, 18, 19, 23, 24].map(w => L.setsFor(w, fly)), [4, 2, 5, 5, 2]);
+assert.deepStrictEqual([17, 18, 19, 23, 24].map(w => L.setsFor(w, fly)), [4, 4, 5, 5, 5]);
+assert.strictEqual(L.setsFor(24, fly, 3), 2, 'semaine allégée par la fatigue : sans la série en plus');
 assert.strictEqual(L.setsFor(19, { ...fly, bonus: 1 }, 2), 4, 'fatigue à 2 : séries bonus retirées');
 L.setProgram(DEF);
 assert.deepStrictEqual(L.validateProgram(pecs.program), []);

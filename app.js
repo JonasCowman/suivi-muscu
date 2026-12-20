@@ -186,7 +186,7 @@ function viewDash() {
     h += `<div class="card row" data-a="open-session" data-sid="${s.id}" style="cursor:pointer"><span class="dot ${done ? 'done' : ''}"></span><div style="flex:1"><div>${esc(s.name)}</div><div class="mut">${done ? 'Faite' : esc(s.focus || '')}</div></div><span class="chev">›</span></div>`;
   }
   h += `<button style="width:100%;min-height:44px;margin-top:12px" data-a="peek" data-v="1">Voir la semaine prochaine ›</button>`;
-  h += `<div class="mut" style="margin-top:12px">${nd ? `Prochaine semaine allégée : S${nd}` : `Plus de semaine allégée prévue · fin du programme en S${P.weeks}.`}</div>`;
+  h += `<div class="mut" style="margin-top:12px">${nd ? `Prochaine semaine allégée : S${nd}` : `${P.mesos.some(m => m.deload) ? 'Plus de semaine allégée prévue' : 'Semaine allégée seulement si le bilan de fatigue le demande'} · fin du programme en S${P.weeks}.`}</div>`;
   return h;
 }
 
@@ -1712,7 +1712,7 @@ function openCycles(target) {
     if(!isInt(cut,1,99)) return error('Réduction entière de 1 à 99 %.');
     const weekly=field('cAdvanced').checked?Array.from({length:n},(_,j)=>[val('p'+j),val('i'+j)]):undefined;
     if(![rirBig,rirIso,lightRir,...(weekly||[]).flat()].every(cycleRir)) return error('Vérifie les RIR de 0 à 5, par exemple 2 ou 1-2.');
-    const [base,light]=standardMesos([LIBRARY.BLOCKS[0]]);
+    const [base]=standardMesos([LIBRARY.BLOCKS[0]]), light={name:'Semaine allégée',from:base.to+1,to:base.to+1,deload:true,phase:'Récupération'};
     const m=groups[i]?.work||{...base,id:crypto.randomUUID()};
     const work={...m,name,bigR,isoR,rirBig,rirIso,cut,lightRir,weekly,to:m.from+n-1,sourceWeeks:m.sourceWeeks||[m.from,m.to]};
     const prev=groups[i]?.lights;
@@ -1817,7 +1817,7 @@ function manualSettings(pe) {
       <label>Durée<select id="mpWeeks">${(p?.customCycles?[p.weeks]:[6,12,18,24]).map(n=>`<option value="${n}" ${n===(p?.weeks || 24)?'selected':''}>${n} semaines · ${p?.customCycles?p.mesos.filter(m=>!m.deload).length:n/6} bloc(s)</option>`).join('')}</select></label>
       ${p?'<p class="mut">Ajoute ou retire les séances à l’étape suivante.</p>':`<label>Séances par semaine<select id="mpCount">${[1,2,3,4,5,6,7].map(n=>`<option ${n===4?'selected':''}>${n}</option>`).join('')}</select></label>`}
       <div id="mpEnd" class="mut" aria-live="polite"></div>
-      <p class="mut">${p?.customCycles?'Durée calculée selon tes blocs.':'Par défaut, 5 semaines de travail puis 1 semaine allégée. Personnalisation à l’étape suivante.'} La première semaine se termine le dimanche, même si tu démarres en cours de semaine.</p>
+      <p class="mut">${p?.customCycles?'Durée calculée selon tes blocs.':'Par défaut, blocs de 6 semaines de travail, sans semaine allégée prévue : le bilan de fatigue en déclenche une si besoin. Personnalisation à l’étape suivante.'} La première semaine se termine le dimanche, même si tu démarres en cours de semaine.</p>
     </div><button class="primary" data-a="pe-build">Continuer</button>`;
 }
 

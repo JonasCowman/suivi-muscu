@@ -146,11 +146,10 @@ function referenceAllowed(p, e, sid, source, day, log) {
   return !other?.separate;
 }
 
-// Création manuelle : seules les séances du brouillon peuvent être vides.
+// Blocs de 6 semaines de travail, sans semaine allégée prévue : seul le bilan de fatigue en déclenche une (choix de l'utilisateur, 20/12/2026)
 function standardMesos(blocks) {
-  return blocks.flatMap((b, i) => [
-    { id: 'B' + (i + 1), name: `Bloc ${i + 1} ${b.name}`, from: 6 * i + 1, to: 6 * i + 5, phase: 'Prise de muscle', bigR: [...b.poly], rirBig: b.rirPoly, rirIso: b.rirIso },
-    { id: 'A' + (i + 1), name: 'Semaine allégée', from: 6 * i + 6, to: 6 * i + 6, deload: true, phase: 'Récupération' }]);
+  return blocks.map((b, i) =>
+    ({ id: 'B' + (i + 1), name: `Bloc ${i + 1} ${b.name}`, from: 6 * i + 1, to: 6 * i + 6, phase: 'Prise de muscle', bigR: [...b.poly], rirBig: b.rirPoly, rirIso: b.rirIso }));
 }
 
 function manualProgram(name,start,weeks,ids,blocks) {
