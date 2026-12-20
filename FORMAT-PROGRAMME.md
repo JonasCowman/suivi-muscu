@@ -15,6 +15,14 @@ Les exercices personnels portent un identifiant unique préfixé par `perso-`. L
 
 Un programme créé manuellement (`manual: true`) comprend 6, 12, 18 ou 24 semaines au départ. Le brouillon local `manualDraft` est inclus dans la sauvegarde complète. Seul ce brouillon peut contenir des séances vides. L’activation et l’import d’un programme nécessitent au moins un exercice dans chaque séance.
 
+## Mésocycles personnalisés (V94)
+
+Avec `customCycles: true`, la durée totale couvre 1 à 104 semaines. Chaque bloc de travail peut être suivi d’une semaine `deload`. Sur le bloc de travail, `bigR` et `isoR` définissent les répétitions polyarticulaires et d’isolation pour les exercices à plage variable. Les plages fixes restent inchangées.
+
+`rirBig` et `rirIso` donnent les cibles par défaut. `weekly` contient éventuellement une paire de chaînes par semaine de travail, par exemple `[["3","2"],["2","1-2"]]` pour deux semaines. Les cibles personnalisées remplacent `rirWeeks`. Les protections de fatigue et les adaptations validées restent prioritaires.
+
+`cut` réduit les séries de 1 à 99 % (50 par défaut, nombre restant arrondi au supérieur). `lightRir` remplace `rirLight` pour la récupération planifiée ou anticipée. Aucune charge n’est imposée. `sourceWeeks` conserve les bornes initiales des blocs déplacés pour les prescriptions spécifiques.
+
 ## Importer un programme
 
 Un programme est un fichier JSON. Le plus simple : dans l'appli, onglet **Profile › Programme › Télécharger (modèle)**. Modifie ce fichier, puis importe-le avec **Importer**. Si le fichier contient une erreur, l'appli la signale et garde l'ancien programme.

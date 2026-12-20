@@ -161,7 +161,7 @@ function manualProgram(name,start,weeks,ids,blocks) {
 }
 
 function validManualDraft(p) {
-  return isObj(p) && p.manual===true && [6,12,18,24].includes(p.weeks) &&
+  return isObj(p) && p.manual===true && (p.customCycles===true || [6,12,18,24].includes(p.weeks)) &&
     Array.isArray(p.sessions) && isInt(p.sessions.length,1,7) &&
     !validateProgram(p,true).length && !programTooLong(p).length;
 }
@@ -254,6 +254,13 @@ function validateProgram(p, allowEmpty=false) {
       next = m.to + 1;
       if (!isText(m.name)) err.push(`${w} : "name" manquant.`);
       optText(m, ['phase', 'kcal'], w);
+      if ((m.isoR!==undefined && (!isRange(m.isoR) || !cycleRir(m.rirBig) || !cycleRir(m.rirIso))) ||
+          (m.cut!==undefined && !isInt(m.cut,1,99)) ||
+          (m.lightRir!==undefined && !cycleRir(m.lightRir)) ||
+          (m.sourceWeeks!==undefined && !isRange(m.sourceWeeks,104)) ||
+          (m.weekly!==undefined && (m.deload || !Array.isArray(m.weekly) || m.weekly.length!==m.to-m.from+1 ||
+            !m.weekly.every(row=>Array.isArray(row) && row.length===2 && row.every(cycleRir)))))
+        err.push(w+' : vérifie les répétitions, les RIR hebdomadaires et l’allègement.');
       if (m.adapt !== undefined && (m.deload || !isObj(m.adapt) ||
           !['ease','force','volume'].includes(m.adapt.kind) ||
           (m.adapt.kind==='volume' && !isId(m.adapt.id)))) err.push(w+' : adaptation invalide.');
@@ -542,11 +549,50 @@ function workMeso(week) { for (let w = week; w >= 1; w--) { const m = mesoOf(w);
 // Semaine allégée, prévue ou anticipée. fatigue = nb de signaux de la semaine précédente
 function isLight(week, fatigue = 0) { return !!mesoOf(week).deload || fatigue >= 3; }
 
+function cycleRir(s) {
+  return typeof s==='string' && /^[0-5](-[0-5])?$/.test(s) && s[0]<=s.slice(-1);
+}
+
+function cycleGroups(p) {
+  const groups=[];
+  for(const m of structuredClone(p.mesos).sort((a,b)=>a.from-b.from)) {
+    if(m.deload) groups.at(-1).lights.push(m);
+    else groups.push({work:m,lights:[]});
+  }
+  return groups;
+}
+
+// Les prescriptions spécifiques restent attachées aux semaines de leur bloc d’origine.
+function cyclePlan(p,groups) {
+  let first=1;
+  const mesos=groups.flatMap(g=>[g.work,...g.lights]).map(m=>{
+    const from=first, to=from+m.to-m.from;
+    first=to+1;
+    return {...m,...(from!==m.from && !m.sourceWeeks?{sourceWeeks:[m.from,m.to]}:{}),from,to};
+  });
+  return {...p,mesos,weeks:first-1,customCycles:true};
+}
+
+function sourceWeek(m,w) {
+  return m.sourceWeeks ? Math.min(m.sourceWeeks[1],m.sourceWeeks[0]+w-m.from) : w;
+}
+
+function lightTarget(week) {
+  return (week && workMeso(week)?.lightRir) || P.rirLight || '3-4';
+}
+
+function cycleRange(m,ex) {
+  if(ex.big) return m.bigR;
+  if(m.isoR && ex.ranges && !ex.tempo && !ex.noFail && ex.unit!=='s' && ex.cat!=='postural') return ex.iso ? m.isoR : m.bigR;
+}
+
 function rirFor(week, ex, fatigue = 0) {
   const m = mesoOf(week);
-  if (isLight(week, fatigue)) return P.rirLight || '3-4';
+  if (isLight(week, fatigue)) return lightTarget(week);
   if (ex.noFail) return '2-3';
-  const rir = ex.big || !ex.iso ? (P.rirWeeks || {})[week] || m.rirBig : m.rirIso;
+  const poly=ex.big || !ex.iso;
+  const rir = m.weekly?.[week-m.from]?.[poly?0:1] ||
+    (poly ? (!m.isoR && P.rirWeeks?.[sourceWeek(m,week)]) || m.rirBig : m.rirIso);
   const easy=(m.adapt?.kind==='ease' && week===m.from) || (m.adapt?.kind==='force' && ex.big && (week-m.from)%2===0);
   return (fatigue===2 || easy) && !(parseFloat(rir)>=2) ? '2' : rir;
 }
@@ -556,23 +602,27 @@ function rangeFor(week, ex) {
     const m=workMeso(week);
     return m.adapt?.kind==='force' && !ex.noFail && week<=m.to && (week-m.from)%2===0 ? [4,6] : m.bigR;
   }
+  const custom=cycleRange(workMeso(week),ex);
+  if(custom) return custom;
+  week=sourceWeek(mesoOf(week),week);
   const o = (ex.ranges || []).filter(x => week >= x.from).sort((a, b) => b.from - a.from)[0];
   return o ? o.r : ex.r;
 }
 
 function setsFor(week, ex, fatigue = 0) {
-  if (isLight(week, fatigue)) return Math.ceil(ex.s / 2);
+  if (isLight(week, fatigue)) return Math.max(1,Math.ceil(ex.s*(100-(workMeso(week).cut??50))/100));
   const m=mesoOf(week);
   if (m.adapt?.kind==='ease' && week===m.from) return Math.max(1,ex.s-Math.max(1,ex.bonus||0));
   if (m.adapt?.kind==='volume' && ex.id===m.adapt.id && fatigue<2 && !ex.extra && ex.s<10) return ex.s+1;
+  week=sourceWeek(m,week);
   if (ex.extra && week >= ex.extra.from && week <= ex.extra.to) return ex.s + ex.extra.s - (fatigue === 2 && ex.bonus ? ex.bonus : 0);
   if (fatigue === 2 && ex.bonus) return ex.s - ex.bonus;
   return ex.s;
 }
 
 function fatigueAdvice(count, week) {
-  if (week && mesoOf(week)?.deload) return {level:'ok',text:`Semaine allégée prévue. Suis les séries indiquées et ajuste la charge au RIR cible de ${P.rirLight || '3-4'}.`};
-  if (count >= 3) return { level: 'high', text: `Semaine allégée anticipée : suis les séries indiquées et ajuste la charge pour tenir le RIR ${P.rirLight || '3-4'}.` };
+  if (week && mesoOf(week)?.deload) return {level:'ok',text:`Semaine allégée prévue. Suis les séries indiquées et ajuste la charge au RIR cible de ${lightTarget(week)}.`};
+  if (count >= 3) return { level: 'high', text: `Semaine allégée anticipée : suis les séries indiquées et ajuste la charge pour tenir le RIR ${lightTarget(week)}.` };
   if (count === 2) return { level: 'mid', text: 'Retire les séries bonus et garde au moins 2 répétitions en réserve. Suis la cible de chaque exercice.' };
   return { level: 'ok', text: 'Rien à changer, tu continues.' };
 }
@@ -1902,4 +1952,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, sessionHighlights, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, sessionHighlights, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

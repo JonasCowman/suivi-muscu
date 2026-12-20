@@ -128,7 +128,7 @@ function viewNextWeek() {
   if (cycleState(from, db.shifts) === 'over') return `${back}<h1>Semaine prochaine</h1><div class="banner info">Le programme sera terminé. ${P.generated ? 'Prépare un nouveau cycle depuis l\'Accueil.' : ''}</div>`;
   const w = progWeek(from), m = mesoOf(w), f = prevFatigue(from);
   let h = `${back}<h1>Semaine ${w} · ${esc(m.name)}</h1><div class="mut" style="margin-bottom:12px">Du ${esc(frDate(from))} au ${esc(frDate(addDays(from, 6)))}. Aperçu : rien ne s'enregistre ici.</div>`;
-  if (m.deload) h += `<div class="banner info">Semaine allégée : suis les séries indiquées et ajuste la charge au RIR cible de ${esc(P.rirLight || '3-4')}.</div>`;
+  if (m.deload) h += `<div class="banner info">Semaine allégée : suis les séries indiquées et ajuste la charge au RIR cible de ${esc(lightTarget(w))}.</div>`;
   else if (f >= 3) h += `<div class="banner high">Semaine allégée anticipée (bilan fatigue : ${f} signaux) : suis les séries indiquées et ajuste la charge au RIR cible.</div>`;
   else if (f === 2) h += `<div class="banner mid">Bilan fatigue : 2 signaux. Séries bonus retirées, RIR 2 au moins.</div>`;
   else if (!db.fatigue[wk()] && key > mondayOf(P.start)) h += `<div class="banner info">Bilan de fatigue pas encore fait : la semaine peut encore devenir allégée.</div>`;
@@ -145,7 +145,7 @@ function viewNextWeek() {
 function viewDash() {
   if (ui.peek) return viewNextWeek();
   const key = wk(), w = week(), m = mesoOf(w), f = prevFatigue(key), t = today();
-  const adv = fatigueAdvice(f), nd = nextDeload(w);
+  const adv = fatigueAdvice(f,w), nd = nextDeload(w);
   const notStarted = t < P.start;
   const isSunday = new Date().getDay() === 0 && !notStarted;
   const hello = db.profile.prenom ? `${esc(db.profile.prenom)} · ` : '';
@@ -160,7 +160,7 @@ function viewDash() {
       h+='<button class="cal-shortcut" data-a="adapt-open" data-from="'+transition.from+'">Bilan et adaptation du prochain bloc <span>›</span></button>';
   }
   { const nd = nutriDay(t); h += `<div class="card"><div class="row"><h2 style="margin:0">Nutrition du jour${nd.goal && nd.base.kcal ? ` · ${nd.day.light ? 'semaine allégée' : nd.day.training ? 'jour ON' : 'jour OFF'}` : ''}</h2><button class="ghost" style="min-height:44px" data-tab="nutri">Ouvrir ›</button></div>${renderMacroRings(nd.t, nd.g)}</div>`; }
-  if (m.deload) h += `<div class="banner info">Semaine allégée : suis les séries indiquées et ajuste la charge au RIR cible de ${esc(P.rirLight || '3-4')}.</div>`;
+  if (m.deload) h += `<div class="banner info">Semaine allégée : suis les séries indiquées et ajuste la charge au RIR cible de ${esc(lightTarget(w))}.</div>`;
   const end = (P.generated || P.manual) ? cycleState(t, db.shifts) : null;
   if (db.next) h += `<div class="banner info"><b>${esc(db.next.name)}</b> · début le ${esc(frDate(db.next.start))}.<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="next-cancel">Annuler ce nouveau cycle</button></div>`;
   else if (end) h += `<div class="banner info">${end === 'last' ? 'Dernière semaine du programme.' : 'Programme terminé. Les séances restent allégées jusqu\'au nouveau cycle.'}<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="gen-open" data-cycle="1">Préparer un nouveau cycle</button></div>`;
@@ -403,7 +403,7 @@ function viewWork() {
   if (odd.length) h += `<div class="banner mid" role="status">Faute de frappe ? ${odd.map(x => `${esc(x.e.n)}, série ${x.i + 1} : ${x.reps}${x.e.unit === 's' ? ' s' : x.reps > 1 ? ' reps' : ' rep'}`).join(' · ')}. Touche l'exercice pour corriger.</div>`;
   if (!exs.length) h += `<div class="banner info">Aucun exercice prévu sur cette séance cette semaine.</div>`;
   if (f === 2 && !mesoOf(w).deload) h += `<div class="banner mid">Séries bonus retirées et RIR 2 minimum cette semaine (bilan fatigue : 2 signaux).</div>`;
-  if (f >= 3 && !mesoOf(w).deload) h += `<div class="banner high">Semaine allégée anticipée, RIR ${esc(P.rirLight || '3-4')} (bilan fatigue : ${f} signaux).</div>`;
+  if (f >= 3 && !mesoOf(w).deload) h += `<div class="banner high">Semaine allégée anticipée, RIR ${esc(lightTarget(w))} (bilan fatigue : ${f} signaux).</div>`;
   if (!log.done) h += `<button class="primary" style="width:100%;margin-bottom:12px" data-a="start">${log.start ? 'Reprendre la séance' : 'Démarrer la séance'}</button>`;
   const line = (e, cls, tag) => {
     const n = plannedSets(key, e), r = rangeFor(w, e), nDone = doneSets((log.ex[e.id] || []).slice(0, n)).length;
@@ -1451,6 +1451,7 @@ function changeBlock(action,t) {
     question='Commencer '+m.name+' le '+frDate(early.start)+' au lieu du '+frDate(early.original)+' ? La semaine allégée prévue sera remplacée par une semaine de travail.';
     p.mesos=p.mesos.filter(x=>x.from!==m.from-1);
     m.from--;
+    if(m.weekly) m.weekly.unshift([...m.weekly[0]]);
   } else if (action==='adapt-reset' && plan.applied) {
     delete m.adapt;
     question='Rétablir les objectifs initiaux pour '+m.name+' ?';
@@ -1610,6 +1611,148 @@ function readProfile(d, k) {
   return { prenom: String(d.prenom || '').trim().slice(0, 40), sexe: d.sexe, taille, start: start || (k === 's' ? defaultStart('s') : null) };
 }
 
+function openCycles(target) {
+  const active=target==='active', draft=target==='draft';
+  const p=draft?ui.pe.p:active?baseProgram():db.next;
+  const groups=cycleGroups(p), shifts=active?db.shifts||[]:[];
+  const start=active?P.start:p.start, calendar=active?programCalendar(shifts):[];
+  const locked=active?groups.filter(({work})=>{
+    const d=calendar.find(x=>x.w===work.from).start;
+    return rawWeek(today(),shifts)>work.from || blockStarted(db.logs,d);
+  }).length:0;
+  const dlg=document.createElement('dialog');
+  dlg.className='hist-dialog cycles';
+  dlg.setAttribute('aria-label','Mésocycles');
+  document.body.append(dlg);
+  dlg.onclose=()=>dlg.remove();
+  const field=id=>dlg.querySelector('#'+id);
+  const btn=(a,label,i='',primary=false)=>'<button type="button" class="'+(primary?'primary':'')+'" data-cycle="'+a+'" data-i="'+i+'">'+label+'</button>';
+  function show(title,html) {
+    dlg.innerHTML='<div class="pe-panel"><h2 tabindex="-1">'+title+'</h2>'+html+'<div role="alert" class="err" id="cycleError"></div></div>';
+    dlg.querySelector('h2').focus();
+    dlg.scrollTop=0;
+  }
+  function error(msg) {
+    field('cycleError').textContent=msg;
+    field('cycleError').scrollIntoView({block:'nearest'});
+  }
+  function list() {
+    const plan=cyclePlan(p,groups);
+    let date=mondayOf(start), cards='';
+    for(const [i,g] of groups.entries()) {
+      const m=g.work, n=m.to-m.from+1, skip=g.lights.reduce((s,x)=>s+x.to-x.from+1,0);
+      while(shifts.includes(date)) date=addDays(date,7);
+      const begin=date<start?start:date;
+      for(let j=0;j<n+skip;date=addDays(date,7)) if(!shifts.includes(date)) j++;
+      cards+='<div class="card"><b>'+esc(m.name)+'</b><div class="mut">'+frDate(begin)+' → '+frDate(addDays(date,-1))+
+        '<br>'+n+' sem. de travail'+(skip?' + '+skip+' allégée(s) · −'+(m.cut??50)+' % · RIR '+esc(m.lightRir||p.rirLight||'3-4'):' · sans allègement prévu')+'</div>'+
+        '<div>Poly. '+m.bigR.join('–')+' · RIR '+esc(m.rirBig)+'<br>Isolation '+(m.isoR||LIBRARY.BLOCKS[Math.min(Math.floor((sourceWeek(m,m.from)-1)/6),3)].iso).join('–')+' · RIR '+esc(m.rirIso)+'</div>'+
+        (m.weekly?'<details><summary>RIR par semaine</summary>'+m.weekly.map((r,j)=>'S'+(j+1)+' · '+esc(r.join(' / '))).join('<br>')+'</details>':'')+
+        (m.adapt?'<div class="mut">Adaptation validée conservée</div>':'')+
+        (i<locked?'<strong>🔒 Bloc commencé ou passé</strong>':'')+
+        '<div class="pe-tools">'+(i<locked?'':btn('edit','Modifier',i)+
+        (i>locked?btn('up','↑ Monter',i):'')+(i<groups.length-1?btn('down','↓ Descendre',i):'')+
+        (groups.length>1?btn('remove','Retirer',i):''))+btn('copy','Dupliquer',i)+'</div></div>';
+    }
+    const overlap=active && db.next && date>db.next.start;
+    show('Mésocycles · '+plan.weeks+' sem.', '<div>'+esc(p.name)+' · fin le '+frDate(addDays(date,-1))+'</div>'+
+      (overlap?'<div class="banner mid">Le programme planifié prendra le relais le '+frDate(db.next.start)+'.</div>':'')+
+      cards+btn('add','＋ Ajouter un bloc')+'<div class="mut">Les exercices à répétitions fixes gardent leurs objectifs. Les protections et adaptations validées restent prioritaires.</div>'+
+      btn('save',draft?'Enregistrer le brouillon':'Enregistrer les mésocycles','',true)+btn('cancel','Annuler'));
+  }
+  const input=(key,label,value,num=false)=>'<label>'+label+'<input id="'+key+'" '+(num?'type="number" min="1" max="104" inputmode="numeric"':'maxlength="80"')+' value="'+esc(String(value))+'"></label>';
+  const pair=(a,b)=>'<div class="cycle-pair">'+a+b+'</div>';
+  const check=(id,label,on)=>'<label class="cfgchk"><input type="checkbox" id="'+id+'" '+(on?'checked':'')+'>'+label+'</label>';
+  function edit(i) {
+    const g=groups[i]||cycleGroups({mesos:standardMesos([LIBRARY.BLOCKS[0]])})[0];
+    const m=g.work,n=m.to-m.from+1,iso=m.isoR||LIBRARY.BLOCKS[Math.min(Math.floor((sourceWeek(m,m.from)-1)/6),3)].iso;
+    const rows=m.weekly||Array.from({length:n},(_,j)=>[(!m.isoR && groups[i] && p.rirWeeks?.[sourceWeek(m,m.from+j)])||m.rirBig,m.rirIso]);
+    show(groups[i]?'Modifier le bloc':'Nouveau bloc',
+      input('cName','Nom',groups[i]?m.name:'Bloc '+(i+1))+input('cLen','Semaines de travail',n,true)+
+      '<div class="mut">RIR = répétitions en réserve. Indique un chiffre de 0 à 5 ou une plage comme 1-2.</div>'+
+      [['Polyarticulaires','P',m.bigR,m.rirBig],['Isolation','I',iso,m.rirIso]].map(([label,k,r,rir])=>
+        '<div class="card"><b>'+label+'</b>'+pair(input(k+'Min','Rép. min',r[0],true),input(k+'Max','Rép. max',r[1],true))+input(k+'Rir','RIR',rir)+'</div>').join('')+
+      check('cAdvanced','Définir les RIR semaine par semaine',m.weekly||rows.some(r=>r[0]!==m.rirBig))+
+      '<div id="cRows"></div>'+check('cLight','Semaine allégée en fin de bloc',g.lights.length)+
+      '<div id="cRecovery">'+pair(input('cCut','Réduction (%)',m.cut??50,true),input('cRir','RIR allégé',m.lightRir||p.rirLight||'3-4'))+
+      '<p class="mut">Séries restantes arrondies au supérieur. Charge ajustée manuellement. Ces réglages valent aussi en cas de fatigue.</p></div>'+
+      btn('apply','Valider le bloc',i,true)+btn('back','Retour sans modifier'));
+    function refresh() {
+      const count=+field('cLen').value, box=field('cRows');
+      box.hidden=!field('cAdvanced').checked;
+      if(box.hidden || !isInt(count,1,104)) return;
+      for(let j=box.children.length;j<count;j++) {
+        const r=m.weekly || rows.some(x=>x[0]!==m.rirBig)?rows[j]:null;
+        box.insertAdjacentHTML('beforeend',pair(input('p'+j,'S'+(j+1)+' · Poly.',r?.[0]||field('PRir').value),input('i'+j,'Isolation',r?.[1]||field('IRir').value)));
+      }
+      Array.from(box.children).forEach((el,j)=>el.hidden=j>=count);
+    }
+    field('cLen').oninput=field('cAdvanced').onchange=refresh;
+    refresh();
+  }
+  function apply(i) {
+    const val=k=>field(k).value.trim(), num=k=>+val(k), range=k=>[num(k+'Min'),num(k+'Max')];
+    const n=num('cLen'), name=val('cName'), bigR=range('P'),isoR=range('I'),rirBig=val('PRir'),rirIso=val('IRir'),cut=num('cCut'),lightRir=val('cRir');
+    if(!name || !isInt(n,1,104)) return error('Donne un nom et une durée entière de 1 à 104 semaines.');
+    if(!isRange(bigR)||!isRange(isoR)) return error('Répétitions de 1 à 100, minimum inférieur ou égal au maximum.');
+    if(!isInt(cut,1,99)) return error('Réduction entière de 1 à 99 %.');
+    const weekly=field('cAdvanced').checked?Array.from({length:n},(_,j)=>[val('p'+j),val('i'+j)]):undefined;
+    if(![rirBig,rirIso,lightRir,...(weekly||[]).flat()].every(cycleRir)) return error('Vérifie les RIR de 0 à 5, par exemple 2 ou 1-2.');
+    const [base,light]=standardMesos([LIBRARY.BLOCKS[0]]);
+    const m=groups[i]?.work||{...base,id:crypto.randomUUID()};
+    const work={...m,name,bigR,isoR,rirBig,rirIso,cut,lightRir,weekly,to:m.from+n-1,sourceWeeks:m.sourceWeeks||[m.from,m.to]};
+    const prev=groups[i]?.lights;
+    groups[i]={work,lights:field('cLight').checked?(prev?.length?prev:[{...light,id:crypto.randomUUID()}]):[]};
+    list();
+  }
+  function persist() {
+    const plan=cyclePlan(p,groups);
+    if(plan.weeks>104) return error('Maximum 104 semaines, allègements compris.');
+    const errors=validateProgram(plan,draft);
+    if(errors.length) return error(errors[0]);
+    if(draft) {
+      ui.pe.p=plan;
+      if(!saveManualDraft(ui.pe)) {ui.pe.p=p;return error(ui.pe.err);}
+    } else {
+      const key=active?'program':'next', old=db[key], pending=active && db.pendingEdit, previous=pending?.program;
+      if(pending) pending.program={...previous,mesos:plan.mesos,weeks:plan.weeks,customCycles:true};
+      db[key]=plan;
+      try {save();} catch {
+        db[key]=old;
+        if(pending) pending.program=previous;
+        return error('Sauvegarde impossible. Vérifie l’espace libre.');
+      }
+      applyProgram();
+      ui.progOk='Mésocycles enregistrés · '+plan.weeks+' semaines.';
+    }
+    dlg.close();render();
+  }
+  dlg.onclick=ev=>{
+    const t=ev.target.closest('[data-cycle]');
+    if(!t) return;
+    const a=t.dataset.cycle,i=Number(t.dataset.i);
+    if(a==='cancel') return dlg.close();
+    if(a==='save') return persist();
+    if(a==='back') return list();
+    if(a==='add') return edit(groups.length);
+    if(a==='copy') {
+      const copy=structuredClone(groups[i]);
+      copy.work.name+=' (copie)';
+      delete copy.work.adapt;
+      for(const m of [copy.work,...copy.lights]) m.id=crypto.randomUUID();
+      groups.splice(Math.max(locked,i+1),0,copy);
+    } else {
+      if(i<locked) return;
+      if(a==='edit') return edit(i);
+      if(a==='apply') return apply(i);
+      if(a==='remove') groups.splice(i,1);
+      if(a==='up'||a==='down') groups.splice(i+(a==='up'?-1:1),0,...groups.splice(i,1));
+    }
+    list();
+  };
+  list();dlg.showModal();
+}
+
 function viewProgramCard() {
   const origin = P.manual ? 'créé manuellement' : P.generated ? 'créé dans l\'appli' : JSON.stringify(baseProgram()) === JSON.stringify(DEFAULT_PROGRAM) ? 'par défaut' : 'importé';
   let h = `<h2>Programme</h2><div class="card"><div style="font-weight:600">${esc(P.name)}</div><div class="mut">${P.weeks} semaines · ${P.sessions.length} séances par semaine · ${P.mesos.filter(m => !m.deload).length} mésocycles · ${origin}</div>`;
@@ -1617,6 +1760,8 @@ function viewProgramCard() {
   if (db.pendingEdit) h += `<div class="banner info">Modifications prévues le ${esc(frDate(db.pendingEdit.date))}. L’éditeur ouvre cette version.<button data-a="cancel-edit">Annuler les modifications prévues</button></div>`;
   if (db.profile) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="pe-open">Modifier le programme ›</button>`;
   if(db.profile) {
+    h+='<div class="pe-tools"><button data-a="cycles-open" data-v="active">Mésocycles du programme actif</button>'+
+      (db.next?'<button data-a="cycles-open" data-v="next">Mésocycles du programme planifié</button>':'')+'</div>';
     if(db.manualDraft) h+=`<div class="banner info"><b>Brouillon · ${esc(db.manualDraft.name)}</b><div class="pe-tools"><button data-a="manual-resume">Reprendre</button><button class="ghost" data-a="manual-discard">Supprimer le brouillon</button></div></div>`;
     h+=`<details class="more"><summary>Créer un programme</summary><div class="pe-panel">
       <button data-a="manual-new" class="primary">${db.manualDraft?'Création manuelle · reprendre le brouillon':'Création manuelle'}</button>
@@ -1636,7 +1781,7 @@ function viewProgramCard() {
 const peDirty = () => !!ui.pe && JSON.stringify(ui.pe.p) !== ui.pe.orig;
 // Le brouillon reste distinct du programme actif, d'une édition différée et du prochain cycle.
 const manualDays=['Dimanche','Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi'];
-const manualRange=e=>ui.pe?.manual ? (e.big?ui.pe.p.mesos[0].bigR:e.r) : rangeFor(week(),e);
+const manualRange=e=>ui.pe?.manual ? (cycleRange(ui.pe.p.mesos[0],e)||e.r) : rangeFor(week(),e);
 
 function saveManualDraft(pe) {
   if (!pe.manual || !peDirty()) return true;
@@ -1655,10 +1800,10 @@ function manualSettings(pe) {
       <label>Nom du programme<input id="mpName" maxlength="80" placeholder="Nom du programme" value="${esc(p?.name || '')}"></label>
       <label>Début<input type="date" id="mpStart" min="${today()}" value="${p?.start || nextMonday()}"></label>
       <button data-a="pe-today">Commencer aujourd’hui</button>
-      <label>Durée<select id="mpWeeks">${[6,12,18,24].map(n=>`<option value="${n}" ${n===(p?.weeks || 24)?'selected':''}>${n} semaines · ${n/6} bloc(s)</option>`).join('')}</select></label>
+      <label>Durée<select id="mpWeeks">${(p?.customCycles?[p.weeks]:[6,12,18,24]).map(n=>`<option value="${n}" ${n===(p?.weeks || 24)?'selected':''}>${n} semaines · ${p?.customCycles?p.mesos.filter(m=>!m.deload).length:n/6} bloc(s)</option>`).join('')}</select></label>
       ${p?'<p class="mut">Ajoute ou retire les séances à l’étape suivante.</p>':`<label>Séances par semaine<select id="mpCount">${[1,2,3,4,5,6,7].map(n=>`<option ${n===4?'selected':''}>${n}</option>`).join('')}</select></label>`}
       <div id="mpEnd" class="mut" aria-live="polite"></div>
-      <p class="mut">5 semaines de travail puis 1 semaine allégée par bloc. La première semaine se termine le dimanche, même si tu démarres en cours de semaine.</p>
+      <p class="mut">${p?.customCycles?'Durée calculée selon tes blocs.':'Par défaut, 5 semaines de travail puis 1 semaine allégée. Personnalisation à l’étape suivante.'} La première semaine se termine le dimanche, même si tu démarres en cours de semaine.</p>
     </div><button class="primary" data-a="pe-build">Continuer</button>`;
 }
 
@@ -1678,7 +1823,7 @@ function manualReview(p) {
       ${p.sessions.map(s=>`<details class="more"><summary>${esc(s.name)} · ${manualDays[s.dow] || 'Jour libre'}</summary>${s.ex.map(e=>'<p>'+esc(e.n)+' · '+esc(peSum(e))+'</p>').join('')}</details>`).join('')}
     </div>
     ${volumePreview(p)}
-    <details class="more"><summary>Calendrier des ${p.weeks/6} blocs</summary>${p.mesos.map(m=>`<p><b>S${m.from}${m.to!==m.from?'–'+m.to:''} · ${esc(m.name)}</b><br>${esc(frDate(m.from===1?p.start:addDays(mondayOf(p.start),7*(m.from-1))))} · ${m.deload?'RIR 3': 'RIR poly. '+esc(m.rirBig)+' / isolation '+esc(m.rirIso)}</p>`).join('')}</details>
+    <details class="more"><summary>Calendrier des ${p.mesos.filter(m=>!m.deload).length} blocs</summary>${p.mesos.map(m=>`<p><b>S${m.from}${m.to!==m.from?'–'+m.to:''} · ${esc(m.name)}</b><br>${esc(frDate(m.from===1?p.start:addDays(mondayOf(p.start),7*(m.from-1))))} · ${m.deload?'RIR '+esc(p.mesos.find(x=>x.to===m.from-1)?.lightRir || p.rirLight || '3-4'): 'RIR poly. '+esc(m.rirBig)+' / isolation '+esc(m.rirIso)}</p>`).join('')}</details>
     ${info.repeated.length?'<div class="banner mid">Plusieurs séances le même jour · '+info.repeated.map(d=>manualDays[d]).join(', ')+'</div>':''}
     ${info.tracked.length?'<div class="banner mid">Zones surveillées · '+info.tracked.map(esc).join(', ')+'</div>':''}
     ${db.next?'<p class="banner mid">Remplacera le cycle planifié « '+esc(db.next.name)+' ».</p>':''}
@@ -1800,7 +1945,7 @@ function viewProgEdit() {
   if (pe.panel) return '<div class="pe-panel">'+pePanel(pe,s)+'</div><div id="peNote" class="pe-note" role="alert">'+peNote()+'</div>';
   let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="${s ? 'pe-sessions' : 'pe-close'}" aria-label="${s ? 'Retour aux séances' : 'Fermer sans enregistrer'}" style="padding:4px 10px;font-size:22px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${s ? esc(s.name) : pe.manual?esc(p.name):'Modifier le programme'}</h1></div>`;
   if(pe.manual) h+=`<div class="mut">2 / 3 · ${p.sessions.filter(x=>x.ex.length).length}/${p.sessions.length} séances remplies · ${dirty?'Non enregistré':'Brouillon enregistré'}</div>
-    ${s?'':'<div class="pe-tools"><button data-a="pe-settings">'+p.weeks+' semaines · '+esc(frDate(p.start))+' · Modifier</button></div>'}`;
+    ${s?'':'<div class="pe-tools"><button data-a="pe-settings">'+p.weeks+' semaines · '+esc(frDate(p.start))+' · Modifier</button><button data-a="cycles-open" data-v="draft">Personnaliser les mésocycles</button></div>'}`;
   else h += `<div class="mut" style="margin-bottom:10px">${dirty ? 'Changements pas encore enregistrés.' : 'Hors séance : rien ne change avant « Enregistrer ».'}</div>`;
   h += peStructure(pe,s);
   // Messages dans une zone fixe au-dessus des boutons : visibles quel que soit l'endroit de la liste
@@ -1826,7 +1971,13 @@ const peNum = (k, v, min, max, label, extra = '') => `<label class="pe-f"><span>
 function peExForm(p, s, e, k) {
   const sec = e.unit === 's', twins = linkTwins(p, e.id).filter(x => x.id !== s.id), linked = !e.separate && (p.linked || []).includes(e.id);
   let h = `<div class="swapbox"><div class="cfgsec"><div class="row" style="gap:8px">${peNum('s', e.s, 1, 10, 'Séries')}${peNum('rest', e.rest, 10, 600, 'Repos (s)')}</div>`;
-  if (e.extra) h += `<div class="mut">+${e.extra.s} série${e.extra.s > 1 ? 's' : ''} des semaines ${e.extra.from} à ${e.extra.to} (bloc 4), gardée${e.extra.s > 1 ? 's' : ''}.</div>`;
+  if (e.extra) {
+    const weeks=Array.from({length:p.weeks},(_,j)=>j+1).filter(w=>{
+      const m=p.mesos.find(x=>x.from<=w && w<=x.to), origin=sourceWeek(m,w);
+      return !m.deload && origin>=e.extra.from && origin<=e.extra.to;
+    });
+    if(weeks.length) h+='<div class="mut">+'+e.extra.s+' série(s) · S'+weeks.join(', S')+'</div>';
+  }
   if (fixedRange(e)) h += `<div class="row" style="gap:8px">${peNum('r0', e.r[0], sec ? 5 : 1, sec ? 600 : 100, sec ? 'Secondes min' : 'Reps min')}${peNum('r1', e.r[1], sec ? 5 : 1, sec ? 600 : 100, sec ? 'Secondes max' : 'Reps max')}</div>`;
   else { const r = manualRange(e); h += `<div class="mut">Fourchette selon le mésocycle : ${r[0]}-${r[1]} en ce moment, non modifiable.</div>`; }
   if (linked) h += `<div class="mut">Séries et reps aussi appliquées à ${twins.map(x => `« ${esc(x.name)} »`).join(', ')}.</div>`;
@@ -1921,7 +2072,8 @@ function peClick(a, t) {
     const start=$('#mpStart').value, name=$('#mpName').value.trim(), weeks=+$('#mpWeeks').value;
     if (!isDate(start) || start<today() || start.slice(0,4)>='9999') return fail('Choisis aujourd’hui ou une date future valide.');
     const ids=pe.manual ? pe.p.sessions.map(x=>x.id) : Array.from({length:+$('#mpCount').value},()=> 's-'+crypto.randomUUID().slice(0,18));
-    const plan=manualProgram(name,start,weeks,ids,LIBRARY.BLOCKS);
+    const plan=pe.manual && pe.p.customCycles ?
+      (name && name.length<=80 ? {...pe.p,name,start} : null) : manualProgram(name,start,weeks,ids,LIBRARY.BLOCKS);
     if (!plan) return fail('Donne un nom au programme et vérifie les paramètres.');
     if (pe.manual) plan.sessions=pe.p.sessions;
     if (pe.manual && pe.p.linked) plan.linked=pe.p.linked;
@@ -2159,7 +2311,7 @@ function viewGenPreview({ program, low, short, why, zones }) {
   if (low.length) h += `<div class="banner mid" role="status">${low.map(x => x.v ? `${esc(MUSCLES[x.m])} : ${fmt(x.v)} séries par semaine au lieu de ${fmt(x.base)}.` : `${esc(MUSCLES[x.m])} : aucun exercice possible avec tes réponses.`).join('<br>')}</div>`;
   h += `<h2>Ce qui change pour toi</h2><div class="card">${why.length ? why.map(w => `<div style="padding:5px 0">${esc(w.txt)}<div class="mut">${w.tags.map(t => esc(MORPHO.labels[t] || t)).join(', ')}</div></div>`).join('') : '<div class="mut">Rien : c\'est le programme de base.</div>'}</div>`;
   if (program.advice) h += `<h2>Conseils</h2><div class="card">${program.advice.map(a => `<div style="padding:5px 0">${esc(a.t)}</div>`).join('')}</div>`;
-  for (const s of program.sessions) h += `<h2>${esc(s.name)}</h2><div class="card">${s.ex.map(e => `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${e.s} × ${(e.big ? program.mesos[0].bigR : e.r).join('-')}</span></div>${e.note ? `<div class="mut">${esc(e.note)}</div>` : ''}${e.extra ? `<div class="mut">+${e.extra.s} série semaines ${e.extra.from} à ${e.extra.to}</div>` : ''}</div>`).join('')}</div>`;
+  for (const s of program.sessions) h += `<h2>${esc(s.name)}</h2><div class="card">${s.ex.map(e => `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${e.s} × ${(cycleRange(program.mesos[0],e)||e.r).join('-')}</span></div>${e.note ? `<div class="mut">${esc(e.note)}</div>` : ''}${e.extra ? `<div class="mut">+${e.extra.s} série semaines ${e.extra.from} à ${e.extra.to}</div>` : ''}</div>`).join('')}</div>`;
   if (zones.length) h += `<div class="card" style="margin-top:12px"><label class="chk" style="border:0"><span>Suivre ${esc(zones.map(z => z.label.toLowerCase()).join(', '))} au check-in après chaque séance</span><input type="checkbox" data-g="zones" ${ui.gen.zones ? 'checked' : ''}></label></div>`;
   return h + `<div class="mut" style="margin:12px 0">Ce programme ne remplace pas un avis médical. En cas de douleur ou de doute, demande à un professionnel de santé.</div><button class="primary" style="width:100%" data-a="gen-accept">Accepter ce programme</button><button style="width:100%;margin-top:8px" data-a="gen-edit">Modifier mes réponses</button><button class="ghost" style="width:100%;margin-top:8px" data-a="gen-close">Annuler</button></div>`;
 }
@@ -2375,6 +2527,7 @@ document.addEventListener('click', ev => {
   }
   if (a === 'chart-scope') {ui.chartScope=t.dataset.v;ui.chartWk=null;return render();}
   if (a === 'watch') return ui.watch ? stopWatchAndRender() : startWatch();
+  if (a==='cycles-open') return openCycles(t.dataset.v);
   if (ui.pe && a.startsWith('pe-')) return peClick(a, t);
   if (a === 'cancel-edit' && confirm('Annuler les modifications prévues ?')) { delete db.pendingEdit; ui.progOk='Modifications annulées.'; save(); return render(); }
   if (a==='manual-discard') {

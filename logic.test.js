@@ -207,6 +207,48 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert(!L.validManualDraft({...create(),sessions:[null]}));
   assert(!L.validManualDraft({...create(),name:''}));
 }
+{
+  const p=L.manualProgram('Cycles','2026-01-05',12,['a'],require('./catalogue.js').BLOCKS);
+  const groups=L.cycleGroups(p), a=groups[0].work;
+  Object.assign(a,{to:2,isoR:[13,17],weekly:[['3','2'],['1','0-1']],cut:75,lightRir:'4'});
+  groups[1].lights=[];
+  const plan=L.cyclePlan(p,groups);
+  assert(L.validManualDraft(plan));
+  assert.deepStrictEqual(plan.mesos.map(m=>[m.from,m.to]),[[1,2],[3,3],[4,8]]);
+  assert.equal(p.mesos[0].to,5);
+  L.setProgram(plan);
+  const iso={iso:true,s:4,r:[6,8],ranges:[]};
+  assert.deepStrictEqual(L.rangeFor(2,iso),[13,17]);
+  assert.deepStrictEqual(L.rangeFor(2,{...iso,ranges:undefined}),[6,8]);
+  assert.equal(L.rirFor(2,iso),'0-1');
+  assert.equal(L.rirFor(2,iso,2),'2');
+  assert.equal(L.rirFor(1,{big:true}),'3');
+  assert.equal(L.rirFor(3,iso),'4');
+  assert.equal(L.setsFor(3,iso),1);
+  assert.equal(L.setsFor(2,iso,3),1);
+  assert.equal(L.programCalendar().length,8);
+  assert.deepStrictEqual(L.cycleBlocks().map(b=>[b.from,b.to]),[[1,3],[4,8]]);
+  const variable={iso:true,s:3,r:[10,12],ranges:[{from:7,r:[8,10]}],extra:{from:7,to:8,s:1}};
+  assert.deepStrictEqual(L.rangeFor(4,variable),[8,10]);
+  assert.equal(L.setsFor(4,variable),4);
+  assert.deepStrictEqual(L.rangeFor(1,{...variable,tempo:'3010'}),[10,12]);
+  assert.equal(L.rirFor(2,{...iso,noFail:true}),'2-3');
+  assert.equal(L.setsFor(1,{...iso,s:1},3),1);
+  assert.equal(L.nextDeload(4),null);
+  const moved=L.cyclePlan(plan,L.cycleGroups(plan).reverse());
+  L.setProgram(moved);
+  assert.deepStrictEqual(L.rangeFor(1,variable),[8,10]);
+  assert.equal(L.rirFor(7,iso),'0-1');
+  assert.equal(L.rirFor(8,iso),'4');
+  L.setProgram(plan);
+  assert(!L.blockStarted({'2026-01-05|a':{ex:{}}},p.start));
+  assert(L.blockStarted({'2026-01-05|a':{done:true}},p.start));
+  for(const bad of [{cut:100},{isoR:[12,8]},{weekly:[]},{lightRir:'6'}]){
+    const x=clone(plan);Object.assign(x.mesos[0],bad);assert(!L.validManualDraft(x));
+  }
+  L.setProgram(DEF);
+}
+
 // Éditeur de programmes : historique, indépendance et application différée.
 {
   const lib=require('./catalogue.js'), p=clone(DEF), s=p.sessions[0], e=s.ex[0];
