@@ -108,6 +108,38 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert.strictEqual(L.adjacentMonth('2024-02',1),'2024-03');
   assert.notStrictEqual(L.calendarColor('upper-a'),L.calendarColor('lower-a'));
 }
+{
+  const lib=require('./catalogue'), start='2027-01-04';
+  const create=(w=24,ids=['a','b'])=>L.manualProgram('Test',start,w,ids,lib.BLOCKS);
+  for(const w of [6,12,18,24]) {
+    const p=create(w);
+    assert(L.validManualDraft(p));assert(L.validateProgram(p).length);
+    assert.strictEqual(p.mesos.at(-1).to,w);assert(p.mesos.at(-1).deload);
+    assert.strictEqual(L.manualSummary(p).empty.length,2);
+    const db=L.migrate({v:2,logs:{},profile:{},program:DEF,manualDraft:p},DEF,start);
+    assert.deepStrictEqual(db.manualDraft,p);
+    assert.notStrictEqual(db.program.name,'Test');
+    p.sessions[0].ex=clone(DEF.sessions[0].ex.slice(0,2));
+    p.sessions[0].ex.forEach(e=>{delete e.pair;delete e.pairRest;});
+    assert(L.setPair(p,'a',0,60));
+    p.sessions[1].ex=[clone(p.sessions[0].ex[0])];
+    p.sessions.forEach(s=>s.dow=1);
+    assert.deepStrictEqual(L.manualSummary(p).repeated,[1]);
+    assert.deepStrictEqual(L.validateProgram(p),[]);
+  }
+  const schedule={next:create(),manualDraft:create(6)};
+  assert(!L.cancelManualPlan(schedule));
+  assert.strictEqual(schedule.manualDraft.weeks,6);
+  delete schedule.manualDraft;
+  assert(L.cancelManualPlan(schedule));
+  assert(!schedule.next && schedule.manualDraft.weeks===24);
+  assert.strictEqual(L.manualSummary(create()).end,'2027-06-20');
+  assert.strictEqual(L.manualSummary({...create(),start:'2027-01-06'}).end,'2027-06-20');
+  assert(!create(5));assert(!create(6,[]));assert(!create(6,['a','a']));
+  assert(!create(6,['a','b','c','d','e','f','g','h']));
+  assert(!L.validManualDraft({...create(),sessions:[null]}));
+  assert(!L.validManualDraft({...create(),name:''}));
+}
 // Éditeur de programmes : historique, indépendance et application différée.
 {
   const lib=require('./catalogue.js'), p=clone(DEF), s=p.sessions[0], e=s.ex[0];

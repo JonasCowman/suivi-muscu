@@ -143,8 +143,8 @@ function viewDash() {
   h+='<button class="cal-shortcut" data-a="cal-open">Calendrier des séances <span>›</span></button>';
   { const nd = nutriDay(t); h += `<div class="card"><div class="row"><h2 style="margin:0">Nutrition du jour${nd.goal && nd.base.kcal ? ` · ${nd.day.light ? 'semaine allégée' : nd.day.training ? 'jour ON' : 'jour OFF'}` : ''}</h2><button class="ghost" style="min-height:44px" data-tab="nutri">Ouvrir ›</button></div>${renderMacroRings(nd.t, nd.g)}</div>`; }
   if (m.deload) h += `<div class="banner info">Semaine allégée : moitié des séries, mêmes charges, RIR ${esc(P.rirLight || '3-4')}.</div>`;
-  const end = P.generated ? cycleState(t, db.shifts) : null;
-  if (db.next) h += `<div class="banner info">Nouveau cycle prêt : début le ${esc(frDate(db.next.start))}.<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="next-cancel">Annuler ce nouveau cycle</button></div>`;
+  const end = (P.generated || P.manual) ? cycleState(t, db.shifts) : null;
+  if (db.next) h += `<div class="banner info"><b>${esc(db.next.name)}</b> · début le ${esc(frDate(db.next.start))}.<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="next-cancel">Annuler ce nouveau cycle</button></div>`;
   else if (end) h += `<div class="banner info">${end === 'last' ? 'Dernière semaine du programme.' : 'Programme terminé. Les séances restent allégées jusqu\'au nouveau cycle.'}<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="gen-open" data-cycle="1">Préparer un nouveau cycle</button></div>`;
   if (!m.deload && f >= 2) h += `<div class="banner ${adv.level}">Bilan de la semaine dernière : ${f} signaux. ${esc(adv.text)}</div>`;
   if (isSunday && !db.fatigue[key]) h += `<div class="banner info row" data-a="go-fatigue" style="cursor:pointer"><span>C'est dimanche : fais ton bilan de fatigue</span><span class="chev">›</span></div>`;
@@ -1534,12 +1534,19 @@ function readProfile(d, k) {
 }
 
 function viewProgramCard() {
-  const origin = P.generated ? 'créé dans l\'appli' : JSON.stringify(baseProgram()) === JSON.stringify(DEFAULT_PROGRAM) ? 'par défaut' : 'importé';
+  const origin = P.manual ? 'créé manuellement' : P.generated ? 'créé dans l\'appli' : JSON.stringify(baseProgram()) === JSON.stringify(DEFAULT_PROGRAM) ? 'par défaut' : 'importé';
   let h = `<h2>Programme</h2><div class="card"><div style="font-weight:600">${esc(P.name)}</div><div class="mut">${P.weeks} semaines · ${P.sessions.length} séances par semaine · ${P.mesos.filter(m => !m.deload).length} mésocycles · ${origin}</div>`;
   h += `<div class="row" style="margin-top:10px"><button style="flex:1" data-a="prog-export">Télécharger (modèle)</button><button style="flex:1" data-a="prog-import">Importer</button><input type="file" accept="application/json,.json" id="progFile" hidden></div>`;
   if (db.pendingEdit) h += `<div class="banner info">Modifications prévues le ${esc(frDate(db.pendingEdit.date))}. L’éditeur ouvre cette version.<button data-a="cancel-edit">Annuler les modifications prévues</button></div>`;
   if (db.profile) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="pe-open">Modifier le programme ›</button>`;
-  h += `<button style="width:100%;min-height:44px;margin-top:8px" data-a="gen-open">${db.profile ? 'Créer un programme' : 'Adapter à mon corps et ma salle'}</button>`;
+  if(db.profile) {
+    if(db.manualDraft) h+=`<div class="banner info"><b>Brouillon · ${esc(db.manualDraft.name)}</b><div class="pe-tools"><button data-a="manual-resume">Reprendre</button><button class="ghost" data-a="manual-discard">Supprimer le brouillon</button></div></div>`;
+    h+=`<details class="more"><summary>Créer un programme</summary><div class="pe-panel">
+      <button data-a="manual-new" class="primary">${db.manualDraft?'Création manuelle · reprendre le brouillon':'Création manuelle'}</button>
+      <button data-a="gen-open">Génération automatique</button>
+      <button data-a="prog-import">Importer un programme JSON</button>
+    </div></details>`;
+  } else h+='<button data-a="gen-open">Adapter à mon corps et ma salle</button>';
   if (db.profile && db.prev) h += `<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="prog-prev">Revenir au programme précédent : ${esc(db.prev.program.name)}</button>`;
   if (ui.progOk) h += `<div class="banner info" style="margin:10px 0 0">${esc(ui.progOk)}</div>`;
   if (ui.progErr.length) h += `<div class="err">Programme refusé :<ul style="margin:4px 0;padding-left:18px">${ui.progErr.slice(0, 8).map(e => `<li>${esc(e)}</li>`).join('')}</ul>${ui.progErr.length > 8 ? `et ${ui.progErr.length - 8} autre(s) erreur(s).` : ''}</div>`;
@@ -1550,6 +1557,60 @@ function viewProgramCard() {
 // ui.pe = { p : brouillon, orig : programme au départ (JSON), sid : séance ouverte, i : exercice ouvert, pick : voisin choisi pour un superset, msg, err }
 // Rien n'est enregistré avant « Enregistrer » (validateProgram) ; l'ancien programme va dans db.prev
 const peDirty = () => !!ui.pe && JSON.stringify(ui.pe.p) !== ui.pe.orig;
+// Le brouillon reste distinct du programme actif, d'une édition différée et du prochain cycle.
+const manualDays=['Dimanche','Lundi','Mardi','Mercredi','Jeudi','Vendredi','Samedi'];
+const manualRange=e=>ui.pe?.manual ? (e.big?ui.pe.p.mesos[0].bigR:e.r) : rangeFor(week(),e);
+
+function saveManualDraft(pe) {
+  if (!pe.manual || !peDirty()) return true;
+  if (!validManualDraft(pe.p)) { pe.err='Le brouillon contient un réglage invalide.';return false; }
+  const old=db.manualDraft, json=JSON.stringify(pe.p);
+  db.manualDraft=JSON.parse(json);
+  try { save();pe.orig=json;return true; }
+  catch { db.manualDraft=old;pe.err='Échec de sauvegarde. Garde cet écran ouvert et vérifie l’espace libre.';return false; }
+}
+
+function manualSettings(pe) {
+  const p=pe.manual?pe.p:null;
+  return `<button class="ghost" data-a="${p?'pe-back':'pe-close'}">‹ Retour</button>
+    <div class="mut">1 / 3 · Paramètres</div><h1>Nouveau programme</h1>
+    <div class="card">
+      <label>Nom du programme<input id="mpName" maxlength="80" placeholder="Nom du programme" value="${esc(p?.name || '')}"></label>
+      <label>Début<input type="date" id="mpStart" min="${today()}" value="${p?.start || nextMonday()}"></label>
+      <button data-a="pe-today">Commencer aujourd’hui</button>
+      <label>Durée<select id="mpWeeks">${[6,12,18,24].map(n=>`<option value="${n}" ${n===(p?.weeks || 24)?'selected':''}>${n} semaines · ${n/6} bloc(s)</option>`).join('')}</select></label>
+      ${p?'<p class="mut">Ajoute ou retire les séances à l’étape suivante.</p>':`<label>Séances par semaine<select id="mpCount">${[1,2,3,4,5,6,7].map(n=>`<option ${n===4?'selected':''}>${n}</option>`).join('')}</select></label>`}
+      <div id="mpEnd" class="mut" aria-live="polite"></div>
+      <p class="mut">5 semaines de travail puis 1 semaine allégée par bloc. La première semaine se termine le dimanche, même si tu démarres en cours de semaine.</p>
+    </div><button class="primary" data-a="pe-build">Continuer</button>`;
+}
+
+function manualEnd() {
+  const start=$('#mpStart')?.value;
+  if (!$('#mpEnd')) return;
+  $('#mpEnd').textContent=isDate(start) && start.slice(0,4)<'9999'?'Fin prévue le '+frDate(manualSummary({start,weeks:+$('#mpWeeks').value,sessions:[]}).end):'Choisis une date valide.';
+}
+
+function manualReview(p) {
+  const info=manualSummary(p,db.profile.trackedZones || []), later=p.start>today();
+  const conflict=db.pendingEdit && db.pendingEdit.date>=p.start;
+  return `<button data-a="pe-back" class="ghost">‹ Revenir aux séances</button>
+    <div class="mut">3 / 3 · Vérification</div><h1>${esc(p.name)}</h1>
+    <div class="card"><b>${esc(frDate(p.start))} → ${esc(frDate(info.end))}</b>
+      <p>${p.weeks} semaines · ${p.sessions.length} séances par semaine · ${p.sessions.length*p.weeks} créneaux théoriques</p>
+      ${p.sessions.map(s=>`<details class="more"><summary>${esc(s.name)} · ${manualDays[s.dow] || 'Jour libre'}</summary>${s.ex.map(e=>'<p>'+esc(e.n)+' · '+esc(peSum(e))+'</p>').join('')}</details>`).join('')}
+    </div>
+    ${volumePreview(p)}
+    <details class="more"><summary>Calendrier des ${p.weeks/6} blocs</summary>${p.mesos.map(m=>`<p><b>S${m.from}${m.to!==m.from?'–'+m.to:''} · ${esc(m.name)}</b><br>${esc(frDate(m.from===1?p.start:addDays(mondayOf(p.start),7*(m.from-1))))} · ${m.deload?'RIR 3': 'RIR poly. '+esc(m.rirBig)+' / isolation '+esc(m.rirIso)}</p>`).join('')}</details>
+    ${info.repeated.length?'<div class="banner mid">Plusieurs séances le même jour · '+info.repeated.map(d=>manualDays[d]).join(', ')+'</div>':''}
+    ${info.tracked.length?'<div class="banner mid">Zones surveillées · '+info.tracked.map(esc).join(', ')+'</div>':''}
+    ${db.next?'<p class="banner mid">Remplacera le cycle planifié « '+esc(db.next.name)+' ».</p>':''}
+    ${conflict?'<p class="banner mid">Les modifications différées du programme actuel seront annulées.</p>':''}
+    <p class="mut">Les séances passées sont conservées. Le programme précédent reste accessible après le démarrage.</p>
+    <button class="primary" data-a="pe-launch">${later?'Programmer le démarrage':'Activer aujourd’hui'}</button>
+    <button data-a="pe-close">Garder le brouillon et quitter</button>`;
+}
+
 function openPe() { const p = db.pendingEdit?.program || baseProgram(); ui.pe = { p: JSON.parse(JSON.stringify(p)), orig: JSON.stringify(p), sid: null, i: null, pick: null, msg: '', err: '' }; }
 
 function personalList() {
@@ -1576,6 +1637,8 @@ function peCustom() {
 
 function pePanel(pe, s) {
   const close = '<button class="ghost" data-a="pe-back">‹ Retour</button>';
+  if (pe.panel==='settings') return manualSettings(pe);
+  if (pe.panel==='manual-review') return manualReview(pe.p);
   if (pe.panel === 'custom') return close + peCustom();
   if (pe.panel === 'catalog') {
     const muscles = [...new Set(CATALOGUE.map(mainMuscle))];
@@ -1624,7 +1687,7 @@ function peResults(s, query, muscle) {
   const tags = profTags();
   const personal = personalList().filter(c=> !s.ex.some(x=>x.id===c.id) && (!muscle || mainMuscle(c)===muscle) && norm(c.n).includes(norm(query.trim()))).map(c=>'<button class="card pe-ses" data-a="pe-add" data-v="'+esc(c.id)+'">'+esc(c.n)+' · Personnel</button>').join('');
   return personal + CATALOGUE.filter(c => (!muscle || mainMuscle(c)===muscle) && norm(c.n).includes(norm(query.trim()))).map(c=>{
-    const why = s.ex.some(x=>x.id===c.id) ? 'Déjà présent' : editorStatus(c,db.profile,tags,week());
+    const why = s.ex.some(x=>x.id===c.id) ? 'Déjà présent' : editorStatus(c,db.profile,tags,ui.pe.manual?1:week());
     const warning = (db.profile.trackedZones || []).some(z=>z.tags.some(t=>exTags(c).includes(t)));
     const note = why || (warning?'Zone surveillée':c.recommendedFor?.some(t=>tags.includes(t))?'Adapté à ton profil':'Compatible');
     return '<button class="card pe-ses" data-a="pe-add" data-v="'+esc(c.id)+'" '+(why?'disabled':'')+'><span>'+esc(c.n)+'</span><span class="mut">'+esc(note)+'</span></button>';
@@ -1632,12 +1695,12 @@ function peResults(s, query, muscle) {
 }
 
 function volumePreview(draft,offset=0) {
-  const key=addDays(wk(),offset), w=progWeek(key), f=prevFatigue(key);
-  const a=draftVolume(db.program,w,f), b=draftVolume(draft,w,f);
+  const key=addDays(wk(),offset), manual=!!ui.pe?.manual, w=manual?1:progWeek(key), f=manual?0:prevFatigue(key);
+  const a=draftVolume(db.program,w,f,manual), b=draftVolume(draft,w,f,manual);
   const delta=n=>n>0?'+'+fmt(n):n<0?fmt(n):'—';
   const ids=[...new Set([...Object.keys(b.muscles),...Object.keys(a.muscles)])].sort((x,y)=>(b.muscles[y]||0)-(b.muscles[x]||0));
   return `<details class="more"><summary>Volume prévu · S${w} · ${b.total} séries</summary>
-    <p class="mut">${light(key)?'Semaine allégée. ':''}Séries de travail hors échauffement. Chaque exercice du superset compte séparément.</p>
+    <p class="mut">${!manual && light(key)?'Semaine allégée. ':''}Séries de travail hors échauffement. Chaque exercice du superset compte séparément.</p>
     ${b.sessions.map(s=>'<div class="row"><span>'+esc(s.name)+'</span><b>'+s.count+'</b></div>').join('')}
     <table style="width:100%;text-align:right;font-size:14px"><thead><tr><th style="text-align:left">Muscle</th><th>Séries</th><th>Écart</th><th>Séances</th></tr></thead><tbody>
     ${ids.map(id=>`<tr><td style="text-align:left">${esc(MUSCLES[id] || id)}</td><td>${fmt(b.muscles[id]||0)}</td><td>${delta((b.muscles[id]||0)-(a.muscles[id]||0))}</td><td>${b.frequency[id]||0}</td></tr>`).join('')}
@@ -1645,7 +1708,7 @@ function volumePreview(draft,offset=0) {
 }
 
 function peStructure(pe,s) {
-  if (!s) return volumePreview(pe.p,db.pendingEdit?7:0) + pe.p.sessions.map((x,i)=>`<div class="card"><button class="pe-ses" style="width:100%" data-a="pe-ses" data-v="${x.id}"><span>${esc(x.name)}</span><span class="mut">${x.ex.length} exercices ›</span></button>
+  if (!s) return volumePreview(pe.p,db.pendingEdit?7:0) + pe.p.sessions.map((x,i)=>`<div class="card"><button class="pe-ses" style="width:100%" data-a="pe-ses" data-v="${x.id}"><span>${esc(x.name)}</span><span class="mut">${x.dow!==undefined?manualDays[x.dow]+' · ':''}${x.ex.length?x.ex.length+' exercice(s)':'À compléter'} ›</span></button>
     <div class="pe-tools"><button data-a="pe-order" data-v="${i}" data-d="-1" aria-label="Monter ${esc(x.name)}" ${i?'':'disabled'}>↑</button>
     <button data-a="pe-order" data-v="${i}" data-d="1" aria-label="Descendre ${esc(x.name)}" ${i+1===pe.p.sessions.length?'disabled':''}>↓</button>
     <button data-a="pe-copy" data-v="${x.id}">Dupliquer</button></div></div>`).join('') +
@@ -1658,11 +1721,14 @@ function peStructure(pe,s) {
 function viewProgEdit() {
   const pe = ui.pe, p = pe.p, s = p.sessions.find(x => x.id === pe.sid), dirty = peDirty();
   if (pe.panel) return '<div class="pe-panel">'+pePanel(pe,s)+'</div><div id="peNote" class="pe-note" role="alert">'+peNote()+'</div>';
-  let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="${s ? 'pe-sessions' : 'pe-close'}" aria-label="${s ? 'Retour aux séances' : 'Fermer sans enregistrer'}" style="padding:4px 10px;font-size:22px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${s ? esc(s.name) : 'Modifier le programme'}</h1></div>`;
-  h += `<div class="mut" style="margin-bottom:10px">${dirty ? 'Changements pas encore enregistrés.' : 'Hors séance : rien ne change avant « Enregistrer ».'}</div>`;
+  let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="${s ? 'pe-sessions' : 'pe-close'}" aria-label="${s ? 'Retour aux séances' : 'Fermer sans enregistrer'}" style="padding:4px 10px;font-size:22px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${s ? esc(s.name) : pe.manual?esc(p.name):'Modifier le programme'}</h1></div>`;
+  if(pe.manual) h+=`<div class="mut">2 / 3 · ${p.sessions.filter(x=>x.ex.length).length}/${p.sessions.length} séances remplies · ${dirty?'Non enregistré':'Brouillon enregistré'}</div>
+    ${s?'':'<div class="pe-tools"><button data-a="pe-settings">'+p.weeks+' semaines · '+esc(frDate(p.start))+' · Modifier</button></div>'}`;
+  else h += `<div class="mut" style="margin-bottom:10px">${dirty ? 'Changements pas encore enregistrés.' : 'Hors séance : rien ne change avant « Enregistrer ».'}</div>`;
   h += peStructure(pe,s);
   // Messages dans une zone fixe au-dessus des boutons : visibles quel que soit l'endroit de la liste
   h += `<div id="peNote" class="pe-note" aria-live="polite">${peNote()}</div>`;
+  if(pe.manual) return h+`<div class="bottom"><button style="flex:1" data-a="pe-close">Garder le brouillon</button><button class="primary" style="flex:1" data-a="pe-save">${s?'Mes séances':'Vérifier'}</button></div>`;
   return h + `<div class="bottom"><button style="flex:1" data-a="pe-close">Annuler</button><button class="primary" style="flex:1" data-a="pe-save"${dirty ? '' : ' disabled'}>Enregistrer</button></div>`;
 }
 
@@ -1676,7 +1742,7 @@ function peExRow(p, s, e, k) {
 }
 
 const peNote = () => (ui.pe.err ? `<div class="err" role="alert">${esc(ui.pe.err)}</div>` : ui.pe.msg ? `<div class="banner info">${esc(ui.pe.msg)}</div>` : '');
-const peSum = e => { const r = fixedRange(e) ? e.r : rangeFor(week(), e); return `${e.s} × ${r[0]}-${r[1]}${e.unit === 's' ? ' s' : ''} · repos ${mmss(e.rest)}`; };
+const peSum = e => { const r = fixedRange(e) ? e.r : manualRange(e); return `${e.s} × ${r[0]}-${r[1]}${e.unit === 's' ? ' s' : ''} · repos ${mmss(e.rest)}`; };
 const peNum = (k, v, min, max, label, extra = '') => `<label class="pe-f"><span>${label}</span><input type="number" inputmode="numeric" data-pe="${k}" min="${min}" max="${max}" value="${v}"${extra}></label>`;
 
 // Fiche d'un exercice : séries, reps, repos, superset, progression commune, échauffement
@@ -1685,7 +1751,7 @@ function peExForm(p, s, e, k) {
   let h = `<div class="swapbox"><div class="cfgsec"><div class="row" style="gap:8px">${peNum('s', e.s, 1, 10, 'Séries')}${peNum('rest', e.rest, 10, 600, 'Repos (s)')}</div>`;
   if (e.extra) h += `<div class="mut">+${e.extra.s} série${e.extra.s > 1 ? 's' : ''} des semaines ${e.extra.from} à ${e.extra.to} (bloc 4), gardée${e.extra.s > 1 ? 's' : ''}.</div>`;
   if (fixedRange(e)) h += `<div class="row" style="gap:8px">${peNum('r0', e.r[0], sec ? 5 : 1, sec ? 600 : 100, sec ? 'Secondes min' : 'Reps min')}${peNum('r1', e.r[1], sec ? 5 : 1, sec ? 600 : 100, sec ? 'Secondes max' : 'Reps max')}</div>`;
-  else { const r = rangeFor(week(), e); h += `<div class="mut">Fourchette selon le mésocycle : ${r[0]}-${r[1]} en ce moment, non modifiable.</div>`; }
+  else { const r = manualRange(e); h += `<div class="mut">Fourchette selon le mésocycle : ${r[0]}-${r[1]} en ce moment, non modifiable.</div>`; }
   if (linked) h += `<div class="mut">Séries et reps aussi appliquées à ${twins.map(x => `« ${esc(x.name)} »`).join(', ')}.</div>`;
   h += `</div>` + pePair(s, k) + (twins.length ? peLink(p, e, twins) : '') + peWarm(s, e, k);
   return h + `</div>`;
@@ -1763,7 +1829,8 @@ function peInput(i) {
   pe.p = editEx(pe.p, pe.sid, pe.i, ch); pe.err = ''; pe.msg = ''; i.defaultValue = i.value;
   $('#peNote').innerHTML = '';
   $('#peSum' + pe.i).textContent = peSum(pe.p.sessions.find(x => x.id === pe.sid).ex[pe.i]);
-  $('[data-a=pe-save]').disabled = !peDirty();
+  if (pe.manual) { if(!saveManualDraft(pe)) $('#peNote').innerHTML=peNote(); }
+  else $('[data-a=pe-save]').disabled = !peDirty();
 }
 
 function peClick(a, t) {
@@ -1771,6 +1838,56 @@ function peClick(a, t) {
   const page = panel => { Object.assign(pe,{panel,err:'',msg:''}); render(); window.scrollTo(0,0); };
   const changed = () => { pe.i = pe.pick = null; page(null); };
   const fail = msg => { pe.err = msg; $('#peNote').innerHTML = peNote(); };
+  if (a==='pe-today') { $('#mpStart').value=today();manualEnd();return; }
+  if (a==='pe-settings') return page('settings');
+  if (a==='pe-build') {
+    const start=$('#mpStart').value, name=$('#mpName').value.trim(), weeks=+$('#mpWeeks').value;
+    if (!isDate(start) || start<today() || start.slice(0,4)>='9999') return fail('Choisis aujourd’hui ou une date future valide.');
+    const ids=pe.manual ? pe.p.sessions.map(x=>x.id) : Array.from({length:+$('#mpCount').value},()=> 's-'+crypto.randomUUID().slice(0,18));
+    const plan=manualProgram(name,start,weeks,ids,LIBRARY.BLOCKS);
+    if (!plan) return fail('Donne un nom au programme et vérifie les paramètres.');
+    if (pe.manual) plan.sessions=pe.p.sessions;
+    if (pe.manual && pe.p.linked) plan.linked=pe.p.linked;
+    pe.manual=true;pe.p=plan;return changed();
+  }
+  if (pe.manual && ['pe-copy','pe-create'].includes(a) && pe.p.sessions.length>=7) return fail('Sept séances au maximum dans le brouillon.');
+  if (pe.manual && a==='pe-save') {
+    if (s) {pe.sid=null;return changed();}
+    if (!saveManualDraft(pe)) return fail(pe.err);
+    const missing=manualSummary(pe.p).empty;
+    if (missing.length) return fail('Ajoute un exercice dans chaque séance vide · '+missing.join(', '));
+    if (pe.p.start<today()) return page('settings');
+    const errors=validateProgram(pe.p);
+    if(errors.length) return fail(errors[0]);
+    return page('manual-review');
+  }
+  if (pe.manual && a==='pe-close') {
+    if (!saveManualDraft(pe)) return fail(pe.err);
+    ui.pe=null;ui.progOk='Brouillon enregistré sur cet appareil.';return render();
+  }
+  if (pe.manual && a==='pe-launch') {
+    const p=pe.p;
+    if (p.start===today() && Object.entries(db.logs).some(([k,l])=>k.startsWith(wk()+'|') && l.start && !l.done) && !confirm('Une séance a été commencée cette semaine. Elle restera dans le calendrier mais tu devras revenir au programme précédent pour la terminer. Continuer ?')) return;
+    if (p.start<today()) return page('settings');
+    if (!validManualDraft(p) || validateProgram(p).length) return fail('Vérifie les séances avant de démarrer.');
+    const later=p.start>today(), cancelEdit=db.pendingEdit && db.pendingEdit.date>=p.start;
+    const message=(later?'Programmer':'Activer')+' « '+p.name+' » le '+frDate(p.start)+' ?'+
+      (db.next?' Le cycle planifié « '+db.next.name+' » sera remplacé.':'')+
+      (cancelEdit?' Les modifications différées seront annulées.':'');
+    if (!confirm(message)) return;
+    const old=db;
+    try {
+      db=JSON.parse(JSON.stringify(old));
+      delete db.manualDraft;
+      if (cancelEdit) delete db.pendingEdit;
+      if(later) { db.next=p;save(); }
+      else useProgram(p);
+    } catch {
+      db=old;applyProgram();return fail('Enregistrement impossible. Le brouillon et le programme sont conservés.');
+    }
+    ui.pe=null;ui.progErr=[];ui.progOk=later?'Démarrage prévu le '+frDate(p.start)+'.':'Programme activé.';
+    ui.tab='dash';ui.peek=false;window.scrollTo(0,0);return render();
+  }
   if (a === 'pe-back') { if (pe.panel==='copy') pe.sid=null; return page(['add','custom'].includes(pe.panel)?'catalog':null); }
   if (a === 'pe-order') {
     const i=+t.dataset.v, j=i+Number(t.dataset.d), list=pe.p.sessions;
@@ -1818,11 +1935,11 @@ function peClick(a, t) {
   if (a==='pe-insert') {
     const n=Number($('#peCount').value), c=pe.c;
     if (!isInt(n,1,10)) return fail('Choisis de 1 à 10 séries.');
-    if ((!c.id.startsWith('perso-') && editorStatus(c,db.profile,profTags(),week())) || s.ex.some(x=>x.id===c.id)) return fail('Exercice indisponible.');
+    if ((!c.id.startsWith('perso-') && editorStatus(c,db.profile,profTags(),pe.manual?1:week())) || s.ex.some(x=>x.id===c.id)) return fail('Exercice indisponible.');
     const x=c.id.startsWith('perso-') ? {...c,s:n} : toProgramEx(c,n,LIBRARY.BLOCKS,profTags()), last=lastReference(db.logs,c.id);
     x.separate=true;
     if (last && $('input[name="peRef"]:checked')?.value==='resume') {
-      const range=rangeFor(week(),x).join('-');
+      const range=manualRange(x).join('-');
       if (!canResume(last,n,range))
         return fail('Séries ou fourchette différentes. Ajuste le format ou choisis de recommencer.');
       x.resumeSid=last.sid; x.resumeUntil=last.key;
@@ -2116,7 +2233,7 @@ function useProgram(p) {
   if (db.profile && db.program) db.prev = { program: db.program, start: db.profile.start };
   db.oldEx = { ...db.oldEx, ...oldExFrom(db.logs, P, p) };
   db.program = p; db.next = null; delete db.pendingEdit;
-  if (db.profile && progStart() !== before) db.profile.start = null;
+  if (db.profile && (p.manual || progStart() !== before)) db.profile.start = null;
   save(); applyProgram(); ui.sid = null; ui.open = null; ui.chartEx = null; ui.focus = false;
 }
 
@@ -2140,12 +2257,14 @@ function showErr(id) { $('#err-' + id).textContent = ui.err[id]; }
 function curPage() { const { pages } = sessionState(); return (pages.find(p => p.some(e => e.id === ui.open)) || []).map(e => e.id); }
 
 function render() {
+  if(ui.pe?.manual) saveManualDraft(ui.pe);
   applyNext();
   if (ui.watch && !watchContext()) stopWatch();
   // Chronomètre de série oublié : arrêté (600 s au plus) dès qu'on quitte l'exercice
   if (ui.hold && (ui.tab !== 'work' || !ui.focus || ui.sid !== ui.hold.sid || !curPage().includes(ui.hold.ex))) stopHold();
   const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : ui.pe ? viewProgEdit() : { dash: viewDash, work: viewWork, nutri: viewNutri, stats: viewStats, prof: viewProf }[ui.tab]();
   $('#view').innerHTML = v;
+  if(ui.pe?.panel==='settings') manualEnd();
   if (ui.watch && !$('#watch-status')) stopWatch();
   document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.body.classList.toggle('focus', ui.blocked || !db.profile || !!ui.pe || (ui.tab === 'work' && !!ui.focus));
@@ -2176,6 +2295,22 @@ document.addEventListener('click', ev => {
   if (a === 'watch') return ui.watch ? stopWatchAndRender() : startWatch();
   if (ui.pe && a.startsWith('pe-')) return peClick(a, t);
   if (a === 'cancel-edit' && confirm('Annuler les modifications prévues ?')) { delete db.pendingEdit; ui.progOk='Modifications annulées.'; save(); return render(); }
+  if (a==='manual-discard') {
+    if(confirm('Supprimer ce brouillon ? Le programme actif reste inchangé.')) {
+      const old=db.manualDraft;delete db.manualDraft;
+      try {save();} catch {db.manualDraft=old;return alert('Suppression impossible.');}
+      ui.progOk='';render();
+    }
+    return;
+  }
+  if(a==='manual-new' || a==='manual-resume') {
+    openPe();
+    if(db.manualDraft) {
+      const orig=JSON.stringify(db.manualDraft);
+      Object.assign(ui.pe,{manual:true,p:JSON.parse(orig),orig});
+    } else ui.pe.panel='settings';
+    ui.progOk='';window.scrollTo(0,0);return render();
+  }
   if (a === 'pe-open') { openPe(); window.scrollTo(0, 0); return render(); }
   if (a === 'prof-sec') { ui.profSec = t.dataset.v; window.scrollTo(0, 0); render(); return $('#view h1').focus(); }
   if (a === 'prof-back') { ui.profSec = null; ui.profDraft = null; ui.nutri.calc = null; delete ui.err.prof; delete ui.err.calc; delete ui.err.goals; window.scrollTo(0, 0); return render(); }
@@ -2548,7 +2683,14 @@ document.addEventListener('click', ev => {
     useProgram(program); db.next = next; db.profile.start = start; save(); applyProgram();
     ui.progOk = `Programme « ${P.name} » repris · semaine ${week()}.`; ui.progErr = []; render();
   }
-  else if (a === 'next-cancel' && confirm('Annuler le nouveau cycle ? Ton programme actuel ne change pas.')) { db.next = null; save(); render(); }
+  else if (a === 'next-cancel' && db.next) {
+    const plan=db.next, draft=db.manualDraft;
+    const message=plan.manual ? (draft?'Un autre brouillon existe déjà. Annuler et supprimer le programme planifié ? Le brouillon existant sera conservé.':'Annuler le démarrage et remettre le programme en brouillon ?') : 'Annuler le nouveau cycle ? Ton programme actuel ne change pas.';
+    if(!confirm(message)) return;
+    if(!cancelManualPlan(db)) db.next=null;
+    try { save(); } catch {db.next=plan;db.manualDraft=draft;return alert('Annulation impossible. Le programme reste planifié.');}
+    ui.progOk='';render();
+  }
   // Base homme ou femme : le sexe d'abord (premier lancement)
   else if (a === 'gen-open' && !db.profile && !ui.setup.sexe) { ui.err.setup = 'Choisis Homme ou Femme avant d\'adapter le programme : la base n\'est pas la même.'; render(); }
   else if (a === 'gen-open') { delete ui.err.setup; openGen(!!t.dataset.cycle); delete ui.err.gen; showGen(); }
@@ -2561,7 +2703,7 @@ document.addEventListener('click', ev => {
     if (ui.err.gen) return showErr('gen');
     g.res = res; showGen();
   }
-  else if (a === 'gen-accept' && P.generated && db.profile && cycleState(today(), db.shifts) && ui.gen.start > today()) {
+  else if (a === 'gen-accept' && (P.generated || P.manual) && db.profile && cycleState(today(), db.shifts) && ui.gen.start > today()) {
     // Garde la semaine allégée en cours : le nouveau cycle attend sa date
     const { res, equipment, refused, morpho, start } = ui.gen;
     if (!confirm(`Commencer ce nouveau cycle le ${frDate(start)} ? Ton programme actuel continue jusque-là.`)) return;
@@ -2583,6 +2725,7 @@ document.addEventListener('click', ev => {
 
 document.addEventListener('input', ev => {
   const i = ev.target;
+  if(i.id==='mpStart' || i.id==='mpWeeks') return manualEnd();
   if (i.id==='peQuery' || i.id==='peMuscle') {
     const s = ui.pe.p.sessions.find(x=>x.id===ui.pe.sid);
     $('#peResults').innerHTML=peResults(s,$('#peQuery').value,$('#peMuscle').value);

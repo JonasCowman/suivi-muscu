@@ -143,7 +143,47 @@ function referenceAllowed(p, e, sid, source, day, log) {
   return !other?.separate;
 }
 
-function validateProgram(p) {
+// Création manuelle : seules les séances du brouillon peuvent être vides.
+function standardMesos(blocks) {
+  return blocks.flatMap((b, i) => [
+    { id: 'B' + (i + 1), name: `Bloc ${i + 1} ${b.name}`, from: 6 * i + 1, to: 6 * i + 5, phase: 'Prise de muscle', bigR: [...b.poly], rirBig: b.rirPoly, rirIso: b.rirIso },
+    { id: 'A' + (i + 1), name: 'Semaine allégée', from: 6 * i + 6, to: 6 * i + 6, deload: true, phase: 'Récupération' }]);
+}
+
+function manualProgram(name,start,weeks,ids,blocks) {
+  if (!isText(name) || name.trim().length>80 || !isDate(start) || ![6,12,18,24].includes(weeks) ||
+      !Array.isArray(ids) || !isInt(ids.length,1,7) || !ids.every(isId) || new Set(ids).size!==ids.length) return null;
+  return {format:'suivi-muscu-programme',version:1,manual:true,name:name.trim(),start,weeks,rirLight:'3',
+    mesos:standardMesos(blocks.slice(0,weeks/6)),sessions:ids.map((id,i)=>({id,name:'Séance '+(i+1),ex:[]}))};
+}
+
+function validManualDraft(p) {
+  return isObj(p) && p.manual===true && [6,12,18,24].includes(p.weeks) &&
+    Array.isArray(p.sessions) && isInt(p.sessions.length,1,7) &&
+    !validateProgram(p,true).length && !programTooLong(p).length;
+}
+
+function cancelManualPlan(db) {
+  if (!validManualDraft(db.next) || db.manualDraft) return false;
+  db.manualDraft=db.next;
+  db.next=null;
+  return true;
+}
+
+function manualSummary(p, zones=[]) {
+  const days=new Set(), repeated=new Set(), tracked=new Set();
+  for(const s of p.sessions) {
+    if(s.dow!==undefined) {
+      if(days.has(s.dow)) repeated.add(s.dow);
+      days.add(s.dow);
+    }
+    for(const e of s.ex) if(zones.some(z=>z.tags.some(t=>exTags(e).includes(t)))) tracked.add(e.n);
+  }
+  return {end:addDays(mondayOf(p.start),7*p.weeks-1),repeated:[...repeated],tracked:[...tracked],
+    empty:p.sessions.filter(s=>!s.ex.length).map(s=>s.name)};
+}
+
+function validateProgram(p, allowEmpty=false) {
   const err = [];
   if (!isObj(p)) return ['Le fichier ne contient pas de programme.'];
   const optText = (o, keys, w) => keys.forEach(k => { if (o[k] !== undefined && typeof o[k] !== 'string') err.push(`${w} : "${k}" doit être un texte.`); });
@@ -164,7 +204,7 @@ function validateProgram(p) {
       if (!isText(s.name)) err.push(`${where} : "name" manquant.`);
       optText(s, ['focus'], where);
       if (s.dow !== undefined && !isInt(s.dow, 0, 6)) err.push(`${where} : "dow" = jour de 0 (dimanche) à 6 (samedi).`);
-      if (!Array.isArray(s.ex) || !s.ex.length) return err.push(`${where} : aucun exercice.`);
+      if (!Array.isArray(s.ex) || (!allowEmpty && !s.ex.length)) return err.push(`${where} : aucun exercice.`);
       const inSession = new Set();
       s.ex.forEach((e, j) => {
         if (!isObj(e)) return err.push(`${where}, exercice ${j + 1} : contenu invalide.`);
@@ -373,14 +413,14 @@ function cycleReport(db, from, date) {
   return report;
 }
 
-function draftVolume(program, week, fatigue=0) {
+function draftVolume(program, week, fatigue=0, baseline=false) {
   const muscles={}, frequency={}, sessions=[];
   let total=0;
   for (const s of program.sessions) {
     const seen=new Set();
     let count=0;
     for (const e of s.ex) {
-      const n=setsFor(week,e,fatigue);
+      const n=baseline?e.s:setsFor(week,e,fatigue);
       count+=n;
       for (const [id,weight] of Object.entries(e.muscles)) {
         if (n*weight<=0) continue;
@@ -1005,7 +1045,7 @@ function setPair(p, sid, a, rest) {
   delete A.pairRest;
   if (rest == null) delete A.pair;
   else { A.pair = true; if (ex[a + 1] && rest !== ex[a + 1].rest) A.pairRest = rest; }
-  return validateProgram(q).length ? null : q;
+  return validateProgram(q,q.manual===true).length ? null : q;
 }
 
 // ---------- Progression commune (program.linked) ----------
@@ -1153,9 +1193,7 @@ function generateProgram({ equipment, refused = [], start, tags = [], prios = []
   // Objectifs de charge : l'exercice de base, ou celui qui le remplace ; retiré par la morphologie : plus d'objectif
   const keyLifts = [...new Set((F ? F.keyLifts : lib.UPPER_LOWER.keyLifts).map(k => (built.flatMap(s => s.ex).find(x => x.from === k) || {}).id).filter(Boolean))];
   const ids = sessions.map(x => x.id), advice = [{ t: SPACING }, ...lib.MORPHO.advice.filter(a => tags.includes(a.tag)).map(({ t, s: on }) => on ? { t, s: on.filter(x => ids.includes(x)) } : { t }).filter(a => !a.s || a.s.length)];
-  const mesos = lib.BLOCKS.flatMap((b, i) => [
-    { id: 'B' + (i + 1), name: `Bloc ${i + 1} ${b.name}`, from: 6 * i + 1, to: 6 * i + 5, phase: 'Prise de muscle', bigR: [...b.poly], rirBig: b.rirPoly, rirIso: b.rirIso },
-    { id: 'A' + (i + 1), name: 'Semaine allégée', from: 6 * i + 6, to: 6 * i + 6, deload: true, phase: 'Récupération' }]);
+  const mesos = standardMesos(lib.BLOCKS);
   return { program: { format: 'suivi-muscu-programme', version: 1, generated: true, name: lib.UPPER_LOWER.name, start, weeks: 6 * lib.BLOCKS.length, rirLight: '3', keyLifts, mesos, sessions, advice }, low, short, why };
 }
 // Espacement du tableau validé des séances Upper/Lower (Seances_Upper_Lower_valide.xlsx)
@@ -1790,7 +1828,7 @@ function migrate(d, defaultProgram, today) {
   const prev = isObj(d.prev) && !validateProgram(d.prev.program).length ? { program: undated(d.prev.program), start: isDate(d.prev.start) ? d.prev.start : null } : null;
   // Programme en attente de sa date de début
   const next = profile && d.next && !validateProgram(d.next).length ? undated(d.next) : null;
-  return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
+  return { v: 2, logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, sessionHighlights, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, sessionHighlights, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

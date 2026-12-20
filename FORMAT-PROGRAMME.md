@@ -13,6 +13,8 @@ La sauvegarde complète contient aussi les séances réalisées, leur contexte e
 
 Les exercices personnels portent un identifiant unique préfixé par `perso-`. Leurs paramètres, muscle principal et associations articulaires font partie de la séance. Ils restent proposés dans le catalogue tant qu’ils figurent dans le programme ou dans une séance archivée.
 
+Un programme créé manuellement (`manual: true`) comprend 6, 12, 18 ou 24 semaines au départ. Le brouillon local `manualDraft` est inclus dans la sauvegarde complète. Seul ce brouillon peut contenir des séances vides. L’activation et l’import d’un programme nécessitent au moins un exercice dans chaque séance.
+
 ## Importer un programme
 
 Un programme est un fichier JSON. Le plus simple : dans l'appli, onglet **Profile › Programme › Télécharger (modèle)**. Modifie ce fichier, puis importe-le avec **Importer**. Si le fichier contient une erreur, l'appli la signale et garde l'ancien programme.
