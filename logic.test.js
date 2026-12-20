@@ -432,15 +432,16 @@ const clone = o => JSON.parse(JSON.stringify(o));
     const oldJournal = decisionJournal(e.id);
     assert.equal(oldJournal.split('Reconstitué').length-1,3);
     assert(!oldJournal.includes('Objectif de départ'));
-    const first = {kg:60,reps:10,done:true,rir:5};
+    const first = {kg:60,reps:10,done:true,rir:0};
     log.ex[e.id] = [first];
     rememberStart(log,e,sid);
     const entry = log.decisions[e.id];
     assert(entry.goal.endsWith(hintFor(e,sid).text));
-    assert(entry.advice.includes('essayer'));
-    first.rir = 2; rememberStart(log,e,sid);
-    assert.equal(entry.advice,'');
+    assert(entry.goal.includes('à la dernière série'));
+    assert(entry.advice.includes('réduire la charge'));
     first.rir = 5; rememberStart(log,e,sid);
+    assert.equal(entry.advice,'','plus de conseil de hausse avant la 2e série (20/12/2026)');
+    first.rir = 0; rememberStart(log,e,sid);
     const advice = entry.advice;
     while(log.ex[e.id].length<plannedSets(wk(),e)) log.ex[e.id].push({...first});
     first.rir = 1; rememberStart(log,e,sid);
@@ -514,10 +515,12 @@ L.setProgram(DEF);
   const first = Object.freeze({ done: true, kg: 60, reps: 10, rir: 4 });
   const suggest = (change = {}, target = '2', ex = {}, blocked = false) =>
     L.firstSetAdvice(ex, [{ ...first, ...change }], target, blocked);
-  assert.deepStrictEqual(suggest(), { kg: 62.5 });
-  assert.deepStrictEqual(suggest({}, '2', { inc: 5 }), { kg: 65 });
-  assert.deepStrictEqual(suggest({rir: 5}, '2-3', { inc: 1 }), { kg: 61 });
+  // Plus de conseil de hausse (choix de l'utilisateur, 20/12/2026) : beaucoup de réserve en 1re série est normal
+  assert.strictEqual(suggest(), null);
+  assert.strictEqual(suggest({}, '2', { inc: 5 }), null);
+  assert.strictEqual(suggest({rir: 5}, '2-3', { inc: 1 }), null);
   assert.strictEqual(suggest({}, '2-3'), null);
+  assert.deepStrictEqual(suggest({rir: 0}), { reduction: true });
   assert.deepStrictEqual(suggest({rir: 0}, '2-3'), { reduction: true });
   assert.strictEqual(suggest({rir: 0}, '1-2'), null);
   for (const change of [{rir: 1}, {rir: 3}, {rir: undefined}, {stop: true}, {done: false}, {kg: 0}, {reps: 0}])
@@ -643,27 +646,33 @@ assert.strictEqual(H(R(62.5, 8, 8, 8), { past: [R(62.5, 8, 8, 8)], n: 3 }).text,
 assert.deepStrictEqual(T([R(40, 18, 18)], { range: [20, 30], need: 2 }), [18, 19], 'fourchette relevée');
 assert.strictEqual(H([], { past: [], n: 3 }).target, null);
 
-// Effort d'une séance (méthode de l'utilisateur : moyenne et minimum des écarts RIR noté - RIR visé)
-const E = (rirs, target) => L.effortOf(rirs.map(rir => ({ kg: 60, reps: 8, done: true, ...(rir === 'stop' ? { stop: true } : rir === null ? {} : { rir }) })), target);
-assert.strictEqual(E([3, 2, 1], '2'), 'up', 'cas A');
-assert.strictEqual(E([4, 3, 3], '2'), 'up', 'cas B');
-assert.strictEqual(E([4, 2, 0], '2'), 'hold', 'cas C : minimum -2');
-assert.strictEqual(E([1, 0, 0], '2'), 'hold', 'cas D');
-assert.strictEqual(E([2, 2, 1], '2'), 'soft');
-assert.strictEqual(E([2, 1], '2'), 'soft', 'moyenne -0,5 juste');
-assert.strictEqual(E([2, 1, 1], '2'), 'hold', 'moyenne -0,67');
-assert.strictEqual(E([2, 2, 2, 2, 1, 1, 1, 1, 1], '2'), 'hold', 'moyenne -0,56');
-assert.strictEqual(E([5, 5, 1], '2'), 'up', 'minimum -1 accepté');
+// Effort d'une séance (choix de l'utilisateur, 20/12/2026) : seule la dernière série compte, écart au bas du RIR visé.
+// À la cible ou au-dessus : hausse ; -1 : +1 rep seulement ; -2 ou moins : consolidation. Remplace la moyenne et le minimum du 24/11/2026.
+const E = (rirs, target) => L.effortOf(rirs.map(rir => ({ kg: 60, reps: 8, done: true, ...(rir === 'stop' ? { stop: true } : rir === '?' ? { rirUnknown: true } : rir === null ? {} : { rir }) })), target);
+assert.strictEqual(E([3, 2, 2], '2'), 'up', 'baisse normale jusqu\'à la cible');
+assert.strictEqual(E([3, 2, 1], '2'), 'soft', 'dernière série à -1');
+assert.strictEqual(E([1, 0, 0], '1'), 'soft', 'RIR 1 dès la 1re série, 0 à la dernière : +1 rep');
+assert.strictEqual(E([3, 2, 0], '2'), 'hold', 'dernière série à -2');
+assert.strictEqual(E([1, 0, 0], '2'), 'hold');
+assert.strictEqual(E([0, 0, 2], '2'), 'up', 'seule la dernière série compte');
+assert.strictEqual(E([5, 5, 5], '1-2'), 'up', 'au-dessus de la fourchette : hausse');
 assert.strictEqual(E([2, 1, 1], '1-2'), 'up', 'dans la fourchette');
 assert.strictEqual(E([2, 1, 0], '1-2'), 'soft');
-assert.strictEqual(E([0, 0, 0], '1-2'), 'hold');
 assert.strictEqual(E([0, 0, 0], '0-1'), 'up');
-assert.strictEqual(E([5, 0], '2'), 'hold', '« 5+ » compte 5, mais le minimum -2 bloque');
-assert.strictEqual(E([2, null, 1], '2'), 'soft', 'RIR partiel');
-assert.strictEqual(E([2, 'stop', 2], '2'), 'up', 'série arrêtée ignorée');
+assert.strictEqual(E([4], '2'), 'up', 'une seule série');
+assert.strictEqual(E([2, null], '2'), null, 'dernière série sans RIR : effort ignoré');
+assert.strictEqual(E([2, '?'], '2'), null, '« Je ne sais pas » en dernière série : effort ignoré');
+assert.strictEqual(E([3, 2, 'stop'], '2'), 'up', 'série interrompue ignorée : la précédente compte');
 assert.strictEqual(E([], '2'), null);
 assert.strictEqual(E([null, 'stop'], '2'), null);
 for (const t of ['échec', '', '3 ou 4', undefined]) assert.strictEqual(E([0, 0, 0], t), null, 'RIR visé illisible : ignoré');
+// Étalonnage en dernière série : la réserve observée au point d'arrêt décide
+{
+  const cal = (reps, mark) => L.pastTimes({ '2026-11-16|lundi': { ex: { x: [{ kg: 20, reps: 12, done: true, rir: 3 },
+    { kg: 20, reps, done: true, rir: 0, calibration: { mark, guess: 1 } }] } } }, { id: 'x' }, 'lundi', '2026-11-23', 9)[0].sets;
+  assert.strictEqual(L.effortOf(cal(15, 11), '1-2'), 'up', 'réserve observée de 4');
+  assert.strictEqual(L.effortOf(cal(14, 14), '1-2'), 'soft', 'réserve observée de 0');
+}
 
 // Effort et objectif
 const X = (past, efforts, o) => H(past[past.length - 1], { past, efforts, n: past[past.length - 1].length, ...o });
@@ -691,7 +700,7 @@ const slogs = { '2026-11-09|lundi': { ex: { x: R(60, 8, 8, 8) } }, '2026-11-16|l
 assert.deepStrictEqual(L.pastTimes(slogs, { id: 'x' }, 'lundi', '2026-11-23', 9).map(t => t.key), ['2026-11-09']);
 assert.strictEqual(L.pastTimes({ '2026-11-16|lundi': slogs['2026-11-16|lundi'] }, { id: 'x' }, 'lundi', '2026-11-23', 9).length, 1);
 // RIR visé de la séance jugée : semaine 1 (RIR 3) et semaine 2 (RIR 2) ne donnent pas la même classe
-assert.deepStrictEqual([1, 2].map(w => E([2, 2, 2], L.rirFor(w, ex('decline')))), ['hold', 'up']);
+assert.deepStrictEqual([1, 2].map(w => E([2, 2, 2], L.rirFor(w, ex('decline')))), ['soft', 'up']);
 
 // Séance comparée : la même la semaine d'avant ; protocole postural : celle juste avant, même semaine comprise
 const at = (start, reps, o) => ({ start, ex: { x: R(5, reps) }, ...o });

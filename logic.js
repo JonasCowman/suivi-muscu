@@ -769,9 +769,8 @@ function firstSetAdvice(ex, sets, target, blocked) {
   if (!m) return null;
   const lo = +m[1], hi = +(m[2] || m[1]);
   if (lo > hi) return null;
-  if (first.rir >= hi + 2) return { kg: +(first.kg + incFor(ex)).toFixed(2) };
-  if (first.rir === 0 && lo >= 2) return { reduction: true };
-  return null;
+  // Plus de conseil de hausse (choix de l'utilisateur, 20/12/2026) : la 1re série garde normalement plus de réserve que la dernière
+  return first.rir === 0 && lo >= 2 ? { reduction: true } : null;
 }
 
 // Objectif de reps par série (règle de l'utilisateur) : total fait à cette charge +1, réparti également, le reste sur les dernières séries.
@@ -938,17 +937,17 @@ function pastTimes(logs, e, sid, curKey, today) {
   return full.length ? full : list;
 }
 
-// Effort d'une séance, séries de travail seulement (méthode de l'utilisateur) : écarts RIR noté - RIR visé, 0 dans la fourchette visée.
-// 'up' : hausse permise, 'soft' : +1 rep seulement, 'hold' : consolidation, null : aucun RIR noté ou RIR visé illisible
+// Effort d'une séance (choix de l'utilisateur, 20/12/2026) : seule la dernière série de travail compte, les premières gardent
+// naturellement plus de réserve. Écart = RIR noté - bas du RIR visé, 0 dans la fourchette ou au-dessus.
+// 'up' (écart 0) : hausse permise, 'soft' (-1) : +1 rep seulement, 'hold' (-2 ou moins) : consolidation,
+// null : dernière série sans RIR (vide ou « Je ne sais pas ») ou RIR visé illisible
 function effortOf(sets, target) {
   const m = /^\s*(\d)(?:\s*-\s*(\d))?\s*$/.exec(target);
   if (!m) return null;
-  const lo = +m[1], hi = +(m[2] || m[1]);
-  const d = sets.filter(s => !s.stop && isRir(s.rir)).map(s => (s.rir < lo ? s.rir - lo : Math.max(0, s.rir - hi)));
-  if (!d.length) return null;
-  const sum = d.reduce((a, b) => a + b, 0);
-  if (2 * sum < -d.length || Math.min(...d) <= -2) return 'hold'; // moyenne sous -0,5, ou une série à -2
-  return sum >= 0 ? 'up' : 'soft';
+  const last = sets.filter(s => s && !s.stop).at(-1);
+  if (!last || !isRir(last.rir)) return null;
+  const d = Math.min(0, last.rir - +m[1]);
+  return d === 0 ? 'up' : d === -1 ? 'soft' : 'hold';
 }
 
 // ---------- Mode protection (règles de l'utilisateur) ----------

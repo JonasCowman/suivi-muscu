@@ -73,7 +73,7 @@ Ils doivent couvrir toutes les semaines, de 1 à `weeks`, sans trou ni chevauche
 | `deload` | `true` réduit les séries de base de moitié, arrondies au supérieur. Le RIR suit `rirLight` ou 3–4 par défaut. |
 | `adapt` | Choix facultatif du bilan, réservé à un bloc de travail. Un seul choix par bloc. |
 | `bigR` | Fourchette de reps des gros mouvements (exercices `"big": true`) |
-| `rirBig` / `rirIso` | RIR des polyarticulaires / de l'isolation (texte : `"2"` ou `"1-2"`). Comparé au RIR noté pour décider de la progression : tout autre texte s'affiche, mais le RIR est alors ignoré |
+| `rirBig` / `rirIso` | RIR des polyarticulaires / de l'isolation (texte : `"2"` ou `"1-2"`). Visé à la dernière série de l'exercice et comparé au RIR noté sur cette série pour décider de la progression : tout autre texte s'affiche, mais le RIR est alors ignoré |
 | `phase`, `kcal` | Textes affichés sur le Dashboard (facultatifs) |
 
 ### Ajustements enregistrés dans le bilan

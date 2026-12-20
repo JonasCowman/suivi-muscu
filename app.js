@@ -279,7 +279,7 @@ function rememberStart(log, e, sid) {
   const hint = hintFor(e,sid), alert = guardOf(e,sid);
   log.decisions ||= {};
   const key = wk(), w = progWeek(key), n = plannedSets(key,e);
-  const goal = `${n} × ${rangeFor(w,e).join('–')} rép. · RIR ${rirFor(w,e,prevFatigue(key))}. ${hint.text}`;
+  const goal = `${n} × ${rangeFor(w,e).join('–')} rép. · RIR ${rirFor(w,e,prevFatigue(key))} à la dernière série. ${hint.text}`;
   const entry = log.decisions[e.id] ||= { goal, session:P.sessions.find(s=>s.id===sid)?.name };
   if (alert.state !== 'ok') entry.warning = (alert.state === 'watch' ? 'Surveillance' : 'Protection')+' · '+alert.labels.join(', ');
   entry.advice = n > 1 ? adviceText(e,sets,hint) : '';
@@ -493,7 +493,7 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two, ssr }) {
   const al = guardOf(e, sid), names = esc(al.labels.join(', '));
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
-  h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))}</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
+  h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))} · dernière série</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   h += trendCard(e, s, log, w);
   if (!sec) {
@@ -524,8 +524,7 @@ function adviceText(e, sets, hint) {
   const target = rirFor(progWeek(wk()), e, prevFatigue(wk()));
   const advice = firstSetAdvice(e, sets, target, hint.blockAdvice);
   if (!advice) return '';
-  const action = advice.reduction ? 'réduire la charge de 5 à 10 %' : `essayer ${String(advice.kg).replace('.', ',')} kg`;
-  return `RIR ${rirLabel(sets[0])} pour une cible de ${target}. Tu peux ${action}.`;
+  return `RIR ${rirLabel(sets[0])} dès la 1re série, pour une cible de ${target} à la dernière. Tu peux réduire la charge de 5 à 10 %.`;
 }
 function seriesAdvice(e, sets, hint) {
   const text = adviceText(e,sets,hint);
@@ -582,7 +581,8 @@ function showRir(id,i,startTest=false) {
     const count=reps.value || (/^\d+$/.test(reps.placeholder)?reps.placeholder:'');
     let html=title('Combien de répétitions propres pouvais-tu encore faire ?')+
       (!x.done && kg.value && count ? `<div class="tag c">Ton choix valide ${esc(kg.value)} kg × ${esc(count)} reps</div>` : '')+
-      '<p class="mut">Même charge, même amplitude, sans pause. Ces sensations varient selon la personne et l’exercice.</p>';
+      '<p class="mut">Même charge, même amplitude, sans pause. Ces sensations varient selon la personne et l’exercice.</p>'+
+      '<p class="mut">'+(i===n-1?'Dernière série : RIR visé '+esc(rirFor(w,e,f))+'.':'RIR visé '+esc(rirFor(w,e,f))+' à la dernière série. Cette série peut garder plus de réserve.')+'</p>';
     choices.forEach(([label,cue],v)=>{
       const value=v===choices.length-1?v+'+':String(v);
       html+=button(value,`<b>${value}</b><span>${label}<small>${cue}</small></span>`,'rir-choice'+(rirLabel(x)===value?' selected':''));
