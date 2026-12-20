@@ -1773,7 +1773,14 @@ function profileFields(pr, k) {
   <div class="mut" style="margin-top:10px">Sexe (corps affiché et calcul de la masse grasse)</div>
   <div class="row" style="margin-top:6px"><button style="flex:1" class="${sx === 'h' ? 'on-sel' : ''}" data-a="pick-sex" data-k="${k}" data-v="h">Homme</button><button style="flex:1" class="${sx === 'f' ? 'on-sel' : ''}" data-a="pick-sex" data-k="${k}" data-v="f">Femme</button></div>
   <label class="mut" style="display:block;margin-top:10px">Date de début du programme<input type="date" data-${k}="start" value="${esc(pr.start || '')}"></label>
-  <div class="mut" style="font-size:13px">Les semaines vont du lundi au dimanche. Vide = ${esc(frDate(defaultStart(k)))}.</div>`;
+  <div class="mut" style="font-size:13px">Les semaines vont du lundi au dimanche. Vide = ${esc(frDate(defaultStart(k)))}.</div>${sinceField(pr.since, k)}`;
+}
+
+// Ancienneté, facultative : mois de début (« AAAA-MM »), phase calculée par practicePhase()
+function sinceField(v, k) {
+  const ph = practicePhase(v, today()), y = ph && Math.floor(ph.months / 12);
+  return `<label class="mut" style="display:block;margin-top:10px">Depuis quand t'entraînes-tu de façon sérieuse et régulière ? (facultatif)<input type="month" data-${k}="since" value="${esc(v || '')}" min="1950-01" max="${today().slice(0, 7)}" placeholder="2022-09" aria-describedby="sinceHelp" style="min-height:44px"></label>
+  <div class="mut" id="sinceHelp" style="font-size:13px">${ph ? `Phase : ${ph.label.toLowerCase()} · ${y ? y + (y > 1 ? ' ans' : ' an') : 'moins d’un an'}` : 'Mois et année. Sert aux conseils adaptés à ton ancienneté.'}</div>`;
 }
 
 // Zones suivies au check-in (Profile). Enregistrées aussitôt, sans passer par le brouillon du profil
@@ -1796,7 +1803,9 @@ function readProfile(d, k) {
   if (!d.sexe) return { error: 'Choisis Homme ou Femme.' };
   if (!normName(d.prenom)) return { error: 'Indique ton prénom.' };
   if (!(taille >= 120 && taille <= 230)) return { error: 'Indique ta taille en cm (entre 120 et 230).' };
-  return { prenom: String(d.prenom || '').trim().slice(0, 40), sexe: d.sexe, taille, start: start || (k === 's' ? defaultStart('s') : null) };
+  const since = String(d.since || '').trim();
+  if (since && !isSince(since, today())) return { error: 'Indique le mois de début sous la forme AAAA-MM, sans date future (ex. 2022-09).' };
+  return { prenom: String(d.prenom || '').trim().slice(0, 40), sexe: d.sexe, taille, start: start || (k === 's' ? defaultStart('s') : null), since: since || undefined };
 }
 
 function openCycles(target) {
@@ -2530,7 +2539,7 @@ function viewSetup() {
     ${err}<button class="ghost" style="width:100%;margin-top:28px" data-a="import-btn">J'ai déjà une sauvegarde</button><input type="file" accept="application/json" id="importFile" hidden>
     ${ui.err.imp ? `<div class="err">${esc(ui.err.imp)}</div>` : ''}`;
   else if (n === 2) h += `<h1 tabindex="-1">Comment t'appelles-tu ?</h1><label class="mut" style="display:block">Prénom<input type="text" data-s="prenom" value="${esc(s.prenom || '')}" maxlength="40" autocomplete="given-name" style="${field}"></label>${err}${next}`;
-  else if (n === 3) h += `<h1 tabindex="-1">Ta taille et ton poids</h1><div class="grid2"><label class="mut">Taille (cm)<input type="number" inputmode="numeric" data-s="taille" value="${esc(s.taille || '')}" placeholder="175"></label><label class="mut">Poids (kg), facultatif<input type="number" inputmode="decimal" step="0.1" data-s="poids" value="${esc(s.poids || '')}" placeholder="70"></label></div><div class="mut" style="margin-top:8px">Le poids devient ta première mensuration.</div>${err}${next}`;
+  else if (n === 3) h += `<h1 tabindex="-1">Ta taille et ton poids</h1><div class="grid2"><label class="mut">Taille (cm)<input type="number" inputmode="numeric" data-s="taille" value="${esc(s.taille || '')}" placeholder="175"></label><label class="mut">Poids (kg), facultatif<input type="number" inputmode="decimal" step="0.1" data-s="poids" value="${esc(s.poids || '')}" placeholder="70"></label></div><div class="mut" style="margin-top:8px">Le poids devient ta première mensuration.</div>${sinceField(s.since, 's')}${err}${next}`;
   else if (n === 4) h += `<h1 tabindex="-1">Quand veux-tu commencer ?</h1><label class="mut" style="display:block">Date de début du programme<input type="date" data-s="start" value="${esc(s.start || '')}" style="min-height:44px"></label><div class="mut" style="font-size:13px;margin-top:6px">Les semaines vont du lundi au dimanche.</div>${err}${next}`;
   else h += `<h1 tabindex="-1">Quel programme ?</h1>${viewProgramCard()}${err}<div class="bottom"><button class="primary" style="flex:1" data-a="setup-save">Commencer</button></div>`;
   return h + '</div>';

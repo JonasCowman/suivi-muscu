@@ -1146,6 +1146,18 @@ assert.deepStrictEqual(L.validateProgram(pecs.program), []);
 for (const extra of [{ from: 19, to: 23 }, { from: 20, to: 19, s: 1 }, { from: 19, to: 23, s: 9 }, 1]) assert.strictEqual(L.validateProgram({ ...pecs.program, keyLifts: [], sessions: [{ ...pecs.program.sessions[0], ex: [{ ...fly, extra }] }] }).length, 1, JSON.stringify(extra));
 // Choix gardés dans le profil, dans l'ordre
 assert.deepStrictEqual(L.migrate({ v: 2, logs: {}, profile: { ...prof, morpho: { prio: ['quadriceps', 'pecs'] } }, program: mini }, DEF).profile.morpho, { prio: ['quadriceps', 'pecs'] });
+// Ancienneté (jalon 2, tranches choisies par l'utilisateur le 20/12/2026) : débutant < 2 ans, intermédiaire < 5, avancé < 15, expert
+{
+  const P = s => L.practicePhase(s, '2026-12-20');
+  assert.deepStrictEqual(P('2025-01'), { months: 23, key: 'debutant', label: 'Débutant' });
+  assert.deepStrictEqual([P('2024-12'), P('2022-01'), P('2021-12'), P('2012-01'), P('2011-12'), P('1950-01')].map(p => [p.months, p.key]),
+    [[24, 'intermediaire'], [59, 'intermediaire'], [60, 'avance'], [179, 'avance'], [180, 'expert'], [923, 'expert']]);
+  assert.strictEqual(P('2026-12').key, 'debutant', 'mois en cours accepté');
+  for (const bad of ['2027-01', '2026-13', '2026-00', '1949-12', '2026-1', '', undefined, 2024]) assert.strictEqual(P(bad), null, String(bad));
+  const keep = s => L.migrate({ v: 2, logs: {}, profile: { ...prof, since: s }, program: mini }, DEF, '2026-12-20').profile;
+  assert.strictEqual(keep('2022-09').since, '2022-09', 'ancienneté gardée par migrate()');
+  for (const bad of ['2027-01', 'demain', 42]) { const p = keep(bad); assert.ok(!('since' in p) && p.prenom === 'X', 'valeur fausse retirée, profil gardé'); }
+}
 // Explication seulement si la règle change quelque chose : leg curl déjà en tête par « ischios en retard »
 assert.deepStrictEqual(mo(['ischios_retard', 'ant_genou']).why.map(w => w.txt), [M.rules[8].txt]);
 
