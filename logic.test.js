@@ -5,6 +5,73 @@ const DEF = require('./programme-defaut.js');
 const clone = o => JSON.parse(JSON.stringify(o));
 
 {
+  const p=clone(DEF), date='2026-02-16', start='2026-02-23';
+  p.start='2026-01-05';
+  const e=p.sessions[0].ex.find(x=>x.big);
+  p.sessions=[{id:'a',name:'A',ex:[e]}];
+  delete p.linked; delete p.advice; delete p.keyLifts;
+  L.setProgram(p);
+  const db={logs:{},fatigue:{[date]:{count:0}},program:p,v:2};
+  for(let i=0;i<7;i++) {
+    const light=i===6;
+    db.logs[L.addDays(p.start,i*7)+'|a']={done:true,light,ex:{[e.id]:
+      Array.from({length:light?2:3},()=>({done:true,reps:9,kg:40,rir:2}))}};
+  }
+  const options=()=>L.blockOptions(db,L.cycleReport(db,1,date),date);
+  const m=p.mesos[2];
+  assert.match(L.fatigueAdvice(2,7).text,/allégée prévue/);
+  db.fatigue[date]={count:1,pain:4};
+  assert.deepStrictEqual(options().choices,[{kind:'ease'}]);
+  db.fatigue[date]={count:0};
+  assert.deepStrictEqual(options().choices,[{kind:'volume',id:e.id}]);
+  const last=db.logs['2026-02-09|a'].ex[e.id][0];
+  delete last.rir;
+  assert.deepStrictEqual(options().choices,[]);
+  last.rir=2;
+  last.reps=10;
+  assert.deepStrictEqual(options().choices,[{kind:'force'}]);
+  m.adapt=options().choices[0];
+  assert.deepStrictEqual(L.rangeFor(8,e),[4,6]);
+  assert.deepStrictEqual(L.rangeFor(9,e),m.bigR);
+  assert.deepStrictEqual(L.rangeFor(8,{...e,noFail:true}),m.bigR);
+  delete m.adapt;
+  last.reps=9;
+  m.adapt=options().choices[0];
+  assert.deepStrictEqual(L.validateProgram(p),[]);
+  assert.deepStrictEqual(L.migrate(clone(db),DEF,date).program.mesos[2].adapt,m.adapt);
+  assert.strictEqual(L.setsFor(8,e),4);
+  assert.strictEqual(L.setsFor(8,e,2),3);
+  assert.strictEqual(L.setsFor(8,e,3),2);
+  assert.strictEqual(L.setsFor(13,e),2);
+  assert.strictEqual(L.setsFor(13,{...e,s:4}),2);
+  assert.strictEqual(L.setsFor(14,e),3);
+  assert.strictEqual(L.plannedWeekly(8).pecs,4);
+  delete m.adapt;
+  db.fatigue[date].count=2;
+  assert.deepStrictEqual(options().choices,[{kind:'ease'}]);
+  m.adapt=options().choices[0];
+  assert.strictEqual(L.setsFor(8,e),2);
+  assert.strictEqual(L.setsFor(9,e),3);
+  assert.strictEqual(L.rirFor(8,{iso:true}),'2');
+  delete m.adapt;
+  db.logs[start+'|a']={ex:{}};
+  assert.ok(options());
+  db.logs[start+'|a'].checkin={epaules:1};
+  assert.strictEqual(options(),null);
+  db.logs[start+'|a']={start:1,ex:{}};
+  assert.strictEqual(options(),null);
+  delete db.logs[start+'|a'];
+  delete db.logs[date+'|a'];
+  db.fatigue['2026-02-02']={count:3};
+  db.fatigue['2026-02-09']={count:0};
+  db.logs['2026-02-09|a'].light=true;
+  assert.deepStrictEqual(L.earlyRestart(db,'2026-02-09'),{start:date,original:start,from:8});
+  db.fatigue['2026-02-09'].count=2;
+  assert.strictEqual(L.earlyRestart(db,'2026-02-09'),null);
+  L.setProgram(DEF);
+}
+
+{
   const v={name:'Test',muscle:'dos',sets:2,min:8,max:10,rest:60,step:2,kind:'poly',joints:[],patterns:[]};
   const e=L.personalExercise('perso-test',v);
   assert.strictEqual(e.inc,2);
@@ -433,6 +500,12 @@ assert.strictEqual(L.rirFor(7, ex('pecfly')), '3-4');
 assert.strictEqual(L.rirFor(3, ex('legext')), '2-3');
 
 assert.strictEqual(L.countSignals({ perf: true, motiv: true, pain: 5 }), 3);
+assert.match(L.fatigueAdvice(2).text,/au moins 2/);
+for (const rir of ['1','2','3']) {
+  L.setProgram({...DEF,rirWeeks:{1:rir}});
+  assert.strictEqual(L.rirFor(1,{big:true},2),rir==='1'?'2':rir);
+}
+L.setProgram(DEF);
 assert.strictEqual(L.fatigueAdvice(2).level, 'mid');
 assert.strictEqual(L.fatigueAdvice(1).level, 'ok');
 
@@ -725,7 +798,7 @@ const c = [[0, { sets: R(62.5, 8, 8, 8) }], [1, { sets: R(62.5, 8, 8, 9) }]];
 assert.deepStrictEqual(advise(c), [62.5, '8-8-9', 'Objectif 8-8-9 à 62,5 kg, charge maintenue.']);
 c.push([1, { sets: R(62.5, 8, 8, 9) }]);
 assert.deepStrictEqual(advise(c), [57.5, '8-8-9', 'Objectif 8-8-9 à 57,5 kg, sans hausse.']);
-assert.deepStrictEqual(advise(c, { light: true }), [57.5, null, 'Semaine allégée : charge réduite (57,5 kg), sans forcer.']);
+assert.deepStrictEqual(advise(c, { light: true }), [57.5, null, 'Semaine allégée · repère 57,5 kg. Ajuste la charge au RIR cible.']);
 c.push([N, { sets: R(57.5, 8, 8, 9) }]);
 assert.strictEqual(advise(c)[0], 57.5, 'une seule baisse, sur la charge d\'avant');
 c.push([0, { sets: R(57.5, 12, 12, 12) }]);

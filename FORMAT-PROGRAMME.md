@@ -62,10 +62,19 @@ Ils doivent couvrir toutes les semaines, de 1 à `weeks`, sans trou ni chevauche
 | Champ | Rôle |
 |---|---|
 | `from`, `to` | Première et dernière semaine |
-| `deload` | `true` = semaine allégée : moitié des séries, RIR 3-4 |
+| `deload` | `true` réduit les séries de base de moitié, arrondies au supérieur. Le RIR suit `rirLight` ou 3–4 par défaut. |
+| `adapt` | Choix facultatif du bilan, réservé à un bloc de travail. Un seul choix par bloc. |
 | `bigR` | Fourchette de reps des gros mouvements (exercices `"big": true`) |
 | `rirBig` / `rirIso` | RIR des polyarticulaires / de l'isolation (texte : `"2"` ou `"1-2"`). Comparé au RIR noté pour décider de la progression : tout autre texte s'affiche, mais le RIR est alors ignoré |
 | `phase`, `kcal` | Textes affichés sur le Dashboard (facultatifs) |
+
+### Ajustements enregistrés dans le bilan
+
+1. `{"kind":"ease"}` réduit le volume la première semaine et impose au moins 2 RIR hors allègement.
+2. `{"kind":"volume","id":"dc"}` ajoute une série à cet exercice pendant les semaines de travail avec moins de deux signaux. Le bilan ne propose que les exercices présents une seule fois, sans supplément déjà programmé.
+3. `{"kind":"force"}` alterne les semaines de 4–6 répétitions et de `bigR` sur les mouvements principaux hors `noFail`. Les semaines lourdes gardent au moins 2 RIR.
+
+Le regroupement de deux semaines allégées est une modification du calendrier. Après confirmation, le bloc suivant commence une semaine plus tôt et conserve sa date de fin.
 
 ## Séances (`sessions`)
 

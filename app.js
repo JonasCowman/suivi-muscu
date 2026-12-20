@@ -71,7 +71,13 @@ const guardOf = (e, sid, key = wk()) => guard(db.logs, db.profile.trackedZones |
 
 // Objectif de l'exercice pour la semaine key (par défaut la semaine en cours ; semaine prochaine dans l'aperçu)
 function hintFor(e, sid, key = wk()) {
-  const all = pastTimes(db.logs, e, sid, key, Date.now());
+  const all = pastTimes(db.logs, e, sid, key, Date.now()).filter(t=>{
+    if (!e.big || e.noFail) return true;
+    const now=progWeek(key), then=progWeek(t.key);
+    if (![now,then].some(w=>mesoOf(w).adapt?.kind==='force')) return true;
+    const range=db.logs[t.k].trendMeta?.[e.id]?.range || rangeFor(then,e).join('-');
+    return range===rangeFor(now,e).join('-');
+  });
   const { past, efforts, guard: alert } = applyGuard(all, all.map(t => effortOf(t.sets, rirFor(progWeek(t.key), e, prevFatigue(t.key)))), guardOf(e, sid, key));
   const last = past[past.length - 1];
   const hint = progressionHint(last && last.sets, { range: rangeFor(progWeek(key), e), need: last ? setsFor(progWeek(last.key), e, prevFatigue(last.key)) : e.s, inc: incFor(e), light: light(key), past: past.map(t => t.sets), efforts, guard: alert, n: plannedSets(key, e), unit: e.unit });
@@ -83,7 +89,13 @@ function hintFor(e, sid, key = wk()) {
       hint.text='Dernière charge : '+fmt(kg)+' kg. Nouveau format, objectif après une séance complète.';
     }
   }
-  hint.blockAdvice = light(key) || alert.state !== 'ok' || alert.exit;
+  const m=mesoOf(progWeek(key)), ease=m.adapt?.kind==='ease' && m.from===progWeek(key);
+  if (ease && !light(key) && alert.state==='ok' && !alert.exit && !e.unit) {
+    hint.kg=last?.sets[0]?.kg ?? null;
+    hint.target=null;
+    hint.text='Reprise progressive. Ajuste la charge au RIR cible, sans hausse.';
+  }
+  hint.blockAdvice = ease || light(key) || alert.state !== 'ok' || alert.exit;
   const choice=db.logs[key+'|'+sid]?.plateau?.[e.id];
   if (choice?.action==='ease' && !hint.blockAdvice) {
     hint.kg=choice.target;
@@ -116,8 +128,8 @@ function viewNextWeek() {
   if (cycleState(from, db.shifts) === 'over') return `${back}<h1>Semaine prochaine</h1><div class="banner info">Le programme sera terminé. ${P.generated ? 'Prépare un nouveau cycle depuis l\'Accueil.' : ''}</div>`;
   const w = progWeek(from), m = mesoOf(w), f = prevFatigue(from);
   let h = `${back}<h1>Semaine ${w} · ${esc(m.name)}</h1><div class="mut" style="margin-bottom:12px">Du ${esc(frDate(from))} au ${esc(frDate(addDays(from, 6)))}. Aperçu : rien ne s'enregistre ici.</div>`;
-  if (m.deload) h += `<div class="banner info">Semaine allégée : moitié des séries, mêmes charges, RIR ${esc(P.rirLight || '3-4')}.</div>`;
-  else if (f >= 3) h += `<div class="banner high">Semaine allégée anticipée (bilan fatigue : ${f} signaux) : moitié des séries, mêmes charges.</div>`;
+  if (m.deload) h += `<div class="banner info">Semaine allégée : suis les séries indiquées et ajuste la charge au RIR cible de ${esc(P.rirLight || '3-4')}.</div>`;
+  else if (f >= 3) h += `<div class="banner high">Semaine allégée anticipée (bilan fatigue : ${f} signaux) : suis les séries indiquées et ajuste la charge au RIR cible.</div>`;
   else if (f === 2) h += `<div class="banner mid">Bilan fatigue : 2 signaux. Séries bonus retirées, RIR 2 au moins.</div>`;
   else if (!db.fatigue[wk()] && key > mondayOf(P.start)) h += `<div class="banner info">Bilan de fatigue pas encore fait : la semaine peut encore devenir allégée.</div>`;
   // Charges : connues seulement quand la même séance de cette semaine est faite (choix de l'utilisateur)
@@ -141,8 +153,14 @@ function viewDash() {
   if (notStarted) h += `<div class="banner info">Le programme démarre le ${esc(frDate(P.start))}.</div>`;
   h += `<div class="mut" style="margin-bottom:14px">Semaine ${w} sur ${P.weeks}${shiftCount() ? ` · calendrier décalé de ${shiftCount()} sem.` : ''}</div>`;
   h+='<button class="cal-shortcut" data-a="cal-open">Calendrier des séances <span>›</span></button>';
+  if (!notStarted) {
+    const transition=cycleBlocks().find(b=>b.to<P.weeks && w>=b.to-1 && w<=b.to+1);
+    if (m.adapt && (m.adapt.kind!=='ease' || w===m.from) && !light(key)) h+='<div class="banner info">'+esc(adaptLabel(m.adapt,m))+'</div>';
+    if (transition && !db.next && !db.pendingEdit)
+      h+='<button class="cal-shortcut" data-a="adapt-open" data-from="'+transition.from+'">Bilan et adaptation du prochain bloc <span>›</span></button>';
+  }
   { const nd = nutriDay(t); h += `<div class="card"><div class="row"><h2 style="margin:0">Nutrition du jour${nd.goal && nd.base.kcal ? ` · ${nd.day.light ? 'semaine allégée' : nd.day.training ? 'jour ON' : 'jour OFF'}` : ''}</h2><button class="ghost" style="min-height:44px" data-tab="nutri">Ouvrir ›</button></div>${renderMacroRings(nd.t, nd.g)}</div>`; }
-  if (m.deload) h += `<div class="banner info">Semaine allégée : moitié des séries, mêmes charges, RIR ${esc(P.rirLight || '3-4')}.</div>`;
+  if (m.deload) h += `<div class="banner info">Semaine allégée : suis les séries indiquées et ajuste la charge au RIR cible de ${esc(P.rirLight || '3-4')}.</div>`;
   const end = (P.generated || P.manual) ? cycleState(t, db.shifts) : null;
   if (db.next) h += `<div class="banner info"><b>${esc(db.next.name)}</b> · début le ${esc(frDate(db.next.start))}.<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="next-cancel">Annuler ce nouveau cycle</button></div>`;
   else if (end) h += `<div class="banner info">${end === 'last' ? 'Dernière semaine du programme.' : 'Programme terminé. Les séances restent allégées jusqu\'au nouveau cycle.'}<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="gen-open" data-cycle="1">Préparer un nouveau cycle</button></div>`;
@@ -232,6 +250,8 @@ function trendFor(e, sid, key = wk(), logs = db.logs) {
     }
     const meta = log.trendMeta?.[e.id];
     const range = rangeFor(w,item), n = plannedSets(day,item);
+    if (e.big && !e.noFail && [w,progWeek(key)].some(i=>mesoOf(i).adapt?.kind==='force') &&
+        (meta?.range || range.join('-'))!==rangeFor(progWeek(key),e).join('-')) continue;
     const savedRange = typeof meta?.range === 'string' ? meta.range.split('-').map(Number) : null;
     const row = trendRow(log.ex[e.id], Number.isInteger(meta?.n) ? meta.n : n,
       savedRange?.length === 2 && savedRange.every(Number.isFinite) ? savedRange : range,
@@ -382,7 +402,7 @@ function viewWork() {
   const odd = log.done ? oddOf(w, log, exs) : [];
   if (odd.length) h += `<div class="banner mid" role="status">Faute de frappe ? ${odd.map(x => `${esc(x.e.n)}, série ${x.i + 1} : ${x.reps}${x.e.unit === 's' ? ' s' : x.reps > 1 ? ' reps' : ' rep'}`).join(' · ')}. Touche l'exercice pour corriger.</div>`;
   if (!exs.length) h += `<div class="banner info">Aucun exercice prévu sur cette séance cette semaine.</div>`;
-  if (f === 2 && !mesoOf(w).deload) h += `<div class="banner mid">Séries bonus retirées et RIR 2 cette semaine (bilan fatigue : 2 signaux).</div>`;
+  if (f === 2 && !mesoOf(w).deload) h += `<div class="banner mid">Séries bonus retirées et RIR 2 minimum cette semaine (bilan fatigue : 2 signaux).</div>`;
   if (f >= 3 && !mesoOf(w).deload) h += `<div class="banner high">Semaine allégée anticipée, RIR ${esc(P.rirLight || '3-4')} (bilan fatigue : ${f} signaux).</div>`;
   if (!log.done) h += `<button class="primary" style="width:100%;margin-bottom:12px" data-a="start">${log.start ? 'Reprendre la séance' : 'Démarrer la séance'}</button>`;
   const line = (e, cls, tag) => {
@@ -1352,18 +1372,22 @@ function editHistory(k,id,calendar=false) {
 // Séries faites par muscle sur la période (en semaines), comparées au volume prévu par le programme
 function muscleStats(period) {
   const cur = wk(), n = periodWeeks(period, db.logs, cur), from = addDays(cur, -7 * (n - 1));
-  const sets = {};
+  const sets = {}, direct = {};
   for (const [k, log] of Object.entries(db.logs)) {
     const key = k.split('|')[0];
     if (key < from || key > cur) continue;
     for (const [exId, arr] of Object.entries(log.ex)) {
       const done = doneSets(arr).length;
-      for (const [m, f] of Object.entries(exMuscles(exId, db.oldEx))) sets[m] = (sets[m] || 0) + done * f;
+      const muscles=log.recorded?.ex.find(e=>e.id===exId)?.muscles || exMuscles(exId, db.oldEx);
+      for (const [m,f] of Object.entries(muscles)) {
+        sets[m]=(sets[m] || 0)+done*f;
+        if (f===1) direct[m]=(direct[m] || 0)+done;
+      }
     }
   }
-  const plan = plannedWeekly(), fills = {};
+  const plan = plannedWeekly(week(),prevFatigue(cur)), fills = {};
   for (const m in MUSCLES) fills[m] = plan[m] ? (sets[m] || 0) / n / plan[m] : 0;
-  return { sets, n, plan, fills };
+  return { sets, direct, n, plan, fills };
 }
 
 function viewMuscleMap() {
@@ -1372,11 +1396,13 @@ function viewMuscleMap() {
   const met=targets.filter(m=>st.fills[m]>=1).length;
   let h = `<h2>Volume par muscle</h2><div class="chips">${[[4, 'Dernier mois'], [13, '3 derniers mois'], ['all', 'Saison']].map(([v, l]) => `<button class="${v === p ? 'on' : ''}" data-a="period" data-p="${v}">${l}</button>`).join('')}</div>`;
   h += `<div class="card"><b>${targets.length ? 'Volume atteint pour '+met+' groupes musculaires sur '+targets.length : 'Aucun volume prévu'}</b>
-    <p class="mut">Moyenne sur ${st.n} semaine${st.n>1?'s':''}, semaine en cours comprise. La carte montre les séries réalisées, pas la prise de muscle.</p><div style="display:flex;justify-content:space-around">${bodySvg(sex(), 'front', st.fills, sel, 140)}${bodySvg(sex(), 'back', st.fills, sel, 140)}</div>`;
+    <p class="mut">Moyenne sur ${st.n} semaine${st.n>1?'s':''}, semaine en cours comprise, comparée au programme de cette semaine. La carte montre les séries réalisées, pas la prise de muscle.</p><div style="display:flex;justify-content:space-around">${bodySvg(sex(), 'front', st.fills, sel, 140)}${bodySvg(sex(), 'back', st.fills, sel, 140)}</div>`;
   h += `<div class="mut" style="display:flex;justify-content:space-around;margin-top:4px"><span>Face</span><span>Dos</span></div>`;
   if (sel) {
     const per = (st.sets[sel] || 0) / st.n;
     h += `<div class="banner info" style="margin:10px 0 0"><b style="font-size:18px">${esc(MUSCLES[sel])}</b><br>${fmt(st.sets[sel] || 0)} séries sur ${st.n} semaine${st.n > 1 ? 's' : ''} · ${fmt(per)} par semaine (${st.plan[sel] ? `prévu ${fmt(st.plan[sel])}` : 'non prévu'})</div>`;
+    const direct=st.direct[sel] || 0;
+    h+='<p>Sur la période · '+fmt(direct)+' séries directes et '+fmt((st.sets[sel] || 0)-direct)+' séries indirectes pondérées.</p>';
   } else h += `<div class="mut" style="text-align:center;margin-top:6px">Touche un muscle pour le détail. Une barre pleine indique que le volume prévu est atteint.</div>`;
   h += `</div><details class="more" ${sel?'open':''}><summary>Séries réalisées / prévues par semaine</summary>`;
   for (const m of Object.keys(MUSCLES).filter(m => st.plan[m] || st.sets[m]).sort((a, b) => (st.plan[b] || 0) - (st.plan[a] || 0))) {
@@ -1392,6 +1418,56 @@ function viewRecommendations(report) {
   return '<h2>'+title+'</h2><p class="mut">Selon les données de ce bloc. Aucune charge ni séance modifiée.</p>'+
     report.recommendations.map((a,i)=>`<details class="more" ${i===0?'open':''}><summary>${esc(a.title)}${a.items.length?' · '+a.items.length:''}</summary>
     <p>${esc(a.text)}</p>${a.items.map(x=>`<button style="width:100%;margin-bottom:6px;min-height:44px" data-a="report-ex" data-ex="${esc(x.id)}">${esc(x.name)} · ${esc(x.session)} ›</button>`).join('')}</details>`).join('');
+}
+
+function adaptLabel(choice,m) {
+  if (choice.kind==='ease') return 'Reprise S'+m.from+' · une série en moins par exercice (minimum une), sans bonus ni hausse de charge, RIR 2 minimum hors semaine allégée.';
+  if (choice.kind==='force') return 'Force · alterne 4–6 et '+m.bigR.join('–')+' répétitions chaque semaine sur les mouvements principaux, sauf ceux à réserve imposée.';
+  const e=P.sessions.flatMap(s=>s.ex).find(x=>x.id===choice.id);
+  return 'Hypertrophie · '+(MUSCLES[e && mainMuscle(e)] || 'muscle prioritaire')+' · '+(e?.n || choice.id)+' · +1 série par semaine de travail si moins de deux signaux.';
+}
+
+function viewAdaptation(r) {
+  const plan=blockOptions(db,r,today());
+  if (!plan) return '';
+  const m=mesoOf(plan.from);
+  let h='<div class="card"><h2>'+esc(m.name)+' · S'+m.from+'–'+m.to+'</h2><p>Début le '+esc(frDate(plan.start))+'</p>';
+  if (plan.applied) return h+'<p>Choix enregistré · '+esc(adaptLabel(plan.applied,m))+'</p><button class="ghost" data-a="adapt-reset">Rétablir le bloc initial</button></div>';
+  const early=earlyRestart(db,today());
+  if (early && early.from===plan.from) h+='<p>La semaine actuelle est déjà allégée. Reprendre le '+esc(frDate(early.start))+' au lieu du '+esc(frDate(early.original))+' prolonge le prochain bloc d’une semaine. Les dates suivantes restent fixes.</p><button class="ghost" data-a="adapt-early">Regrouper les deux semaines allégées</button>';
+  h+='<p>'+esc(plan.reason)+'</p>';
+  if (plan.choices.some(c=>c.kind==='volume')) h+='<p>Plateau sur trois séances. Vérifie le repos et les paliers de charge avant d’ajouter une série au muscle prioritaire.</p>';
+  return h+plan.choices.map((c,i)=>'<button class="ghost" style="width:100%;margin-top:8px;white-space:normal;min-height:44px" data-a="adapt-choose" data-index="'+i+'">'+esc(adaptLabel(c,m))+'</button>').join('')+'</div>';
+}
+
+function changeBlock(action,t) {
+  const r=cycleReport(db,ui.blockFrom,today()), plan=blockOptions(db,r,today());
+  if (!plan) return render();
+  const p=structuredClone(baseProgram()), m=p.mesos.find(x=>x.from===plan.from);
+  let question;
+  if (action==='adapt-early') {
+    const early=earlyRestart(db,today());
+    if (!early || early.from!==m.from) return render();
+    question='Commencer '+m.name+' le '+frDate(early.start)+' au lieu du '+frDate(early.original)+' ? La semaine allégée prévue sera remplacée par une semaine de travail.';
+    p.mesos=p.mesos.filter(x=>x.from!==m.from-1);
+    m.from--;
+  } else if (action==='adapt-reset' && plan.applied) {
+    delete m.adapt;
+    question='Rétablir les objectifs initiaux pour '+m.name+' ?';
+  } else {
+    const choice=plan.choices[Number(t.dataset.index)];
+    if (!choice) return render();
+    m.adapt=choice;
+    question='Appliquer à partir du '+frDate(plan.start)+' ?\n'+adaptLabel(choice,m);
+  }
+  const errors=validateProgram(p,true);
+  if (errors.length) return alert(errors.join('\n'));
+  if (!confirm(question)) return;
+  const previous=db.program;
+  db.program=p;
+  try { save(); } catch { db.program=previous; return alert('Enregistrement impossible. Programme conservé.'); }
+  applyProgram();
+  render();
 }
 
 function viewCycleReport() {
@@ -1419,6 +1495,7 @@ function viewCycleReport() {
     ${metric('Bilans articulaires',r.checks)}${r.checks?metric('Gênes · douleurs',r.orange+' · '+r.red):''}
     ${r.fatigue.length?'<p>Signaux de fatigue · '+r.fatigue.map(x=>'S'+x.week+' ('+x.count+')').join(' · ')+'</p>':''}
     </details></div>
+    ${viewAdaptation(r)}
     ${viewRecommendations(r)}
     ${items?'<h2>Évolution par séance</h2><p class="mut">Le 1RM estime la charge que tu pourrais soulever une fois. La flèche compare la première et la dernière performance complète du bloc. Le volume inclut les semaines allégées. Elles sont exclues des tendances et du 1RM estimé.</p>'+items:'<p>Aucune performance en répétitions à comparer.</p>'}
     <button class="primary" data-a="report-export">Exporter le bilan JSON</button>`;
@@ -1482,7 +1559,7 @@ function viewTracking() {
   h += `<h2 id="fatigue">Bilan fatigue · semaine ${w}</h2><div class="card">${sig.map(([k, l]) => `<label class="chk"><span>${l}</span><input type="checkbox" data-fat="${k}" ${f[k] ? 'checked' : ''}></label>`).join('')}`;
   h += `<div style="padding:10px 0;border-top:1px solid var(--line)"><div class="row"><span>Douleur coudes / genoux</span><b id="painV">${f.pain || 0} / 10</b></div><input type="range" min="0" max="10" step="1" value="${f.pain || 0}" data-fat="pain"></div>`;
   h += `<button class="primary" style="width:100%" data-a="fat-save">Enregistrer le bilan</button>`;
-  if (f.count !== undefined) { const a = fatigueAdvice(f.count); h += `<div class="banner ${a.level === 'ok' ? 'info' : a.level}" style="margin:10px 0 0">${f.count} ${f.count > 1 ? 'signaux' : 'signal'} · semaine prochaine : ${esc(a.text)}</div>`; }
+  if (f.count !== undefined) { const a = fatigueAdvice(f.count,progWeek(addDays(key,7))); h += `<div class="banner ${a.level === 'ok' ? 'info' : a.level}" style="margin:10px 0 0">${f.count} ${f.count > 1 ? 'signaux' : 'signal'} · semaine prochaine : ${esc(a.text)}</div>`; }
   h += `</div>`;
 
   const last = db.mesures[db.mesures.length - 1] || {};
@@ -2282,6 +2359,11 @@ document.addEventListener('click', ev => {
     window.scrollTo(0,0); return render();
   }
   if (a.startsWith('cal-')) return calendarClick(a,t);
+  if (a==='adapt-open') {
+    ui.tab='stats';ui.statsPage='calendar';ui.report=true;ui.blockFrom=Number(t.dataset.from);
+    window.scrollTo(0,0);return render();
+  }
+  if (a.startsWith('adapt-')) return changeBlock(a,t);
   if (a==='report-open' || a==='report-close') { ui.calMove=null; ui.report=a==='report-open'; ui.blockFrom=null; window.scrollTo(0,0); return render(); }
   if (a==='report-ex') {
     ui.report=false;ui.statsPage='ex';ui.chartScope='all';ui.chartEx=t.dataset.ex;ui.chartWk=null;
