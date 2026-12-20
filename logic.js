@@ -676,7 +676,7 @@ function incFor(ex) { return ex.inc || (ex.iso ? 1 : 2.5); }
 
 // Analyse descriptive indépendante des objectifs. Les lignes sont chronologiques.
 function trendRow(sets, n, range, target, key) {
-  const work = doneSets(sets || []);
+  const work = doneSets(sets || []).map(trainingSet);
   if (!n || work.length !== n || work.some(s => s.stop || !Number.isFinite(s.kg) || s.kg < 0 || !Number.isFinite(s.reps) || s.reps <= 0)) return null;
   const kg = work.every(s => s.kg === work[0].kg) ? work[0].kg : null;
   const reps = work.reduce((t,s) => t + s.reps, 0), full = work.every(s => isRir(s.rir));
@@ -687,7 +687,7 @@ function trendRow(sets, n, range, target, key) {
   return { key, kg, n, reps, rir, min, target, effort, drop, range: range.join('-'),
     minKg: kg === null ? Math.min(...work.map(s => s.kg)) : null,
     first: work[0].reps, inRange: work.every(s => s.reps >= range[0] && s.reps <= range[1]),
-    ...setStats(work) };
+    ...(sets.some(s=>s?.done && s.calibration) && {calibrated:true}), ...setStats(work) };
 }
 
 function exerciseTrend(history, { protection = 'ok', fatigue = 0, light = false } = {}) {
@@ -763,7 +763,7 @@ function exerciseTrend(history, { protection = 'ok', fatigue = 0, light = false 
 // Conseil éphémère, sans écriture dans les séries ni dans l'historique.
 function firstSetAdvice(ex, sets, target, blocked) {
   const first = sets[0];
-  if (blocked || ex.unit === 's' || !first?.done || first.stop || !isRir(first.rir)
+  if (blocked || ex.unit === 's' || !first?.done || first.stop || first.calibration || !isRir(first.rir)
       || !(first.kg > 0 && first.reps > 0) || sets.slice(1).some(s => s?.done)) return null;
   const m = /^\s*(\d)(?:\s*-\s*(\d))?\s*$/.exec(target);
   if (!m) return null;
@@ -803,6 +803,7 @@ function correctedSets(sets, edits) {
     if (change.remove) continue;
     const {kg,reps} = change;
     if (!Number.isFinite(kg) || kg < 0 || !Number.isSafeInteger(reps) || reps < 1) return null;
+    if (s.calibration && reps < s.calibration.mark) return null;
     result.push({...s, kg, reps});
   }
   return result;
@@ -868,7 +869,7 @@ function withSessionDate(log,date,today) {
 }
 
 function comparablePerformance(logs, linked, r, prev) {
-  const ready = x => !x.light && x.low === x.kg && !x.sets.some(s=>s.stop)
+  const ready = x => !x.light && x.low === x.kg && !x.sets.some(s=>s.stop || s.calibration)
     && logs[x.k].plateau?.[x.id]?.action !== 'ease';
   return !!prev && (r.sid === prev.sid || linked?.includes(r.id)) && ready(r) && ready(prev)
     && r.kg === prev.kg && r.sets.length === prev.sets.length;
@@ -928,7 +929,7 @@ function pastTimes(logs, e, sid, curKey, today) {
     if (log.plateau?.[e.id]?.action==='ease' || !referenceAllowed(P,e,sid,s,key,log) || log.light || !sets.length || key > curKey || k === curKey + '|' + sid) continue;
     const rank = P.sessions.findIndex(x => x.id === s);
     if (all ? key === curKey && !(log.start < now) : key === curKey) continue;
-    out.push({ k, key, same: s === sid, rank, start: log.start || 0, sets });
+    out.push({ k, key, same: s === sid, rank, start: log.start || 0, sets: sets.map(trainingSet) });
   }
   out.sort((a, b) => a.key.localeCompare(b.key) || (a.start && b.start ? a.start - b.start : a.rank - b.rank));
   const list = !all && out.some(t => t.same) ? out.filter(t => t.same) : out;
@@ -1462,11 +1463,36 @@ async function nameOk(s, hashes = NAME_HASHES) {
 
 // RIR réel d'une série (champ "rir", facultatif) : 0 à 5, 5 = « 5 ou plus ». stop: true = série arrêtée exprès (douleur, crampe), sans RIR
 const isRir = v => isInt(v, 0, 5);
+// La série complète reste dans le journal. Pour les objectifs, comparer au point d'arrêt habituel.
+function trainingSet(s) {
+  if (!s.calibration) return s;
+  const {calibration, ...work} = s;
+  return {...work, reps:calibration.mark, rir:Math.min(5,s.reps-calibration.mark)};
+}
+
+function lastCalibration(logs, id) {
+  let last;
+  for (const [k,log] of Object.entries(logs)) {
+    const s = doneSets(log.ex[id]).findLast(x=>x.calibration);
+    if (!s) continue;
+    const date=calendarDate(log) || k.slice(0,10), time=log.start || 0;
+    if (!last || date>last.date || (date===last.date && time>=last.time))
+      last={date,time,guess:s.calibration.guess,extra:s.reps-s.calibration.mark};
+  }
+  return last;
+}
+
 // Garde la série, sans son RIR ou son arrêt s'ils ne sont pas valides
 function cleanSet(s) {
   if (!isObj(s)) return {};
-  const { rir, stop, ...rest } = s;
-  return stop === true ? { ...rest, stop } : isRir(rir) ? { ...rest, rir } : rest;
+  const { rir, stop, calibration:c, rirUnknown, rirPlus, ...rest } = s;
+  if (stop === true) return { ...rest, stop };
+  if (!isRir(rir)) return rirUnknown===true ? {...rest,rirUnknown} : rest;
+  if (rir===4 && rirPlus===true) return {...rest,rir,rirPlus};
+  if (rir===0 && s.done===true && isObj(c) && Number.isSafeInteger(s.reps) &&
+      isInt(c.mark,1,s.reps) && isInt(c.guess,0,Number.MAX_SAFE_INTEGER))
+    return {...rest,rir,calibration:{mark:c.mark,guess:c.guess}};
+  return {...rest,rir};
 }
 
 // Zones suivies du profil : { id, label, tags }, tags parmi TAGS
@@ -2008,4 +2034,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, ...(earlyEdit && {earlyEdit}), ...(isDate(d.earlyStart) && d.earlyStart<=today && {earlyStart:d.earlyStart}), logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, sessionHighlights, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, sessionHighlights, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

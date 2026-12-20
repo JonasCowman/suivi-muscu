@@ -4,6 +4,34 @@ const L = require('./logic.js');
 const DEF = require('./programme-defaut.js');
 const clone = o => JSON.parse(JSON.stringify(o));
 
+// Étalonnage : volume réel, réserve au point d'arrêt pour les objectifs, restauration sans perte.
+{
+  L.setProgram(DEF);
+  const key='2026-11-23|mardi', id='legcurlassis', e={id};
+  const set={kg:35,reps:17,done:true,rir:0,calibration:{mark:12,guess:2}};
+  const logs={[key]:{done:true,ex:{[id]:[set]}}};
+  const restored=L.migrate({v:2,logs,program:DEF},DEF,'2026-11-30').logs;
+  const sets=restored[key].ex[id];
+  assert.deepStrictEqual(sets,[set]);
+  assert.strictEqual(L.performanceRows(restored,id)[0].volume,595);
+  assert.deepStrictEqual(L.lastCalibration(restored,id),{date:'2026-11-23',time:0,guess:2,extra:5});
+  const ref=L.pastTimes(restored,e,'mardi','2026-11-30',1)[0].sets;
+  assert.deepStrictEqual(ref,[{kg:35,reps:12,done:true,rir:5}]);
+  assert.strictEqual(L.effortOf(ref,'2'),'up');
+  assert.strictEqual(L.trendRow(sets,1,[10,15],'2',key).reps,12);
+  assert.strictEqual(L.firstSetAdvice(e,sets,'2',false),null);
+  assert.strictEqual(L.correctedSets(sets,[{kg:35,reps:11}]),null);
+  restored[key].ex[id]=L.correctedSets(sets,[{kg:35,reps:12}]);
+  assert.strictEqual(L.lastCalibration(restored,id).extra,0);
+  assert.strictEqual(sets[0].reps,17);
+  logs[key].ex[id]=[{rir:5},{rir:4},{rir:4,rirPlus:true},{rirUnknown:true},
+    {...set,stop:true},{...set,calibration:{mark:18,guess:1}},{...set,calibration:{mark:10,guess:-1}}];
+  const clean=L.migrate({v:2,logs,program:DEF},DEF,'2026-11-30').logs;
+  assert.deepStrictEqual(clean[key].ex[id].slice(0,4),logs[key].ex[id].slice(0,4));
+  assert.strictEqual(L.lastCalibration(clean,id),undefined);
+  assert.strictEqual(clean[key].ex[id][4].rir,undefined);
+}
+
 {
   const p=clone(DEF), date='2026-02-16', start='2026-02-23';
   p.start='2026-01-05';

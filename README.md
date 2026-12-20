@@ -7,6 +7,17 @@ Chaque utilisateur crée son profil (prénom, sexe, taille, date de début) au p
 Un programme personnalisé s'importe depuis Profile › Programme. Format décrit dans [FORMAT-PROGRAMME.md](FORMAT-PROGRAMME.md).
 
 - Tests de la logique : `node logic.test.js`
+
+### RIR et étalonnage
+
+En séance, touche la case RIR après avoir saisi la charge et les répétitions. Le choix valide la série et déclenche le repos habituel. Tu peux aussi valider sans RIR avec la coche, puis le renseigner plus tard. « Je ne sais pas » reste distinct d’une interruption. La saisie regroupe les réserves élevées en 4+, sauf si la cible ou une ancienne valeur demande de distinguer 5+.
+
+Sur certains exercices d’isolation à la machine ou à la poulie, « Étalonner la dernière série » apparaît une fois les séries précédentes validées. Le test reste facultatif. Il est désactivé notamment en semaine allégée, en cas de protection, de fatigue signalée à partir de deux signaux ou de consigne sans échec.
+
+L’historique conserve le total des répétitions et le RIR final de 0. Le rappel indique l’estimation et la réserve observée au point d’arrêt. Pour les objectifs et le tableau de comparaison, seules les répétitions au point d’arrêt et la réserve observée à cet instant (plafonnée à 5) sont utilisées. Les autres RIR ne sont pas corrigés automatiquement.
+
+### Crédits
+
 - Tracés anatomiques : [react-muscle-highlighter](https://github.com/soroojshehryar/react-muscle-highlighter) (MIT), voir `body-data.js`
 - Polices : Barlow et Barlow Condensed (SIL Open Font License)
 - Aliments : [table Ciqual 2025](https://doi.org/10.5281/zenodo.17550133) de l'Anses (CC-BY 4.0), adaptée (valeurs arrondies, traces comptées 0, aliments sans kcal ou macros retirés, sucres, fibres, gras saturés et sel parfois inconnus), voir `ciqual.js`

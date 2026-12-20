@@ -378,6 +378,7 @@ function trendCard(e, s, log, w) {
       line('RIR cible', r => r.target || '—') + line('Volume (kg)', r => num(r.volume || null)) +
       line('1RM estimé', r => num(r.best || null)) + line('Perte (%)', r => num(r.drop)) + '</table>';
     if (rows.some(r => r.rir === null)) h += '<p>RIR incomplet. Comparaison quantitative uniquement pour les séances concernées.</p>';
+    if (rows.some(r => r.calibrated)) h += '<p>Pour comparer les séances, ce tableau s’arrête au point d’estimation de chaque étalonnage. L’historique inclut toutes les répétitions.</p>';
   }
   h+=actions;
   return h + '</details>';
@@ -458,6 +459,12 @@ function viewFocus() {
     const x = info[k];
     if (i === 1 && !log.done) h += `<div role="status" data-advice="${esc(x.e.id)}">${seriesAdvice(x.e, x.sets, x.hint)}</div>`;
     h += setRow(x, i, !!cur && cur[0] === k && cur[1] === i, two);
+    const calibration=x.sets[i]?.calibration;
+    if (calibration || (i===x.n-1 && calibrationReady(x.e,x.sets,x.n,x.hint,log,f))) {
+      h+=`<button class="rir-wide rir-test" data-a="calibrate" data-ex="${x.e.id}" data-i="${i}">${calibration
+        ? 'Étalonnage · '+calibrationGap(calibration.guess,x.sets[i].reps-calibration.mark)+' Voir le bilan ›'
+        : 'Étalonner la dernière série'+(two?' · '+esc(x.e.n):'')+' ›'}</button>`;
+    }
   }
   h += `<div id="holdsr" class="sr" aria-live="polite"></div>`;
   for (const x of info) {
@@ -518,11 +525,173 @@ function adviceText(e, sets, hint) {
   const advice = firstSetAdvice(e, sets, target, hint.blockAdvice);
   if (!advice) return '';
   const action = advice.reduction ? 'réduire la charge de 5 à 10 %' : `essayer ${String(advice.kg).replace('.', ',')} kg`;
-  return `RIR ${sets[0].rir} pour une cible de ${target}. Tu peux ${action}.`;
+  return `RIR ${rirLabel(sets[0])} pour une cible de ${target}. Tu peux ${action}.`;
 }
 function seriesAdvice(e, sets, hint) {
   const text = adviceText(e,sets,hint);
   return text ? `<div class="banner mid"><b>${esc(e.n)} · Série 2</b><br>${esc(text)}</div>` : '';
+}
+
+function rirLabel(s) {
+  return s.stop ? 'Arrêt' : s.rirUnknown ? '?' : s.rirPlus ? '4+' : s.rir===5 ? '5+' : isRir(s.rir) ? String(s.rir) : '—';
+}
+
+function calibrationGap(guess,extra) {
+  const d=extra-guess;
+  return d===0 ? 'Ton estimation était juste.' : Math.abs(d)+' répétition'+(Math.abs(d)>1?'s':'')+(d>0?' de plus':' de moins')+' que prévu.';
+}
+
+function calibrationReady(e,sets,n,hint,log,f) {
+  return ['legext','legcurlassis','legcurlallonge','legcurldebout','pecfly','oiseaumachine','adducteurs','abducteurs','curlpoulie','triceps'].includes(e.id)
+    && !e.unit && !e.noFail && !e.big && !log.done && !log.light && !hint.blockAdvice && f<2
+    && !sets[n-1]?.done && doneSets(sets.slice(0,n-1)).length===n-1 && !sets.slice(0,n).some(s=>s.stop);
+}
+
+function showRir(id,i,startTest=false) {
+  const {key,log,exs,sid,f,w}=sessionState(), e=exs.find(x=>x.id===id);
+  if (!e || e.unit==='s') return;
+  const sets=log.ex[id] || (log.ex[id]=[]), x=setAt(sets,i), n=plannedSets(key,e);
+  const ready=i===n-1 && calibrationReady(e,sets,n,hintFor(e,sid),log,f);
+  const field=name=>document.querySelector(`[data-ex="${id}"][data-i="${i}"][data-in="${name}"]`);
+  const kg=field('kg'), reps=field('reps');
+  const dlg=document.createElement('dialog');
+  dlg.className='hist-dialog rir-dialog';
+  dlg.setAttribute('aria-labelledby','rir-title');
+  dlg.onclose=()=>dlg.remove();
+  const button=(action,text,cls='')=>`<button type="button" class="${cls}" data-rir="${action}">${text}</button>`;
+  const title=text=>`<div class="row"><span class="rir-caption">${esc(e.n)} · Série ${i+1}</span>${button('close','Fermer','ghost mut')}</div><h1 id="rir-title">${text}</h1>`;
+  function screen(html) {
+    dlg.innerHTML=html;
+    dlg.scrollTop=0;
+    if (dlg.open) dlg.querySelector('button').focus({preventScroll:true});
+  }
+  function picker() {
+    const choices=[
+      ['Aucune de plus','La prochaine rep ne passerait pas sans changer de technique.'],
+      ['Encore une','La dernière rep a demandé un effort presque maximal.'],
+      ['Encore deux','La montée ralentit malgré ton effort pour accélérer.'],
+      ['Encore trois','L’effort est net, le mouvement reste maîtrisé.'],
+      ['Quatre ou plus','Le mouvement reste fluide et le rythme régulier.']
+    ];
+    // Garder 5+ accessible si le programme le demande ou pour retoucher une ancienne valeur.
+    if (String(rirFor(w,e,f)).includes('5') || x.rir===5) {
+      choices[4][0]='Encore quatre';
+      choices.push(['Cinq ou plus','La série reste facile.']);
+    }
+    const last=lastCalibration(db.logs,id);
+    const count=reps.value || (/^\d+$/.test(reps.placeholder)?reps.placeholder:'');
+    let html=title('Combien de répétitions propres pouvais-tu encore faire ?')+
+      (!x.done && kg.value && count ? `<div class="tag c">Ton choix valide ${esc(kg.value)} kg × ${esc(count)} reps</div>` : '')+
+      '<p class="mut">Même charge, même amplitude, sans pause. Ces sensations varient selon la personne et l’exercice.</p>';
+    choices.forEach(([label,cue],v)=>{
+      const value=v===choices.length-1?v+'+':String(v);
+      html+=button(value,`<b>${value}</b><span>${label}<small>${cue}</small></span>`,'rir-choice'+(rirLabel(x)===value?' selected':''));
+    });
+    html+='<div class="row">'+button('?','Je ne sais pas','ghost')+button('stop','Série interrompue','ghost')+'</div>';
+    if (last) html+=`<div class="rir-memory"><div class="rir-caption">Dernier étalonnage · ${shortDate(last.date)}/${last.date.slice(0,4)}</div>
+      <div class="row"><span>RIR estimé <b>${last.guess}</b></span><span>RIR observé <b>${last.extra}</b></span></div>
+      <div class="mut">${calibrationGap(last.guess,last.extra)}</div></div>`;
+    if (ready) html+=button('prep','Étalonner cette série','rir-wide');
+    html+='<details class="more"><summary>Brûlure ou échec musculaire ?</summary>La brûlure peut apparaître bien avant la dernière répétition possible. En cas de douleur ou de crampe, choisis « Série interrompue ».</details>';
+    if (rirLabel(x)!=='—') html+=button('clear','Effacer le RIR','ghost rir-wide');
+    screen(html);
+  }
+  function testForm() {
+    const c=x.calibration;
+    const count=(name,label,min,value)=>`<div class="rir-count"><label for="rir-${name}">${label}</label>${button('minus','−')}<input id="rir-${name}" name="${name}" type="number" inputmode="numeric" min="${min}" step="1" required value="${esc(value)}">${button('plus','+')}</div>`;
+    screen(title('Qu’as-tu observé ?')+`<form>
+      <label>Charge (kg)<input name="load" required type="number" inputmode="decimal" step="any" min="0" value="${esc(kg.value)}"></label>
+      ${count('mark','Reps au point d’arrêt',1,c?.mark??reps.value)}
+      ${count('guess','RIR estimé à cet instant',0,c?.guess??'')}
+      ${count('extra','Reps propres en plus',0,c?x.reps-c.mark:'')}
+      <p class="mut" role="status"></p><button class="primary rir-wide">Enregistrer et voir mon écart</button>
+      ${c?'':button('interrupt','Série interrompue · ignorer le test','ghost rir-wide')}
+      </form>`);
+    const form=dlg.querySelector('form'), {load,mark,guess,extra}=form.elements;
+    for (const input of [mark,guess,extra]) {
+      input.previousElementSibling.setAttribute('aria-label','Réduire · '+input.labels[0].textContent);
+      input.nextElementSibling.setAttribute('aria-label','Augmenter · '+input.labels[0].textContent);
+    }
+    form.oninput=()=>{
+      const total=mark.valueAsNumber+extra.valueAsNumber;
+      form.querySelector('[role=status]').textContent=Number.isSafeInteger(total)?'Total de la série · '+total+' reps':'Compte uniquement les répétitions complètes sans pause ni aide.';
+    };
+    form.oninput();
+    form.onsubmit=ev=>{
+      ev.preventDefault();
+      const total=mark.valueAsNumber+extra.valueAsNumber;
+      if (!Number.isSafeInteger(total) || !Number.isSafeInteger(guess.valueAsNumber)) {
+        form.querySelector('[role=status]').textContent='Vérifie les nombres de répétitions.'; return;
+      }
+      kg.value=load.value; reps.value=total;
+      commit('0',{mark:mark.valueAsNumber,guess:guess.valueAsNumber});
+      report();
+    };
+  }
+  function report() {
+    const {mark,guess}=x.calibration, extra=x.reps-mark;
+    screen(title(calibrationGap(guess,extra))+`<div class="rir-memory"><div class="row"><span>RIR estimé <b>${guess}</b></span><span>RIR observé <b>${extra}</b></span></div></div>
+      <p>Après ${mark} répétitions, tu pensais pouvoir en faire encore ${guess}. Tu en as fait ${extra} de plus.</p>
+      <div class="mut">Série complète · ${x.reps} reps à ${fmt(x.kg)} kg · RIR final 0. Pour la progression, on retient ${mark} reps avec ${extra} en réserve.</div>`+
+      button('close','Retour à la séance','primary rir-wide')+button('test','Corriger les valeurs','ghost rir-wide'));
+  }
+  function commit(value,calibration) {
+    delete x.stop; delete x.rir; delete x.rirPlus; delete x.rirUnknown; delete x.calibration;
+    if (calibration) x.calibration=calibration;
+    if (value==='stop') x.stop=true;
+    else if (value==='?') x.rirUnknown=true;
+    else if (value!=='clear') {
+      x.rir=parseInt(value,10);
+      if (value==='4+') x.rirPlus=true;
+    }
+    if (!x.done && value!=='clear') {
+      toggleSet(id,i);
+      if (!x.done) save(); // Choix conservé même si la charge ou les reps restent à saisir.
+    } else {
+      if (calibration) { x.kg=kg.valueAsNumber; x.reps=reps.valueAsNumber; }
+      if (i===0 && x.done) rememberStart(log,e,sid);
+      save(); render();
+    }
+  }
+  function prep() {
+    screen(title('Vérifie ton estimation')+
+      '<p>1. À ton point d’arrêt habituel, retiens le nombre de répétitions et ton RIR estimé.</p><p>2. Sans pause, compte les répétitions propres supplémentaires jusqu’à ta limite technique.</p><p>3. Saisis tes chiffres après la série.</p><p class="mut">Uniquement si tu peux t’arrêter en sécurité. En cas de douleur ou de fatigue inhabituelle, passe le test.</p>'+
+      button('test','Saisir le résultat','primary rir-wide')+button('picker','Série classique','ghost rir-wide'));
+  }
+  dlg.onclick=ev=>{
+    const b=ev.target.closest('[data-rir]');
+    if (!b) return;
+    const a=b.dataset.rir;
+    if (a==='close') return dlg.close();
+    if (a==='picker') return picker();
+    if (a==='prep' && ready) return prep();
+    if (a==='test' && (ready || x.calibration)) return testForm();
+    if (a==='plus' || a==='minus') {
+      const input=b.parentElement.querySelector('input');
+      if (a==='plus') input.stepUp(); else input.stepDown();
+      input.form.oninput(); return;
+    }
+    if (a==='stop' || a==='interrupt') {
+      const form=b.form;
+      const total=form && form.elements.mark.valueAsNumber+form.elements.extra.valueAsNumber;
+      const load=form?form.elements.load.value:kg.value;
+      screen(title('Série interrompue')+`<p class="mut">Douleur, crampe ou interruption. Seules les répétitions réalisées seront comptées, sans RIR ni étalonnage.</p>
+        <form><label>Charge (kg)<input name="load" type="number" min="0" step="any" inputmode="decimal" required value="${esc(load)}"></label>
+        <label>Répétitions réalisées<input name="actual" type="number" min="1" required inputmode="numeric" value="${esc(total>0?total:reps.value)}"></label>
+        <button class="primary rir-wide">Valider sans RIR</button></form>`);
+      dlg.querySelector('form').onsubmit=event=>{
+        event.preventDefault();
+        const fields=event.target.elements;
+        kg.value=fields.load.value; reps.value=fields.actual.value;
+        x.kg=kg.valueAsNumber; x.reps=reps.valueAsNumber;
+        commit('stop'); dlg.close();
+      };
+      return;
+    }
+    if (['0','1','2','3','4','4+','5+','?','clear'].includes(a)) { commit(a); dlg.close(); }
+  };
+  if (x.calibration) report(); else if (startTest && ready) prep(); else picker();
+  document.body.appendChild(dlg); dlg.showModal();
 }
 
 function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
@@ -541,7 +710,7 @@ function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
     return h + `</div>`;
   }
   const kg = x.kg ?? sets.slice(0, i).reverse().find(p => p && p.kg != null)?.kg ?? hint.kg ?? '';
-  h += `<input type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, série ${i + 1}${who}"><span class="x" aria-hidden="true">×</span><input type="number" inputmode="numeric" min="0" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}${who}"><select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR réel, série ${i + 1}${who}">${['', 0, 1, 2, 3, 4, 5, 'stop'].map(v => `<option value="${v}"${v === (x.stop ? 'stop' : x.rir ?? '') ? ' selected' : ''}>${v === '' ? '–' : v === 5 ? '5+' : v === 'stop' ? 'Arrêt' : v}</option>`).join('')}</select><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}${who}">${x.done ? '✓' : ''}</button></div>`;
+  h += `<input ${x.calibration?'readonly':''} type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, série ${i + 1}${who}"><span class="x" aria-hidden="true">×</span><input ${x.calibration?'readonly':''} type="number" inputmode="numeric" min="0" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}${who}"><button class="rir-pick" data-a="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR série ${i+1}${who} · ${rirLabel(x)}" aria-haspopup="dialog">${rirLabel(x)}</button><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}${who}">${x.done ? '✓' : ''}</button></div>`;
   return h + `</div>`;
 }
 
@@ -666,6 +835,10 @@ function toggleSet(exId, i, remote = false) {
   const sets = log.ex[exId] || (log.ex[exId] = []), sec = (sessionState().exs.find(e => e.id === exId) || {}).unit === 's';
   const row = document.querySelectorAll(`[data-ex="${exId}"][data-i="${i}"]`);
   const x = setAt(sets, i);
+  if (x.done && x.calibration) {
+    if (!confirm('Annuler cette série et son étalonnage ? Les répétitions resteront saisies.')) return;
+    delete x.calibration; delete x.rir;
+  }
   row.forEach(inp => { if (inp.dataset.in) setField(x, inp); });
   // Reps vides : l'objectif affiché (placeholder entier) est pris comme reps faites
   const repsIn = [...row].find(inp => inp.dataset.in === 'reps');
@@ -1162,7 +1335,8 @@ function performanceCard(r, editable, prev) {
   return `<div class="card" data-history="${esc(r.k)}">
     <div class="row"><div><b>${esc(historyDate(r))}</b><div class="mut">${esc(session)}${db.logs[r.k].plateau?.[r.id]?.action==='ease'?' · Décharge ponctuelle':''}${r.light?' · Allégée':''}${r.edited?' · Corrigée':''}</div></div>
     </div>${editable ? `<div class="pe-tools"><button class="ghost" data-a="date-edit" data-k="${esc(r.k)}">Modifier la date</button><button class="ghost" data-a="history-edit" data-k="${esc(r.k)}">Modifier les séries</button></div>` : ''}
-    <div class="hist-sets">${r.sets.map((s,i)=>`<div class="hist-set"><small>Série ${i+1}</small><strong>${esc(s.reps)}</strong>${esc(loadLabel(s.kg))}<small>${s.stop?'Arrêt':isRir(s.rir)?'RIR '+(s.rir===5?'5+':s.rir):'RIR —'}</small></div>`).join('')}</div>
+    <div class="hist-sets">${r.sets.map((s,i)=>`<div class="hist-set"><small>Série ${i+1}</small><strong>${esc(s.reps)}</strong>${esc(loadLabel(s.kg))}<small>${s.stop?'Arrêt':'RIR '+rirLabel(s)}</small></div>`).join('')}</div>
+    ${r.sets.filter(s=>s.calibration).map(s=>`<p class="mut">Étalonnage après ${s.calibration.mark} reps · RIR estimé ${s.calibration.guess} · observé ${s.reps-s.calibration.mark}</p>`).join('')}
     <div class="row"><b>${esc(r.reps)} rép.${change}</b><span class="mut">${r.volume ? fmt(r.volume)+' kg au total':'Poids du corps'}</span></div></div>`;
 }
 
@@ -1340,11 +1514,11 @@ function editHistory(k,id,calendar=false) {
   dlg.className = 'hist-dialog';
   dlg.setAttribute('aria-labelledby','hist-title');
   dlg.innerHTML = `<form><h2 id="hist-title">Corriger les séries</h2><b>${esc(exercise?.n || id)}</b><p class="mut">${esc(historyDate(row))}</p>
-    ${row.sets.map((s,i)=>`<div class="hist-edit"><div class="row"><b>Série ${i+1} · ${s.stop?'Arrêt':'RIR '+(s.rir===5?'5+':s.rir??'—')}</b>
+    ${row.sets.map((s,i)=>`<div class="hist-edit"><div class="row"><b>Série ${i+1} · ${s.stop?'Arrêt':'RIR '+rirLabel(s)}</b>
     <button type="button" ${log.done?'':'hidden'} aria-label="Supprimer la série ${i+1}">Supprimer</button></div>
-    <label>${timed?'Secondes':'Répétitions'}<input type="number" inputmode="numeric" min="1" ${timed?'max="600"':''} step="1" required value="${esc(s.reps)}"></label>
+    <label>${timed?'Secondes':'Répétitions'}<input type="number" inputmode="numeric" min="${s.calibration?.mark??1}" ${timed?'max="600"':''} step="1" required value="${esc(s.reps)}"></label>
     <label ${timed?'hidden':''}>Charge (kg)<input type="number" inputmode="decimal" min="0" step="any" required value="${esc(timed?0:s.kg)}"></label></div>`).join('')}
-    <p class="mut">Le RIR reste inchangé. Les prochaines séances tiendront compte de tes corrections.</p>
+    <p class="mut">Le RIR reste inchangé. ${sets.some(s=>s.calibration)?'Pour un étalonnage, le point d’arrêt reste fixe et la réserve observée suit le total corrigé. ':''} Les prochaines séances tiendront compte de tes corrections.</p>
     <p role="alert"></p><div class="row"><button class="ghost" type="button" data-cancel>Annuler</button><button class="primary" type="submit">Enregistrer</button></div></form>`;
   const lines = [...dlg.querySelectorAll('.hist-edit')], err = dlg.querySelector('[role=alert]');
   lines.forEach((line,i)=>{
@@ -2849,6 +3023,7 @@ document.addEventListener('click', ev => {
   else if (a === 'swap-pick') { ui.swapPick = t.dataset.v; render(); }
   else if (a === 'swap-do') doSwap(t.dataset.v === 'always');
   else if (a === 'swap-back') undoSwap();
+  else if (a === 'rir' || a === 'calibrate') showRir(t.dataset.ex,+t.dataset.i,a==='calibrate');
   else if (a === 'set') toggleSet(t.dataset.ex, +t.dataset.i);
   else if (a === 'hold') { if (ui.hold && ui.hold.ex === t.dataset.ex && ui.hold.i === +t.dataset.i) { const r = stopHold(); render(); sayHold(`Chronomètre arrêté : ${r.sec} secondes`); } else startHold(t.dataset.ex, +t.dataset.i); }
   else if (a === 'finish') {
