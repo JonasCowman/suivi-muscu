@@ -124,7 +124,7 @@ function installEdit(db, p, key) {
     }
   }
   db.oldEx = { ...db.oldEx, ...oldExFrom(db.logs, original, p) };
-  db.prev = { program:original, start:db.profile.start };
+  if (db.earlyEdit?.date!==key) db.prev = { program:original, start:db.profile.start };
   db.program = p;
   delete db.pendingEdit;
 }
@@ -528,13 +528,35 @@ function trainingMonday(db,date) {
 
 function canAdvanceWeek(db,date) {
   const next=addDays(mondayOf(date),7);
-  return date>=P.start && trainingMonday(db,date)<next && !db.pendingEdit &&
+  return date>=P.start && trainingMonday(db,date)<next && (!db.pendingEdit || db.pendingEdit.date===next) &&
     !(db.next && db.next.start<=addDays(next,6)) && cycleState(next,db.shifts)!=='over';
 }
 
 function canUndoAdvance(db,date) {
   const key=trainingMonday(db,date);
-  return key>date && !blockStarted(db.logs,key) && !db.fatigue?.[key];
+  return key>date && !db.pendingEdit && !blockStarted(db.logs,key) && !db.fatigue?.[key];
+}
+
+function changeAdvance(db,date,advance) {
+  if (advance ? !canAdvanceWeek(db,date) : !canUndoAdvance(db,date)) return false;
+  if (advance) {
+    db.earlyStart=date;
+    delete db.earlyEdit;
+    if (db.pendingEdit) {
+      const {program,date:key}=db.pendingEdit, prev=db.prev;
+      installEdit(db,program,key);
+      db.earlyEdit={date:key,prev};
+    }
+  } else {
+    if (db.earlyEdit?.date===trainingMonday(db,date)) {
+      db.pendingEdit={date:db.earlyEdit.date,program:db.program};
+      db.program=db.prev.program;
+      db.prev=db.earlyEdit.prev;
+    }
+    delete db.earlyEdit;
+    delete db.earlyStart;
+  }
+  return true;
 }
 
 // Rang de la semaine réelle depuis le début du programme (1 = première, 0 ou moins = avant)
@@ -1965,10 +1987,13 @@ function migrate(d, defaultProgram, today) {
   const pendingEdit = program && profile && isObj(pending) && isDate(pending.date) && mondayOf(pending.date) === pending.date &&
     !validateProgram(pending.program).length ? {date:pending.date, program:pending.program} : null;
   // Programme remplacé, avec la date de début qui était choisie dans le profil
-  const prev = isObj(d.prev) && !validateProgram(d.prev.program).length ? { program: undated(d.prev.program), start: isDate(d.prev.start) ? d.prev.start : null } : null;
+  const previous = p => isObj(p) && !validateProgram(p.program).length ? { program: undated(p.program), start: isDate(p.start) ? p.start : null } : null;
+  const prev = previous(d.prev);
+  const earlyEdit = prev && program && isDate(d.earlyStart) && d.earlyStart<=today && d.earlyEdit?.date>today &&
+    d.earlyEdit.date===addDays(mondayOf(d.earlyStart),7) ? {date:d.earlyEdit.date,prev:previous(d.earlyEdit.prev)} : null;
   // Programme en attente de sa date de début
   const next = profile && d.next && !validateProgram(d.next).length ? undated(d.next) : null;
-  return { v: 2, ...(isDate(d.earlyStart) && d.earlyStart<=today && {earlyStart:d.earlyStart}), logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
+  return { v: 2, ...(earlyEdit && {earlyEdit}), ...(isDate(d.earlyStart) && d.earlyStart<=today && {earlyStart:d.earlyStart}), logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, sessionHighlights, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, sessionHighlights, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

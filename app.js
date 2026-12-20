@@ -138,7 +138,7 @@ function viewNextWeek() {
     if (!db.fatigue[wk()]) h += '<button class="ghost" data-a="go-fatigue">Faire le bilan de fatigue avant de commencer</button>';
     h += `<button class="primary" style="width:100%;min-height:44px;margin:12px 0" data-a="advance-week" data-key="${key}">Commencer cette semaine aujourd’hui</button>`;
   }
-  if (db.pendingEdit) h += '<div class="banner info">Modifications prévues lundi. Les objectifs seront recalculés à cette date.</div>';
+  if (db.pendingEdit) h += '<div class="banner info">Si tu commences en avance, les modifications prévues lundi s’appliqueront immédiatement et les objectifs seront recalculés.</div>';
   for (const s of (db.pendingEdit?.program || P).sessions) {
     const known = !db.pendingEdit && (!started || sessionDone(wk(), s.id));
     h += `<h2>${esc(s.name)}</h2><div class="card">${known ? '' : '<div class="mut" style="padding-bottom:4px">Charges connues après ta séance de cette semaine.</div>'}${s.ex.map(e => { const rr = rangeFor(w, e); return `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${setsFor(w, e, f)} × ${rr[0]}-${rr[1]}${e.unit === 's' ? ' s' : ` · RIR ${esc(rirFor(w, e, f))}`}</span></div>${known ? `<div class="mut">${esc(hintFor(e, s.id, from).text)}</div>` : ''}</div>`; }).join('')}</div>`;
@@ -2478,6 +2478,7 @@ function useProgram(p) {
   db.oldEx = { ...db.oldEx, ...oldExFrom(db.logs, P, p) };
   db.program = p; db.next = null; delete db.pendingEdit;
   delete db.earlyStart;
+  delete db.earlyEdit;
   if (db.profile && (p.manual || progStart() !== before)) db.profile.start = null;
   save(); applyProgram(); ui.sid = null; ui.open = null; ui.chartEx = null; ui.focus = false;
 }
@@ -2485,6 +2486,7 @@ function useProgram(p) {
 // Nouveau cycle accepté pendant la dernière semaine ou après : remplace le programme le jour de son début, pas pendant une séance ouverte
 function applyNext() {
   if (ui.pe || ui.focus) return;
+  if (db.earlyEdit?.date<=today()) delete db.earlyEdit;
   if (db.pendingEdit && db.pendingEdit.date <= today() && !(db.next && db.next.start <= today())) {
     installEdit(db,db.pendingEdit.program,db.pendingEdit.date);
     ui.sid=ui.open=ui.chartEx=null;
@@ -2523,19 +2525,20 @@ document.addEventListener('click', ev => {
   if (t.dataset.tab) { if (peDirty() && !confirm('Quitter sans enregistrer tes changements ?')) return; ui.pe = null; stopScan(); Object.assign(ui.nutri, { adding: null, food: null, form: null, mealView: null, edit: null, lib: false, recipe: null, recipePick: false }); ui.profDraft = null; ui.profSec = null; ui.gen = null; ui.peek = false; ui.calMove=ui.calDay=null; ui.report=false; ui.dateMessage=''; ui.reviewDates=false; ui.tab = t.dataset.tab; window.scrollTo(0, 0); return render(); }
   const a = t.dataset.a, key = wk();
   if (a==='advance-week' || a==='undo-advance') {
-    const date=today(), previous=db.earlyStart;
+    const date=today();
     if (a==='advance-week') {
       if (!canAdvanceWeek(db,date) || t.dataset.key!==addDays(key,7)) return render();
       const remaining=P.sessions.filter(s=>!sessionDone(key,s.id)).map(s=>s.name);
       const warning=remaining.length?'\nSéances non terminées : '+remaining.join(', ')+'.':'';
-      if (!confirm('Commencer la semaine '+progWeek(t.dataset.key)+' aujourd’hui ?\nLa semaine actuelle sera clôturée. Tes données seront conservées.'+warning+'\nLes séances faites en avance compteront lundi. Tu peux annuler avant de commencer une séance ou de remplir le nouveau bilan, jusqu’à lundi.')) return;
-      db.earlyStart=date;
-    } else {
-      if (!canUndoAdvance(db,date)) return render();
-      delete db.earlyStart;
+      if (!confirm('Commencer la semaine '+progWeek(t.dataset.key)+' aujourd’hui ?\nLa semaine actuelle sera clôturée. Tes données seront conservées.'+warning+(db.pendingEdit?'\nLes modifications de lundi seront appliquées immédiatement.':'')+'\nLes séances faites en avance compteront lundi. Tu peux annuler avant de commencer une séance ou de remplir le nouveau bilan, jusqu’à lundi.')) return;
     }
-    try { save(); } catch { db.earlyStart=previous; return alert('Enregistrement impossible. Semaine inchangée.'); }
-    ui.peek=false; ui.sid=ui.open=null; ui.focus=false; ui.rest=null;
+    const previous=db;
+    const draft=JSON.parse(JSON.stringify(db));
+    if (!changeAdvance(draft,date,a==='advance-week')) return render();
+    db=draft;
+    try { save(); } catch { db=previous; return alert('Enregistrement impossible. Semaine inchangée.'); }
+    applyProgram();
+    ui.peek=false; ui.sid=ui.open=ui.chartEx=null; ui.focus=false; ui.rest=null;
     window.scrollTo(0,0); return render();
   }
   if(a==='stats-page') {
