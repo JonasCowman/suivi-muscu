@@ -110,15 +110,35 @@ function hintFor(e, sid, key = wk()) {
     hint.target=addedSetTarget(rangeFor(progWeek(key),e),plannedSets(key,e));
     hint.text='Série ajoutée : objectif '+hint.target.join('-')+(kg?' à '+fmt(kg)+' kg.':' au poids du corps.');
   }
+  // Série retirée dans cette séance : un palier de plus, on repart en bas de fourchette comme après une hausse de charge
+  if (db.logs[key+'|'+sid]?.volume?.[e.id]==='cut' && last && !hint.blockAdvice) {
+    const kg=last.sets[0]?.kg;
+    hint.kg=+(kg+incFor(e)).toFixed(2); hint.cut=false; hint.target=null;
+    hint.text='Série retirée : '+plannedSets(key,e)+' séries à '+fmt(hint.kg)+' kg'+(kg?'':' de lest')+', repars à '+rangeFor(progWeek(key),e)[0]+' reps.';
+  }
   return hint;
+}
+
+// Changer le nombre de séries : exercice du programme à n séries, bilan de fatigue récent à 0 ou 1 signal, sans protection,
+// semaine normale, pas de modification prévue
+function volumeReady(e, s, log, key, n) {
+  const f = db.fatigue[key] || db.fatigue[addDays(key, -7)];
+  return s.ex.some(x => x.id === e.id) && e.s === n && plannedSets(key, e) === n && !!f && f.count <= 1 && !light(key) &&
+    !db.pendingEdit && !log.plateau?.[e.id] && !hintFor(e, s.id, key).blockAdvice;
+}
+
+// Retour en arrière : 4 à 3 séries plus lourdes (choix de l'utilisateur, 20/12/2026). null : rien à proposer
+function cutFor(e, s, log, key = wk()) {
+  const phase = practicePhase(db.profile.since, today());
+  if (!phase || !volumeReady(e, s, log, key, 4)) return null;
+  return cutOffer({ list: s.ex, i: s.ex.findIndex(x => x.id === e.id), n: 4, rows: pastTimes(db.logs, e, s.id, key, Date.now()), phase, ready: true, inc: incFor(e) });
 }
 
 // Série de plus proposée au haut de la fourchette (choix de l'utilisateur, 20/12/2026). null : rien à proposer
 function volumeFor(e, s, log, key = wk()) {
-  const i = s.ex.findIndex(x => x.id === e.id), f = db.fatigue[key] || db.fatigue[addDays(key, -7)], phase = practicePhase(db.profile.since, today());
-  if (i < 0 || e.s !== 3 || plannedSets(key, e) !== 3 || !phase || !f || f.count > 1 || light(key) || db.pendingEdit || log.plateau?.[e.id]) return null;
-  const ready = !hintFor(e, s.id, key).blockAdvice &&
-    exsOf(s, log).every(x => x.unit === 's' || (guardOf(x, s.id, key).state === 'ok' && trendFor(x, s.id, key).state !== 'down'));
+  const i = s.ex.findIndex(x => x.id === e.id), phase = practicePhase(db.profile.since, today());
+  if (!phase || !volumeReady(e, s, log, key, 3)) return null;
+  const ready = exsOf(s, log).every(x => x.unit === 's' || (guardOf(x, s.id, key).state === 'ok' && trendFor(x, s.id, key).state !== 'down'));
   if (!ready) return null;
   const rows = pastTimes(db.logs, e, s.id, key, Date.now()).map(t => ({ sets: t.sets, target: rirFor(progWeek(t.key), e, prevFatigue(t.key)),
     range: (db.logs[t.k].trendMeta?.[e.id]?.range || rangeFor(progWeek(t.key), e).join('-')).split('-').map(Number) }));
@@ -146,11 +166,20 @@ function setVolume(sid, id, sets) {
   return true;
 }
 
-// Panneau de la série de plus : proposé avant la 1re série, annulable tant qu'aucune série n'est validée
+// Séries avant et après un choix qui modifie le programme
+const VOLUME_SETS = { add: [3, 4], cut: [4, 3] };
+const VOLUME_DONE = {
+  add: 'Série ajoutée à ton programme : une série de plus à la même charge.', load: 'Hausse de charge choisie pour cette séance.',
+  cut: 'Série retirée de ton programme : 3 séries plus lourdes.', keep: '4 séries gardées pour cette séance.'
+};
+// Panneau de la série de plus ou de moins : proposé avant la 1re série, annulable tant qu'aucune série n'est validée
 function volumeActions(e, s, log) {
   const choice = log.volume?.[e.id], busy = log.done || doneSets(log.ex[e.id]).length > 0;
   const undo = busy ? '' : `<button data-a="volume" data-v="undo" data-ex="${e.id}">Annuler le choix</button>`;
-  if (choice) return `<div class="banner info">${choice === 'add' ? 'Série ajoutée à ton programme : une série de plus à la même charge.' : 'Hausse de charge choisie pour cette séance.'}${undo}</div>`;
+  if (choice) return `<div class="banner info">${VOLUME_DONE[choice]}${undo}</div>`;
+  const c = busy ? null : cutFor(e, s, log);
+  if (c) return `<div class="banner info"><b>Ta dernière série chute nettement depuis 3 séances, alors que tu es en forme.</b><br>Tu peux passer à 3 séries plus lourdes.</div>
+    <div class="pe-tools"><button data-a="volume" data-v="cut" data-ex="${e.id}">Passer à 3 séries · ${fmt(c.up)} kg${c.kg ? '' : ' de lest'}</button><button data-a="volume" data-v="keep" data-ex="${e.id}">Garder 4 séries</button></div>`;
   const o = busy ? null : volumeFor(e, s, log);
   if (!o) return '';
   return `<div class="banner info"><b>Haut de fourchette atteint, avec de la réserve sur 3 séances.</b><br>Tu peux ajouter une série à la même charge plutôt que monter.</div>
@@ -403,7 +432,8 @@ function plateauActions(e,s,log,w,t) {
     const label=choice.action==='ease'?'Décharge pour cette séance. Volume conservé, progression calculée hors décharge.':'Objectif maintenu pour cette séance.';
     return '<div class="banner info">'+label+(busy?'':'<button data-a="plateau" data-v="undo" data-ex="'+e.id+'">Annuler le choix</button>')+'</div>';
   }
-  if(t.state!=='plateau') return '';
+  // Nombre de séries changé pour cette séance : pas de décharge en plus
+  if(t.state!=='plateau' || VOLUME_SETS[log.volume?.[e.id]]) return '';
   const options=plateauOptions(t,hintFor(e,s.id).blockAdvice,busy);
   if(!options) return '';
   const button=(v,label)=>'<button data-a="plateau" data-ex="'+e.id+'" data-v="'+v+'">'+esc(label)+'</button>';
@@ -3059,7 +3089,7 @@ document.addEventListener('click', ev => {
     if(action==='undo') delete log.plateau[e.id];
     else {
       const options=plateauOptions(trendFor(e,s.id),hintFor(e,s.id).blockAdvice,false);
-      if(!options) return;
+      if(!options || VOLUME_SETS[log.volume?.[e.id]]) return;
       if(action==='swap') {
         ui.swap=e.id;ui.swapPick=null;render();
         $('.swapbox')?.scrollIntoView({block:'center'});return;
@@ -3074,11 +3104,12 @@ document.addEventListener('click', ev => {
     const { s, log, exs } = sessionState(), e = exs.find(x => x.id === t.dataset.ex), v = t.dataset.v, choice = log.volume?.[t.dataset.ex];
     if (!e || log.done || doneSets(log.ex[e.id]).length) return;
     if (v === 'undo') {
-      if (!choice || (choice === 'add' && !setVolume(s.id, e.id, 3))) return;
+      if (!choice || (VOLUME_SETS[choice] && !setVolume(s.id, e.id, VOLUME_SETS[choice][0]))) return;
       delete log.volume[e.id];
     } else {
-      if (choice || !volumeFor(e, s, log) || (v === 'add' && !setVolume(s.id, e.id, 4))) return;
-      (log.volume ||= {})[e.id] = v === 'add' ? 'add' : 'load';
+      const offer = { add: volumeFor, load: volumeFor, cut: cutFor, keep: cutFor }[v];
+      if (choice || !offer?.(e, s, log) || (VOLUME_SETS[v] && !setVolume(s.id, e.id, VOLUME_SETS[v][1]))) return;
+      (log.volume ||= {})[e.id] = v;
     }
     save(); applyProgram(); render();
   }

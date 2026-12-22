@@ -1204,6 +1204,35 @@ assert.deepStrictEqual(L.migrate({ v: 2, logs: {}, profile: { ...prof, morpho: {
   for (const s of lk.sessions) for (const x of s.ex) if (x.id === 'latpoulie') x.s = 4;
   assert.deepStrictEqual(L.validateProgram(lk), []);
 }
+// Retour en arrière (jalon 4, choix de l'utilisateur, 20/12/2026) : 4 à 3 séries quand la dernière s'effondre 3 séances de suite
+{
+  const row = (...reps) => ({ sets: reps.map(r => ({ done: true, kg: 40, reps: r })) });
+  const caught = row(12, 12, 12, 11), fall = row(12, 12, 12, 7);
+  const base = { list: [{ id: 'a', s: 4 }, { id: 'b', s: 3 }], i: 0, n: 4, rows: [caught, fall, fall, fall], phase: { key: 'avance' }, ready: true, inc: 2.5 };
+  const C = o => L.cutOffer({ ...base, ...o });
+  assert.deepStrictEqual(C({}), { kg: 40, up: 42.5 }, '12-12-12 puis 7, trois fois');
+  assert.ok(C({ phase: { key: 'expert' } }));
+  for (const phase of [{ key: 'intermediaire' }, { key: 'debutant' }, null]) assert.strictEqual(C({ phase }), null, 'avancé ou expert seulement');
+  assert.strictEqual(C({ ready: false }), null, 'fatigue, protection, semaine allégée ou modification prévue');
+  assert.strictEqual(C({ rows: [caught, fall, fall] }), null, 'deux chutes seulement');
+  assert.strictEqual(C({ rows: [caught, fall, caught, fall, fall] }), null, 'chutes pas de suite');
+  assert.strictEqual(C({ rows: [caught, fall, fall, row(12, 12, 12, 8)] }), null, '67 % : baisse ordinaire');
+  assert.ok(C({ rows: [caught, fall, fall, row(10, 10, 10, 6)] }), '60 % juste');
+  assert.strictEqual(C({ rows: [caught, fall, fall, row(12, 10, 9, 5)] }), null, 'premières séries déjà en baisse : fatigue');
+  assert.strictEqual(C({ rows: [fall, fall, fall] }), null, 'aucune séance avant la chute');
+  assert.strictEqual(C({ rows: [row(12, 12, 12, 8), fall, fall, fall] }), null, '4e série récente, jamais au niveau des autres');
+  assert.strictEqual(C({ rows: [row(12, 12, 12), fall, fall, fall] }), null, 'séance à 3 séries : ne prouve rien sur la 4e');
+  const edit = f => ({ rows: [caught, fall, fall, { sets: fall.sets.map(f) }] });
+  assert.strictEqual(C(edit((s, i) => i === 3 ? { ...s, kg: 42.5 } : s)), null, 'charges mélangées');
+  assert.strictEqual(C(edit((s, i) => i === 3 ? { ...s, stop: true } : s)), null, 'série arrêtée');
+  assert.strictEqual(C({ i: 1, n: 3 }), null, 'exercice à 3 séries');
+  assert.strictEqual(C({ n: 5 }), null, 'séries prévues cette semaine différentes de 4');
+  assert.strictEqual(C({ list: [{ id: 'a', s: 4, pair: true }, { id: 'b', s: 4 }] }), null, 'superset, exercice A');
+  assert.strictEqual(C({ i: 1, list: [{ id: 'a', s: 4, pair: true }, { id: 'b', s: 4 }] }), null, 'superset, exercice B');
+  assert.strictEqual(C({ list: [{ id: 'a', s: 4, unit: 's' }] }), null, 'exercice en durée');
+  assert.deepStrictEqual(C({ rows: base.rows.map(r => ({ sets: r.sets.map(s => ({ ...s, kg: 0 })) })) }), { kg: 0, up: 2.5 }, 'poids du corps : lest');
+  assert.deepStrictEqual(L.cleanVolume({ a: 'cut', b: 'keep', c: 'drop' }), { a: 'cut', b: 'keep' });
+}
 // Explication seulement si la règle change quelque chose : leg curl déjà en tête par « ischios en retard »
 assert.deepStrictEqual(mo(['ischios_retard', 'ant_genou']).why.map(w => w.txt), [M.rules[8].txt]);
 
