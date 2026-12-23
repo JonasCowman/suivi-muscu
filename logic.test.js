@@ -792,9 +792,21 @@ const stops = L.migrate({ v: 2, logs: { '2026-11-23|lundi': { ex: { a: [{ kg: 1,
 assert.deepStrictEqual(stops.logs['2026-11-23|lundi'].ex.a, [{ kg: 1, reps: 1, stop: true }, { kg: 2, reps: 1, rir: 1 }, { kg: 3, reps: 1 }]);
 // Séries W cochées : rangées à part des vraies séries, valeurs fausses retirées
 const wm = L.migrate({ v: 2, logs: { '2026-11-23|lundi': { ex: {}, warm: { decline: [true, 'x', null, true], '<b>': [true], hack: 5 } }, '2026-11-24|mardi': { ex: {}, warm: 3 } } }, DEF);
-assert.deepStrictEqual(wm.logs['2026-11-23|lundi'].warm, { decline: [true, false, false] });
+assert.deepStrictEqual(wm.logs['2026-11-23|lundi'].warm, { decline: [true, false, false, true] });
 assert.deepStrictEqual(wm.logs['2026-11-23|mardi'].warm, {});
 assert.ok(!('warm' in mig.logs['2026-11-23|lundi']), 'ancienne séance inchangée');
+{
+  const key='2026-11-23|lundi', row={reps:'10-12',pct:0.5,rest:45};
+  const log={ex:{},warm:{x:Array(6).fill(true)},warmPlan:{x:Array(6).fill(row),y:[],bad:[{...row,rest:-1}],long:Array(7).fill(row)}};
+  const saved=L.migrate({v:2,logs:{[key]:log}},DEF).logs[key];
+  assert.deepStrictEqual(saved.warm,log.warm);
+  assert.deepStrictEqual(saved.warmPlan,{x:log.warmPlan.x,y:[]});
+  const list=[{id:'x',big:true},{id:'y',big:true}];
+  assert.deepStrictEqual(L.warmupFor(list,0,saved),log.warmPlan.x);
+  assert.deepStrictEqual(L.warmupFor(list,1,saved),[]);
+  assert.strictEqual(L.warmupFor(list,1,{}).length,3);
+  assert.deepStrictEqual(L.warmupFor([{id:'x',unit:'s'}],0,saved),[]);
+}
 // Check-in articulaire : zones du profil et réponses contrôlées ; une zone sans réponse n'est pas « Rien » (0)
 const pz = trackedZones => L.migrate({ v: 2, logs: {}, profile: { prenom: 'X', sexe: 'f', taille: 170, start: null, trackedZones } }, DEF).profile.trackedZones;
 const zA = { id: 'zA', label: 'Zone A', tags: ['joint:chevilles', 'pattern:tirage'] };

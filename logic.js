@@ -1411,9 +1411,10 @@ function warmRest(pct, heavy) { return pct <= 0.55 ? 45 : pct <= 0.75 ? 60 : hea
 
 // Séries d'échauffement W (PRD) de l'exercice idx. list = exercices de la séance, dans l'ordre
 const WARM_HEAVY = [['10', 0.4], ['6', 0.65], ['3', 0.85]], WARM_SECOND = [['10', 0.5], ['5', 0.75]], WARM_ISO = [['10-12', 0.5]];
-function warmupFor(list, idx) {
+function warmupFor(list, idx, log) {
   const e = list[idx];
   if (e.unit === 's') return [];
+  if (log?.warmPlan?.[e.id]) return log.warmPlan[e.id];
   // Liste perso (écran Modifier le programme) : remplace le calcul, [] = aucune série W
   if (Array.isArray(e.warm)) return e.warm.map(x => ({ reps: String(x.reps), pct: x.pct, rest: x.rest }));
   if (e.cat === 'postural') return [];
@@ -1564,7 +1565,18 @@ function cleanCheckin(v) {
 // Séries W cochées d'une séance : { exercice: [true, false…] }
 function cleanWarm(w) {
   const out = {};
-  for (const [id, a] of Object.entries(isObj(w) ? w : {})) if (isId(id) && Array.isArray(a)) out[id] = Array.from(a.slice(0, 3), v => v === true);
+  for (const [id, a] of Object.entries(isObj(w) ? w : {})) if (isId(id) && Array.isArray(a)) out[id] = Array.from(a.slice(0, 6), v => v === true);
+  return out;
+}
+
+function cleanWarmPlan(plan) {
+  const out = {};
+  for (const [id, rows] of Object.entries(isObj(plan) ? plan : {})) {
+    if (!isId(id) || !Array.isArray(rows) || rows.length > 6) continue;
+    // La série automatique d’isolation peut conserver sa fourchette après un ajout.
+    if (rows.every(x => isObj(x) && typeof x.reps==='string' && isWarm({...x,reps:x.reps==='10-12'?10:Number(x.reps)})))
+      out[id]=rows.map(x=>({reps:x.reps==='10-12'?'10-12':String(Number(x.reps)),pct:x.pct,rest:x.rest}));
+  }
   return out;
 }
 
@@ -2039,7 +2051,7 @@ function migrate(d, defaultProgram, today) {
       key = mondayOf(log.start > 0 ? new Date(log.start).toLocaleDateString('sv-SE') : isDate(log.date) ? log.date : weekKey(+w));
       while (logs[key + '|' + sid]) key = addDays(key, -7);
     }
-    logs[key + '|' + sid] = { ...log, ex, ...('plateau' in log && {plateau:cleanPlateau(log.plateau)}), ...('volume' in log && {volume:cleanVolume(log.volume)}), ...('decisions' in log && { decisions: cleanDecisions(log.decisions) }), ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
+    logs[key + '|' + sid] = { ...log, ex, ...('plateau' in log && {plateau:cleanPlateau(log.plateau)}), ...('volume' in log && {volume:cleanVolume(log.volume)}), ...('decisions' in log && { decisions: cleanDecisions(log.decisions) }), ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('warmPlan' in log && { warmPlan: cleanWarmPlan(log.warmPlan) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
   }
   const fatigue = {};
   for (const [k, f] of Object.entries(isObj(d.fatigue) ? d.fatigue : {})) {

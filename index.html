@@ -82,6 +82,13 @@ table.sets tr.cur td{background:var(--card2)}
 table.sets input,table.sets select{min-height:44px;font-size:17px}
 table.sets select{width:100%;min-width:74px;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px}
 table.sets .check{width:44px;height:44px}
+.warm-add,.warm-edit{min-height:44px;min-width:44px;font-size:14px;color:var(--acc);padding:4px 8px}
+.warm-edit{white-space:nowrap;padding:2px 4px}
+.warm-dialog label{display:grid;grid-template-columns:1fr 90px;align-items:center;gap:8px;margin:12px 0}
+.warm-dialog input{min-height:44px;text-align:center}
+.warm-dialog select{min-height:44px;background:var(--card2);color:var(--txt);border:1px solid var(--line);border-radius:10px;font:inherit}
+[data-a="warm-save"]{display:block;width:100%;margin:6px 0}
+.warm-dialog [data-remove]{width:100%;margin-top:12px;color:var(--danger)}
 input[type=number],input[type=date],input[type=month]{width:100%;font:inherit;color:var(--txt);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:8px}
 input:focus{outline:none;border-color:var(--acc)}
 input[type=range]{width:100%;accent-color:var(--acc)}
@@ -228,16 +235,24 @@ nav svg{width:22px;height:22px}
 .cycles input{min-width:0}
 .hist-dialog::backdrop{background:#000b}
 .rir-pick{padding:0;min-height:44px;font:600 18px 'Barlow Condensed',sans-serif}
-.cur .rir-pick,.rir-test,.rir-choice.selected{color:var(--acc);border-color:var(--acc);background:#342919}
+.rir-0{--reserve:#ff7070}
+.rir-1{--reserve:#ff9c52}
+.rir-2{--reserve:#facc4d}
+.rir-3{--reserve:#a5dc60}
+.rir-4,.rir-5{--reserve:#40d69b}
+.rir-test{color:var(--acc);border-color:var(--acc);background:#342919}
 .rir-dialog{width:min(94vw,460px);overscroll-behavior:contain}
 .rir-dialog h1{line-height:1.15;margin:8px 0}
 .rir-dialog p{margin:10px 0}
 .rir-caption{font-size:13px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--acc)}
 .rir-choice{display:flex;align-items:center;text-align:left;width:100%;gap:12px;margin:6px 0;padding:8px 10px;font-weight:500;line-height:1.3}
-.rir-choice b{background:var(--bg);color:var(--acc);border-radius:9px;min-width:34px;height:34px;display:grid;place-items:center;font-size:21px}
-.rir-choice small{display:block;color:#b9bfca;font-size:14px;font-weight:400}
+.rir-choice b{background:var(--reserve);color:var(--on-acc);border-radius:9px;min-width:34px;height:34px;display:grid;place-items:center;font-size:21px}
+.set-row .rir-pick{color:var(--reserve,var(--txt));border-color:var(--reserve,var(--line));background:var(--card2)}
+.cur .rir-pick{border-color:var(--reserve,var(--acc))}
+.rir-choice.selected{border-color:var(--reserve);background:var(--bg)}
+.rir-choice.selected:after{content:'✓';color:var(--reserve)}
 .rir-choice:after{content:'›';margin-left:auto;color:var(--mut);font-size:20px}
-.rir-choice:hover,.rir-pick:hover{border-color:var(--acc)}
+.rir-choice:hover,.rir-pick:hover{border-color:var(--reserve,var(--acc))}
 .rir-dialog .row button{padding:6px 10px;font-size:15px}
 .rir-dialog .row button+button,.rir-dialog .row button:first-child{flex:1}
 .rir-memory{margin:12px 0;padding:12px 14px;background:var(--bg);border-radius:12px}
@@ -314,13 +329,12 @@ nav svg{width:22px;height:22px}
   <button data-tab="stats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Progrès</button>
   <button data-tab="prof"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Profil</button>
 </nav>
-<script src="ciqual.js?v=104"></script>
-<script src="logic.js?v=104"></script>
-<script src="programme-defaut.js?v=104"></script>
-<script src="catalogue.js?v=104"></script>
-<script src="body-data.js?v=104"></script>
-<script src="body.js?v=104"></script>
-<script src="watch.js?v=104"></script>
-<script src="app.js?v=104"></script>
+<script src="ciqual.js?v=105"></script>
+<script src="logic.js?v=105"></script>
+<script src="programme-defaut.js?v=105"></script>
+<script src="catalogue.js?v=105"></script>
+<script src="body-data.js?v=105"></script>
+<script src="body.js?v=105"></script>
+<script src="app.js?v=105"></script>
 </body>
 </html>

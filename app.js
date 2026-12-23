@@ -523,14 +523,6 @@ function viewFocus() {
   let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="back" aria-label="Retour à la séance" style="padding:4px 10px;font-size:22px">‹</button><div class="disp" style="flex:1;font-weight:700;font-size:21px">${esc(s.name)}</div><span class="mut">${pi + 1} / ${pages.length}</span></div>`;
   h += `<div class="mut" id="elapsed">${log.start ? '' : 'Pas commencée'}</div><div class="bar" style="margin:6px 0 14px"><div style="width:${pct}%"></div></div>`;
   h += `<div class="card">`;
-  if (!log.done && typeof navigator !== 'undefined' && navigator.mediaSession?.setActionHandler) {
-    h += `<div class="row"><button class="ghost" style="min-height:44px" data-a="watch" aria-pressed="${!!ui.watch}">${ui.watch?'Désactiver':'Activer'} la montre</button><span class="mut">COROS · PACE 3</span></div>
-      <div id="watch-status" class="mut" role="status">${esc(ui.watchError || '')}</div>
-      <details class="more"><summary>Commandes de la montre</summary>
-      <p>Ouvre « Musique du téléphone ». Suivant valide la série en surbrillance avec les valeurs affichées. Si une fourchette apparaît, saisis les répétitions avant de valider. Les échauffements et les exercices en durée restent manuels.</p>
-      <p>Pause et Lecture contrôlent le repos. Précédent annule la dernière validation faite à distance sur cette page. En superset, valide A puis B.</p>
-      <p>Un son discret toutes les 12 secondes maintient le lecteur actif. Les écouteurs et la notification Android peuvent aussi envoyer ces commandes. Quitter la fiche coupe la télécommande.</p></details>`;
-  }
   if (two) h += `<div class="sslab">Superset · enchaîne sans pause, repos après ${esc(info[1].e.n)}</div>`;
   const ssr = two ? ssRest(info[0].e, info[1].e) : 0;
   for (const x of info) h += exHead(x, { s, log, w, f, sid, key, two, ssr });
@@ -592,13 +584,26 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two, ssr }) {
 
 // Séries W d'un exercice de la page (superset : repérées A ou B)
 function warmTable({ e, tag, sets, hint }, exs, log) {
-  const warm = warmupFor(exs, exs.indexOf(e)), wDone = (log.warm || {})[e.id] || [], wKg = sets[0] && sets[0].kg != null ? sets[0].kg : hint.kg;
-  if (!warm.length) return '';
-  let h = `<table class="sets${tag ? ' ss-' + tag.toLowerCase() : ''}"><caption class="mut">Échauffement${tag ? ` · ${tag} ${esc(e.n)}` : ''}</caption><tr><th>Série</th><th>Reps</th><th>Charge</th><th>Repos</th><th></th></tr>`;
+  if (e.unit==='s') return '';
+  const warm = warmupFor(exs, exs.indexOf(e),log), wDone = log.warm?.[e.id] || [], wKg = sets[0]?.kg ?? hint.kg;
+  const name = `Échauffement${tag ? ` · ${tag} ${esc(e.n)}` : ''}`;
+  const add = !log.done && warm.length<6 ? `<button class="ghost warm-add" data-a="warm-edit" data-ex="${e.id}" aria-label="Ajouter une série d’échauffement · ${esc(e.n)}">+ ${warm.length?'Ajouter':name}</button>` : '';
+  let keep='';
+  if (!log.done && log.warmPlan?.[e.id]) {
+    const same=Array.isArray(e.warm) && e.warm.length===warm.length && e.warm.every((x,i)=>
+      x.reps===Number(warm[i].reps) && x.pct===warm[i].pct && x.rest===warm[i].rest);
+    if (e.orig) keep='<p class="mut">Remplacement temporaire · échauffement limité à cette séance.</p>';
+    else if (same) keep='<p class="mut" role="status">✓ Échauffement enregistré dans le programme</p>';
+    else keep=`<button class="ghost warm-add" data-a="warm-save" data-ex="${e.id}">Enregistrer dans mon programme</button>`;
+  }
+  if (!warm.length) return add+keep;
+  let h = `<table class="sets${tag ? ' ss-' + tag.toLowerCase() : ''}"><caption class="mut"><div class="row"><span>${name}</span>${add}</div></caption><tr><th>Série</th><th>Reps</th><th>Charge</th><th>Repos</th><th></th></tr>`;
   warm.forEach((x, i) => {
-    h += `<tr><td>${tag}W${i + 1}</td><td>${x.reps}</td><td data-wpct="${x.pct}">${warmLoad(e, wKg, x.pct)}</td><td>${mmss(x.rest)}</td><td><button class="check ${wDone[i] ? 'on' : ''}" data-a="warm" data-ex="${e.id}" data-w="${i}" aria-pressed="${!!wDone[i]}" aria-label="Série d'échauffement ${i + 1} faite${tag ? ', ' + esc(e.n) : ''}">${wDone[i] ? '✓' : ''}</button></td></tr>`;
+    const label=tag+'W'+(i+1);
+    const edit=log.done?label:`<button class="ghost warm-edit" data-a="warm-edit" data-ex="${e.id}" data-w="${i}" aria-label="Modifier ou supprimer ${label}">${label} ✎</button>`;
+    h += `<tr><td>${edit}</td><td>${x.reps}</td><td data-wpct="${x.pct}" data-ex="${e.id}">${warmLoad(e, wKg, x.pct)}</td><td>${mmss(x.rest)}</td><td><button class="check ${wDone[i] ? 'on' : ''}" data-a="warm" data-ex="${e.id}" data-w="${i}" aria-pressed="${!!wDone[i]}" aria-label="Série d'échauffement ${i + 1} faite${tag ? ', ' + esc(e.n) : ''}">${wDone[i] ? '✓' : ''}</button></td></tr>`;
   });
-  return h + `</table>`;
+  return h + `</table>` + keep;
 }
 
 // Une ligne de série. Superset : légende autonome au-dessus (A · S1, nom, unités), car A et B peuvent avoir des unités différentes
@@ -648,16 +653,15 @@ function showRir(id,i,startTest=false) {
   }
   function picker() {
     const choices=[
-      ['Aucune de plus','La prochaine rep ne passerait pas sans changer de technique.'],
-      ['Encore une','La dernière rep a demandé un effort presque maximal.'],
-      ['Encore deux','La montée ralentit malgré ton effort pour accélérer.'],
-      ['Encore trois','L’effort est net, le mouvement reste maîtrisé.'],
-      ['Quatre ou plus','Le mouvement reste fluide et le rythme régulier.']
+      'La prochaine rep ne passerait pas sans changer de technique.',
+      'La dernière rep a demandé un effort presque maximal.',
+      'La montée ralentit malgré ton effort pour accélérer.',
+      'L’effort est net, le mouvement reste maîtrisé.',
+      'Le mouvement reste fluide et le rythme régulier.'
     ];
     // Garder 5+ accessible si le programme le demande ou pour retoucher une ancienne valeur.
     if (String(rirFor(w,e,f)).includes('5') || x.rir===5) {
-      choices[4][0]='Encore quatre';
-      choices.push(['Cinq ou plus','La série reste facile.']);
+      choices.push('La série reste facile.');
     }
     const last=lastCalibration(db.logs,id);
     const count=reps.value || (/^\d+$/.test(reps.placeholder)?reps.placeholder:'');
@@ -665,10 +669,10 @@ function showRir(id,i,startTest=false) {
       (!x.done && kg.value && count ? `<div class="tag c">Ton choix valide ${esc(kg.value)} kg × ${esc(count)} reps</div>` : '')+
       '<p class="mut">Même charge, même amplitude, sans pause. Ces sensations varient selon la personne et l’exercice.</p>'+
       '<p class="mut">'+(i===n-1?'Dernière série : RIR visé '+esc(rirFor(w,e,f))+'.':'RIR visé '+esc(rirFor(w,e,f))+' à la dernière série. Cette série peut garder plus de réserve.')+'</p>';
-    choices.forEach(([label,cue],v)=>{
+    for (let v=choices.length-1; v>=0; v--) {
       const value=v===choices.length-1?v+'+':String(v);
-      html+=button(value,`<b>${value}</b><span>${label}<small>${cue}</small></span>`,'rir-choice'+(rirLabel(x)===value?' selected':''));
-    });
+      html+=button(value,`<b>${value}</b><span>${choices[v]}</span>`,'rir-choice rir-'+v+(rirLabel(x)===value?' selected':''));
+    }
     html+='<div class="row">'+button('?','Je ne sais pas','ghost')+button('stop','Série interrompue','ghost')+'</div>';
     if (last) html+=`<div class="rir-memory"><div class="rir-caption">Dernier étalonnage · ${shortDate(last.date)}/${last.date.slice(0,4)}</div>
       <div class="row"><span>RIR estimé <b>${last.guess}</b></span><span>RIR observé <b>${last.extra}</b></span></div>
@@ -792,7 +796,7 @@ function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
     return h + `</div>`;
   }
   const kg = x.kg ?? sets.slice(0, i).reverse().find(p => p && p.kg != null)?.kg ?? hint.kg ?? '';
-  h += `<input ${x.calibration?'readonly':''} type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, série ${i + 1}${who}"><span class="x" aria-hidden="true">×</span><input ${x.calibration?'readonly':''} type="number" inputmode="numeric" min="0" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}${who}"><button class="rir-pick" data-a="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR série ${i+1}${who} · ${rirLabel(x)}" aria-haspopup="dialog">${rirLabel(x)}</button><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}${who}">${x.done ? '✓' : ''}</button></div>`;
+  h += `<input ${x.calibration?'readonly':''} type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, série ${i + 1}${who}"><span class="x" aria-hidden="true">×</span><input ${x.calibration?'readonly':''} type="number" inputmode="numeric" min="0" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}${who}"><button class="rir-pick${isRir(x.rir)?' rir-'+x.rir:''}" data-a="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR série ${i+1}${who} · ${rirLabel(x)}" aria-haspopup="dialog">${rirLabel(x)}</button><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}${who}">${x.done ? '✓' : ''}</button></div>`;
   return h + `</div>`;
 }
 
@@ -889,6 +893,99 @@ function warmLoad(e, kg, pct) {
   return v === null ? p : `${String(v).replace('.', ',')} kg <span class="mut">${p}</span>`;
 }
 
+// Enregistrement explicite de la liste complète, sans les coches de la séance.
+function saveWarmProgram(id) {
+  const {s,sid,log,exs}=sessionState(), e=exs.find(x=>x.id===id), rows=log.warmPlan?.[id];
+  if (!e || e.orig || e.unit==='s' || log.done || !rows) return;
+  const pending=db.pendingEdit;
+  const find=p=>p?.sessions.find(x=>x.id===sid)?.ex.findIndex(x=>x.id===id && x.unit!=='s') ?? -1;
+  const current=find(baseProgram()), future=find(pending?.program);
+  if (current<0) return;
+  const dlg=document.createElement('dialog');
+  dlg.className='hist-dialog warm-dialog';
+  dlg.setAttribute('aria-labelledby','warm-save-title');
+  dlg.innerHTML=`<form>
+    <h1 id="warm-save-title">Enregistrer l’échauffement</h1>
+    <p>${esc(s.name)} · ${esc(e.n)}</p>
+    <p class="mut">${rows.length?'Les prochaines séances reprendront ces séries.':'Cet exercice n’aura plus de série d’échauffement dans cette séance.'} Les autres séances restent inchangées.</p>
+    ${rows.map((x,i)=>`<label>W${i+1} · ${Math.round(x.pct*100)} % · ${mmss(x.rest)} ${x.reps==='10-12'
+      ? '<select aria-label="Répétitions W'+(i+1)+'"><option value="10">10 reps</option><option value="11">11 reps</option><option value="12">12 reps</option></select>'
+      : '<span>'+x.reps+' reps</span>'}</label>`).join('')}
+    ${pending?`<p class="mut">${future>=0?'Cet échauffement remplacera aussi celui prévu':'Cet exercice ne figure plus dans cette séance du programme prévu'} le ${shortDate(pending.date)}.</p>`:''}
+    <p role="alert"></p>
+    <div class="row"><button type="button" class="ghost">Annuler</button><button class="primary">Enregistrer</button></div>
+  </form>`;
+  const form=dlg.querySelector('form'), err=form.querySelector('[role=alert]');
+  form.querySelector('button').onclick=()=>dlg.close();
+  form.onsubmit=ev=>{
+    ev.preventDefault();
+    const inputs=form.querySelectorAll('label');
+    const warm=rows.map((x,i)=>({...x,reps:Number(inputs[i].querySelector('select')?.value ?? x.reps)}));
+    const program=editEx(baseProgram(),sid,current,{warm});
+    const planned=future>=0 ? editEx(pending.program,sid,future,{warm}) : null;
+    if (validateProgram(program).length || (planned && validateProgram(planned).length)) {
+      err.textContent='Échauffement incompatible avec le programme. Tes réglages du jour sont conservés.';
+      return;
+    }
+    const previous=db.program, previousPlan=pending?.program;
+    db.program=program;
+    if (planned) pending.program=planned;
+    log.warmPlan[id]=warm.map(x=>({...x,reps:String(x.reps)}));
+    try { save(); } catch {
+      db.program=previous;
+      if (planned) pending.program=previousPlan;
+      log.warmPlan[id]=rows;
+      err.textContent='Enregistrement impossible. Vérifie l’espace libre.';
+      return;
+    }
+    applyProgram(); dlg.close(); render();
+  };
+  dlg.onclose=()=>dlg.remove();
+  document.body.appendChild(dlg); dlg.showModal();
+}
+
+// Toute modification reste locale à la séance jusqu’à l’enregistrement explicite.
+function editSessionWarm(id,index) {
+  const {log,exs}=sessionState(), idx=exs.findIndex(e=>e.id===id);
+  if (log.done || idx<0 || exs[idx].unit==='s') return;
+  const rows=warmupFor(exs,idx,log).slice(), add=index===undefined, i=add?rows.length:Number(index);
+  if (add ? i>=6 : !rows[i]) return;
+  const x=rows[i] || rows.at(-1) || {reps:'10',pct:0.5,rest:60};
+  const range=!add && x.reps==='10-12';
+  const dlg=document.createElement('dialog');
+  dlg.className='hist-dialog warm-dialog';
+  dlg.setAttribute('aria-labelledby','warm-title');
+  dlg.innerHTML=`<form><h1 id="warm-title">Échauffement · W${i+1}</h1>
+    <p class="mut">${esc(exs[idx].n)} · ${exs[idx].orig?'Cette séance uniquement':'Tu pourras ensuite enregistrer l’échauffement dans ton programme.'}</p>
+    <label>Répétitions<input name="reps" type="number" inputmode="numeric" min="1" max="30" ${range?'placeholder="10-12"':'required value="'+parseInt(x.reps,10)+'"'}></label>
+    <label>Charge de travail (%)<input name="pct" type="number" inputmode="numeric" min="10" max="95" required value="${Math.round(x.pct*100)}"></label>
+    <label>Repos (s)<input name="rest" type="number" inputmode="numeric" min="0" max="600" required value="${x.rest}"></label>
+    <div class="row"><button type="button" class="ghost" data-cancel>Annuler</button><button class="primary">${add?'Ajouter':'Enregistrer'}</button></div>
+    ${add?'':'<button type="button" class="ghost" data-remove>Supprimer cette série</button>'}</form>`;
+  const form=dlg.querySelector('form');
+  function apply() {
+    log.warmPlan ||= {};
+    log.warmPlan[id]=rows;
+    save(); dlg.close(); render();
+  }
+  form.onsubmit=ev=>{
+    ev.preventDefault();
+    const {reps,pct,rest}=form.elements;
+    rows[i]={reps:reps.value?String(reps.valueAsNumber):'10-12',pct:pct.valueAsNumber/100,rest:rest.valueAsNumber};
+    apply();
+  };
+  if (!add) dlg.querySelector('[data-remove]').onclick=()=>{
+    const checks=log.warm?.[id];
+    if (checks?.[i] && !confirm('Supprimer cette série d’échauffement déjà validée ?')) return;
+    rows.splice(i,1);
+    checks?.splice(i,1);
+    apply();
+  };
+  dlg.querySelector('[data-cancel]').onclick=()=>dlg.close();
+  dlg.onclose=()=>dlg.remove();
+  document.body.appendChild(dlg); dlg.showModal();
+}
+
 // Les séries W sont rangées dans log.warm, jamais avec les vraies séries : elles ne comptent dans aucune statistique
 function toggleWarm(id, i) {
   const { log, exs } = sessionState(), idx = exs.findIndex(e => e.id === id);
@@ -898,7 +995,9 @@ function toggleWarm(id, i) {
   arr[i] = !arr[i];
   if (arr[i]) {
     if (!log.start) log.start = Date.now();
-    startRest(warmupFor(exs, idx)[i].rest);
+    const rest=warmupFor(exs,idx,log)[i].rest;
+    if (rest) startRest(rest);
+    else ui.rest=null;
   }
   save(); render();
 }
@@ -910,8 +1009,7 @@ function setField(x, inp) {
   x[inp.dataset.in] = v === '' || v === 'stop' ? undefined : +v;
 }
 
-function toggleSet(exId, i, remote = false) {
-  if (!remote && ui.watch) ui.watch.undo = null;
+function toggleSet(exId, i) {
   const key = wk(), log = logFor(key, ui.sid);
   if (ui.hold && ui.hold.ex === exId && ui.hold.i === i) stopHold();
   const sets = log.ex[exId] || (log.ex[exId] = []), sec = (sessionState().exs.find(e => e.id === exId) || {}).unit === 's';
@@ -971,7 +1069,6 @@ function tick() {
     $('#restT').textContent = (ui.rest.pausedMs ? 'Ⅱ ' : '') + mmss(left);
     $('#ring').setAttribute('stroke-dashoffset', (175.9 * (1 - left / ui.rest.total)).toFixed(1));
   }
-  if (ui.watch) watchDisplay();
 }
 // iPhone : pas de vibration, et le son ne part que s'il a été débloqué par un toucher
 let ac = null;
@@ -2692,7 +2789,7 @@ const appVersion = new URL(document.currentScript.src).searchParams.get("v");
 function viewProf() {
   const nLogs = Object.values(db.logs).filter(l => l.done).length;
   const pr = db.profile, zones = pr.trackedZones || [], sec = PROF_SECS[ui.profSec];
-  if (!sec) return `<div class="row"><h1>Profil</h1><span class="pill">Version ${esc(appVersion)}</span></div><a class="card row" style="color:var(--txt);text-decoration:none" href="./test-coros.html"><div><b>Tester la montre COROS</b><div class="mut">PACE 3 · Commandes multimédias</div></div><span aria-hidden="true">›</span></a><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div><div class="ptiles">${profTile('me', 'prof-sec', [pr.prenom, pr.taille + ' cm', pr.sexe === 'f' ? 'Femme' : 'Homme'].map(esc).join(' · '))}${profTile('zones', 'prof-sec', zones.length ? zones.map(z => esc(z.label)).join(', ') : 'Aucune zone')}${profTile('prog', 'prof-sec', esc(P.name))}${profTile('cal', 'prof-sec', shiftCount() ? `Décalé de ${shiftCount()} sem.` : 'Décalage des semaines')}${profTile('nutri', 'prof-sec', 'Objectifs nutritionnels')}${profTile('save', 'prof-sec', 'Exporter et importer les données')}${profTile('reset', 'reset', 'Effacer toutes les données')}</div>`;
+  if (!sec) return `<div class="row"><h1>Profil</h1><span class="pill">Version ${esc(appVersion)}</span></div><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div><div class="ptiles">${profTile('me', 'prof-sec', [pr.prenom, pr.taille + ' cm', pr.sexe === 'f' ? 'Femme' : 'Homme'].map(esc).join(' · '))}${profTile('zones', 'prof-sec', zones.length ? zones.map(z => esc(z.label)).join(', ') : 'Aucune zone')}${profTile('prog', 'prof-sec', esc(P.name))}${profTile('cal', 'prof-sec', shiftCount() ? `Décalé de ${shiftCount()} sem.` : 'Décalage des semaines')}${profTile('nutri', 'prof-sec', 'Objectifs nutritionnels')}${profTile('save', 'prof-sec', 'Exporter et importer les données')}${profTile('reset', 'reset', 'Effacer toutes les données')}</div>`;
   const body = {
     me: () => `<div class="card">${profileFields(ui.profDraft || pr, 'p')}${ui.err.prof ? `<div class="err">${esc(ui.err.prof)}</div>` : ''}<button class="primary" style="width:100%;margin-top:10px" data-a="prof-save">Enregistrer le profil</button></div>`,
     zones: viewZones, prog: viewProgramCard,
@@ -2761,13 +2858,11 @@ function curPage() { const { pages } = sessionState(); return (pages.find(p => p
 function render() {
   if(ui.pe?.manual) saveManualDraft(ui.pe);
   applyNext();
-  if (ui.watch && !watchContext()) stopWatch();
   // Chronomètre de série oublié : arrêté (600 s au plus) dès qu'on quitte l'exercice
   if (ui.hold && (ui.tab !== 'work' || !ui.focus || ui.sid !== ui.hold.sid || !curPage().includes(ui.hold.ex))) stopHold();
   const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : ui.pe ? viewProgEdit() : { dash: viewDash, work: viewWork, nutri: viewNutri, stats: viewStats, prof: viewProf }[ui.tab]();
   $('#view').innerHTML = v;
   if(ui.pe?.panel==='settings') manualEnd();
-  if (ui.watch && !$('#watch-status')) stopWatch();
   document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.body.classList.toggle('focus', ui.blocked || !db.profile || !!ui.pe || (ui.tab === 'work' && !!ui.focus));
   tick(); keepAwake();
@@ -2816,7 +2911,6 @@ document.addEventListener('click', ev => {
     return downloadJson(report,'MorphoTrack-S'+report.block.from+'-S'+report.block.to+'.json');
   }
   if (a === 'chart-scope') {ui.chartScope=t.dataset.v;ui.chartWk=null;return render();}
-  if (a === 'watch') return ui.watch ? stopWatchAndRender() : startWatch();
   if (a==='cycles-open') return openCycles(t.dataset.v);
   if (ui.pe && a.startsWith('pe-')) return peClick(a, t);
   if (a === 'cancel-edit' && confirm('Annuler les modifications prévues ?')) { delete db.pendingEdit; ui.progOk='Modifications annulées.'; save(); return render(); }
@@ -3083,6 +3177,8 @@ document.addEventListener('click', ev => {
     window.scrollTo(0, 0); render();
   }
   else if (a === 'warm') toggleWarm(t.dataset.ex, +t.dataset.w);
+  else if (a === 'warm-edit') editSessionWarm(t.dataset.ex,t.dataset.w);
+  else if (a === 'warm-save') saveWarmProgram(t.dataset.ex);
   else if (a==='plateau') {
     const {s,log,exs,w}=sessionState(), e=exs.find(x=>x.id===t.dataset.ex), action=t.dataset.v;
     if(!e || log.done || doneSets(log.ex[e.id]).length) return;
@@ -3282,7 +3378,7 @@ document.addEventListener('input', ev => {
     save();
     if (i.dataset.in === 'kg' && i.dataset.i === '0') {
       const e = sessionState().exs.find(v => v.id === i.dataset.ex), kg = x.kg ?? hintFor(e, ui.sid).kg;
-      document.querySelectorAll('[data-wpct]').forEach(c => { c.innerHTML = warmLoad(e, kg, +c.dataset.wpct); });
+      document.querySelectorAll(`[data-wpct][data-ex="${e.id}"]`).forEach(c => { c.innerHTML = warmLoad(e, kg, +c.dataset.wpct); });
     }
   } else if (i.dataset.note) {
     if (i.value.trim()) db.notes[i.dataset.note] = i.value.slice(0, 300); else delete db.notes[i.dataset.note];
