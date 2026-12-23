@@ -386,12 +386,12 @@ function finishJournal({log, exs, sid, key}) {
   }
 }
 
-function decisionJournal(id, limit = Infinity) {
+function decisionJournal(id) {
   if (!id) return '';
   const all = Object.entries(db.logs).filter(([,l])=>l.done)
     .sort(([a,x],[b,y])=>a.slice(0,10).localeCompare(b.slice(0,10)) || (x.start || Date.parse(x.date) || 0)-(y.start || Date.parse(y.date) || 0));
   const items = [];
-  for (let i=all.length-1; i>=0 && items.length<limit; i--) {
+  for (let i=all.length-1; i>=0; i--) {
     const [k,l] = all[i], [key,sid] = k.split('|');
     if (!doneSets(l.ex[id]).length) continue;
     const s = l.recorded || P.sessions.find(x=>x.id===sid), entry = l.decisions?.[id] || {};
@@ -416,7 +416,6 @@ function decisionJournal(id, limit = Infinity) {
       ${field('Après la première série',entry.advice || (entry.goal ? 'Aucun ajustement proposé.' : ''))}
       ${field('Bilan articulaire',entry.joints)}${field('Fin de séance',reason)}</details>`);
   }
-  if (limit !== Infinity) return items.length ? `<details class="more"><summary>Journal · dernières séances (${items.length})</summary>${items.join('')}</details>` : '';
   return '<h2>Journal des décisions</h2><div class="card">'+(items.join('') || '<div class="mut">Le journal apparaîtra après ta première séance terminée.</div>')+'</div>';
 }
 
@@ -526,7 +525,7 @@ function viewFocus() {
   h += `<div class="card">`;
   if (two) h += `<div class="sslab">Superset · enchaîne sans pause, repos après ${esc(info[1].e.n)}</div>`;
   const ssr = two ? ssRest(info[0].e, info[1].e) : 0;
-  for (const x of info) h += exHead(x, { s, log, w, f, sid, key, two, ssr });
+  for (const x of info) h += exHead(x, { s, log, w, f, sid, two, ssr });
   for (const x of info) h += warmTable(x, exs, log);
   if (!two) h += info[0].e.unit === 's' ? `<div class="sethead t" aria-hidden="true"><span></span><span style="text-align:center">secondes</span><span></span><span></span><span></span></div>` : `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
   for (const [k, i] of order) {
@@ -556,9 +555,9 @@ function viewFocus() {
   return h;
 }
 
-// En-tête d'un exercice de la page : nom, consignes, remplacement, alertes, objectif, note perso, dernières séances.
-// Superset : badge A/B, note et dernières séances repliées (S1 reste près du haut)
-function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two, ssr }) {
+// En-tête d'un exercice de la page : nom, consignes, remplacement, alertes, objectif, note perso.
+// Superset : badge A/B, note repliée (S1 reste près du haut). Historique et journal : dans Progrès seulement, pour rester sur la séance
+function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, two, ssr }) {
   const sec = e.unit === 's';
   let h = `<div class="${two ? 'ssh ss-' + tag.toLowerCase() : ''}"><div class="disp">${two ? `<span class="ssb ssb-${tag.toLowerCase()}">${tag}</span> ` : ''}${esc(e.n)}</div>`;
   if (e.orig) h += `<div class="mut">Remplace « ${esc(s.ex.find(x => x.id === e.orig).n)} » pour cette séance.</div>`;
@@ -571,15 +570,8 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, key, two, ssr }) {
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   if (!sec) h += volumeActions(e, s, log);
   h += trendCard(e, s, log, w);
-  if (!sec) {
-    const recent = performanceRows(db.logs,e.id).filter(r=>r.k !== key+'|'+sid).slice(0,3);
-    if (recent.length) h += `<details class="more"><summary>Dernières séances</summary>${recent.map(r=>performanceCard(r,false)).join('')}</details>`;
-    h += decisionJournal(e.id,3);
-  }
   const note = db.notes[e.id] || '';
   h += `<details class="more"${note && !two ? ' open' : ''}><summary>Note perso${two ? '' : ' (réglages, banc, poulie)'}</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
-  const lastTimes = sec ? pastTimes(db.logs, e, sid, key, Date.now()).slice(-3).reverse() : [];
-  if (lastTimes.length) h += `<details class="more"><summary>Dernières séances</summary>${lastTimes.map(t => `<div style="padding:4px 0"><span class="mut">Sem. du ${shortDate(t.key)} :</span> ${t.sets.map(x => `${sec ? `${x.reps} s` : `${fmt(x.kg)} kg × ${x.reps}`}${x.stop ? ' (arrêt)' : isRir(x.rir) ? ` RIR ${x.rir === 5 ? '5+' : x.rir}` : ''}`).join(' · ')}</div>`).join('')}</details>`;
   return h + `</div>`;
 }
 
@@ -1507,14 +1499,14 @@ function stopScan() {
 // ---------- Analytics ----------
 const historyDate = r => (r.dated ? '' : 'Semaine du ') + frDate(r.date);
 const loadLabel = kg => kg === 0 ? 'PDC' : String(kg).replace('.',',')+' kg';
-function performanceCard(r, editable, prev) {
+function performanceCard(r, prev) {
   const session = db.logs[r.k].decisions?.[r.id]?.session || db.logs[r.k].recorded?.name || P.sessions.find(s=>s.id===r.sid)?.name || r.sid;
   const comparable = comparablePerformance(db.logs,P.linked,r,prev);
   const delta = comparable ? r.reps - prev.reps : 0;
   const change = !comparable ? '' : !delta ? ' · Stable' : ` · ${delta>0?'+':''}${delta} rép.`;
   return `<div class="card" data-history="${esc(r.k)}">
     <div class="row"><div><b>${esc(historyDate(r))}</b><div class="mut">${esc(session)}${db.logs[r.k].plateau?.[r.id]?.action==='ease'?' · Décharge ponctuelle':''}${r.light?' · Allégée':''}${r.edited?' · Corrigée':''}</div></div>
-    </div>${editable ? `<div class="pe-tools"><button class="ghost" data-a="date-edit" data-k="${esc(r.k)}">Modifier la date</button><button class="ghost" data-a="history-edit" data-k="${esc(r.k)}">Modifier les séries</button></div>` : ''}
+    </div><div class="pe-tools"><button class="ghost" data-a="date-edit" data-k="${esc(r.k)}">Modifier la date</button><button class="ghost" data-a="history-edit" data-k="${esc(r.k)}">Modifier les séries</button></div>
     <div class="hist-sets">${r.sets.map((s,i)=>`<div class="hist-set"><small>Série ${i+1}</small><strong>${esc(s.reps)}</strong>${esc(loadLabel(s.kg))}<small>${s.stop?'Arrêt':'RIR '+rirLabel(s)}</small></div>`).join('')}</div>
     ${r.sets.filter(s=>s.calibration).map(s=>`<p class="mut">Étalonnage après ${s.calibration.mark} reps · RIR estimé ${s.calibration.guess} · observé ${s.reps-s.calibration.mark}</p>`).join('')}
     <div class="row"><b>${esc(r.reps)} rép.${change}</b><span class="mut">${r.volume ? fmt(r.volume)+' kg au total':'Poids du corps'}</span></div></div>`;
@@ -1903,7 +1895,7 @@ function viewExerciseStats() {
   }
   h += (rows.length ? performanceChart(rows) : '<p class="mut">Aucune séance terminée pour cet exercice.</p>')+'</div>';
   if (rows.length) {
-    h += '<h2>Historique des séances</h2>'+rows.map((r,i)=>performanceCard(r,true,rows[i+1])).join('');
+    h += '<h2>Historique des séances</h2>'+rows.map((r,i)=>performanceCard(r,rows[i+1])).join('');
     h += '<details class="more"><summary>Analyse et recommandations</summary><p class="mut">Les conseils enregistrés restent ceux du jour de la séance, même après correction.</p>'+decisionJournal(ui.chartEx)+'</details>';
   }
   h += '<details class="more"><summary>Tendances de tous les exercices</summary>'+trendSummary()+'</details>';

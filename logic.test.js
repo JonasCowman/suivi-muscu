@@ -449,7 +449,10 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.equal(entry.advice,advice);
     log.done = true; log.date = today(); finishJournal(current);
     assert(entry.reason);
-    assert.equal(decisionJournal(e.id,3).split('Reconstitué').length-1,2);
+    // Historique et journal dans Progrès seulement, jamais pendant la séance (23/12/2026)
+    ui.open = e.id;
+    const page = viewFocus();
+    assert(page.includes('Note perso') && !/Dernières séances|Journal/.test(page));
     assert.equal(decisionJournal(e.id).split('Reconstitué').length-1,3);
     db.profile.trackedZones = [{id:'test',label:'<test>',tags:exTags(e)}];
     log.checkin = {test:2}; finishJournal(current);
