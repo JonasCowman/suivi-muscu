@@ -441,6 +441,8 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.equal(changed[0].kg,22.5);
     assert(changed[0].stop);
     assert.equal(changed.length,2);
+    // Chaque état a son signe et garde son nom écrit
+    for (const [state,name] of Object.entries(TREND_NAMES)) assert(TREND_SIGNS[state] && trendBadge({state}).endsWith('</i>'+name+'</span>'));
     captureTrendMeta(sessionState());
     assert.equal(sessionState().log.trendMeta[e.id].n,plannedSets(wk(),e));
     middle.light = true;
@@ -497,6 +499,9 @@ L.setProgram(DEF);
   assert.strictEqual(a.volume,1800);
   assert.strictEqual(a.min,2);
   assert.strictEqual(a.drop,0);
+  // Écart affiché en reps : + si la dernière série monte, − si elle baisse, rien si les charges varient (23/12/2026)
+  const gap = (...sets) => L.trendRow(sets.map(([reps,kg=5]) => ({done:true,reps,kg})),sets.length,[20,50],'1').gap;
+  assert.deepStrictEqual([gap([27],[28]),gap([28],[28]),gap([27],[25]),gap([27],[28,6]),gap([27])],[1,0,-2,null,null]);
   check([a],'none');
   check([a,a],'steady');
   check([a,a,a],'plateau');

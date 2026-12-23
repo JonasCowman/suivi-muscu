@@ -737,7 +737,8 @@ function trendRow(sets, n, range, target, key) {
   const min = full ? Math.min(...work.map(s => s.rir)) : null;
   const effort = full ? effortOf(work, target) : null;
   const drop = kg !== null && n > 1 ? 100 * (1 - work[n-1].reps / work[0].reps) : null;
-  return { key, kg, n, reps, rir, min, target, effort, drop, range: range.join('-'),
+  const gap = drop === null ? null : work[n-1].reps - work[0].reps; // écart en reps affiché ; drop sert au calcul
+  return { key, kg, n, reps, rir, min, target, effort, drop, gap, range: range.join('-'),
     minKg: kg === null ? Math.min(...work.map(s => s.kg)) : null,
     first: work[0].reps, inRange: work.every(s => s.reps >= range[0] && s.reps <= range[1]),
     ...(sets.some(s=>s?.done && s.calibration) && {calibrated:true}), ...setStats(work) };

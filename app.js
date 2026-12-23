@@ -411,7 +411,7 @@ function decisionJournal(id) {
     const label = state === 'light' && l.plateau?.[id]?.action==='ease' ? 'Décharge ponctuelle' : state === 'light' ? 'Semaine allégée' : Object.hasOwn(TREND_NAMES,state) ? TREND_NAMES[state] : TREND_NAMES.none;
     const field = (title,value) => value ? `<div style="margin-top:6px"><b>${title}</b> · ${esc(value)}</div>` : '';
     const date = isDate(l.date) ? frDate(l.date) : 'Semaine du '+frDate(key);
-    items.push(`<details class="more"><summary>${esc(date)} · ${label}${saved ? '' : ' · Reconstitué'}</summary>
+    items.push(`<details class="more"><summary><span>${esc(date)} · ${Object.hasOwn(TREND_NAMES,state) ? trendSign(state)+' ' : ''}${label}${saved ? '' : ' · Reconstitué'}</span></summary>
       <div class="mut">${esc(entry.session || s?.name || sid)}${l.corrected?.[id] && saved ? ' · Conseil d’origine, avant correction' : ''}</div>
       ${field('Objectif de départ',entry.goal)}${field('Alerte au départ',entry.warning)}
       ${field('Après la première série',entry.advice || (entry.goal ? 'Aucun ajustement proposé.' : ''))}
@@ -420,9 +420,11 @@ function decisionJournal(id) {
   return '<h2>Journal des décisions</h2><div class="card">'+(items.join('') || '<div class="mut">Le journal apparaîtra après ta première séance terminée.</div>')+'</div>';
 }
 
+// Signe coloré, toujours suivi du nom : la couleur n'est jamais le seul repère. Consolidation : flèche inclinée par le style
+const TREND_SIGNS = { up: '↑', build: '↑', steady: '=', plateau: '!', down: '↓', protect: '+', none: '?' };
+const trendSign = state => `<i class="tsign t-${state}" aria-hidden="true">${TREND_SIGNS[state]}</i>`;
 function trendBadge(t) {
-  const color = {up:'#76dfa9',build:'#92c8ff',steady:'#f5d875',plateau:'#ffb464',down:'#ff9191',protect:'#ffabd2'}[t.state];
-  return `<span class="mut" style="display:block;font-size:13px;color:${color || 'inherit'}">${TREND_NAMES[t.state]}</span>`;
+  return `<span class="trend t-${t.state}">${trendSign(t.state)}${TREND_NAMES[t.state]}</span>`;
 }
 
 function plateauActions(e,s,log,w,t) {
@@ -457,7 +459,7 @@ function trendCard(e, s, log, w) {
       line('Charge (kg)', r => r.kg === null ? 'Mixte' : r.kg ? num(r.kg) : 'Corps') +
       line('Répétitions', r => r.reps) + line('RIR moyen', r => num(r.rir)) + line('RIR min.', r => num(r.min)) +
       line('RIR cible', r => r.target || '—') + line('Volume (kg)', r => num(r.volume || null)) +
-      line('1RM estimé', r => num(r.best || null)) + line('Perte (%)', r => num(r.drop)) + '</table>';
+      line('1RM estimé', r => num(r.best || null)) + line('Dernière série vs 1re (rép.)', r => r.gap === null ? '—' : r.gap > 0 ? '+'+r.gap : r.gap) + '</table>';
     if (rows.some(r => r.rir === null)) h += '<p>RIR incomplet. Comparaison quantitative uniquement pour les séances concernées.</p>';
     if (rows.some(r => r.calibrated)) h += '<p>Pour comparer les séances, ce tableau s’arrête au point d’estimation de chaque étalonnage. L’historique inclut toutes les répétitions.</p>';
   }
@@ -477,7 +479,7 @@ function trendSummary() {
   const count = groups.down?.length || 0, f = db.fatigue[wk()] || db.fatigue[addDays(wk(),-7)];
   const note = !count ? '' : !f ? 'Pense à compléter ton bilan de fatigue.' : count > 1 && f.count >= 2 ? 'Plusieurs exercices en baisse. Consulte les conseils de récupération du bilan de fatigue.' : 'Vérifie la charge, l’exécution et les gênes sur les exercices en baisse.';
   return '<h2>Tendances par exercice</h2><div class="card">' + Object.keys(TREND_NAMES).filter(k => groups[k]).map(k =>
-    `<details class="more"><summary>${TREND_NAMES[k]} · ${groups[k].length}</summary>${groups[k].map(n=>'<div class="mut">'+esc(n)+'</div>').join('')}</details>`).join('') + (note ? '<p>'+note+'</p>' : '') + '</div>';
+    `<details class="more"><summary>${trendBadge({state:k})}<span>&nbsp;· ${groups[k].length}</span></summary>${groups[k].map(n=>'<div class="mut">'+esc(n)+'</div>').join('')}</details>`).join('') + (note ? '<p>'+note+'</p>' : '') + '</div>';
 }
 
 function showSessionEnd(current) {
@@ -1860,7 +1862,7 @@ function viewCycleReport() {
     </details></div>
     ${viewAdaptation(r)}
     ${viewRecommendations(r)}
-    ${items?'<h2>Évolution par séance</h2><p class="mut">Le 1RM estime la charge que tu pourrais soulever une fois. La flèche compare la première et la dernière performance complète du bloc. Le volume inclut les semaines allégées. Elles sont exclues des tendances et du 1RM estimé.</p>'+items:'<p>Aucune performance en répétitions à comparer.</p>'}
+    ${items?'<h2>Évolution par séance</h2><p class="mut">Le 1RM estime la charge que tu pourrais soulever une fois. Ses deux valeurs comparent la première et la dernière performance complète du bloc. Le volume inclut les semaines allégées. Elles sont exclues des tendances et du 1RM estimé.</p>'+items:'<p>Aucune performance en répétitions à comparer.</p>'}
     <button class="primary" data-a="report-export">Exporter le bilan JSON</button>`;
 }
 
