@@ -342,7 +342,8 @@ function trendFor(e, sid, key = wk(), logs = db.logs) {
     const row = trendRow(log.ex[e.id], Number.isInteger(meta?.n) ? meta.n : n,
       savedRange?.length === 2 && savedRange.every(Number.isFinite) ? savedRange : range,
       typeof meta?.target === 'string' ? meta.target : rirFor(w,item,f), day);
-    history.push(row);
+    // Jour réel affiché : une semaine démarrée en avance range la séance sous le lundi suivant
+    history.push(row && {...row, date:calendarDate(log) || day});
   }
   const trend = exerciseTrend(history, { protection: g.state, fatigue, light: light(key) });
   const last = trend.rows.at(-1);
@@ -451,8 +452,8 @@ function trendCard(e, s, log, w) {
   let h = `<details class="more" ${actions?'open':''}><summary>${trendBadge(t)}</summary><p>${esc(t.reason)}</p>`;
   if (rows.length) {
     const line = (label,fn) => `<tr><th style="text-align:left">${label}</th>${rows.map(r => '<td>'+esc(fn(r))+'</td>').join('')}</tr>`;
-    h += '<table style="width:100%;font-size:13px;text-align:right"><caption>Séances terminées · semaine du</caption>' +
-      line('Semaine', r => r.key.slice(8)+'/'+r.key.slice(5,7)) +
+    h += '<table style="width:100%;font-size:13px;text-align:right"><caption>Séances terminées</caption>' +
+      line('Date', r => shortDate(r.date)) +
       line('Charge (kg)', r => r.kg === null ? 'Mixte' : r.kg ? num(r.kg) : 'Corps') +
       line('Répétitions', r => r.reps) + line('RIR moyen', r => num(r.rir)) + line('RIR min.', r => num(r.min)) +
       line('RIR cible', r => r.target || '—') + line('Volume (kg)', r => num(r.volume || null)) +
@@ -1533,7 +1534,8 @@ function jumpToHistory(k) {
 
 function calendarName(k) {
   const l=db.logs[k],sid=k.split('|')[1];
-  return l.recorded?.name || Object.values(l.decisions || {}).find(d=>d.session)?.session || P.sessions.find(s=>s.id===sid)?.name || sid;
+  // Nom actuel d'abord (choix de l'utilisateur, 23/12/2026) ; nom d'époque si la séance n'est plus au programme
+  return P.sessions.find(s=>s.id===sid)?.name || l.recorded?.name || Object.values(l.decisions || {}).find(d=>d.session)?.session || sid;
 }
 
 function calendarDetail(row) {
@@ -1565,7 +1567,8 @@ function viewCalendar() {
   const days=calendarDays(db.logs,month,now), events=Object.values(days).flat();
   const next=adjacentMonth(month,1), move=ui.calMove && db.logs[ui.calMove];
   const label=new Date(first+'T12:00:00').toLocaleDateString('fr-FR',{month:'long',year:'numeric'});
-  const badge=x=>`<span class="cal-badge ${x.done?'':'ongoing'}" style="--tone:${calendarColor(x.sid)}">${esc(Array.from(calendarName(x.k).trim())[0]?.toUpperCase() || '•')}</span>`;
+  const initials=calendarInitials({...Object.fromEntries(P.sessions.map(s=>[s.id,s.name])),...Object.fromEntries(events.map(x=>[x.sid,calendarName(x.k)]))});
+  const badge=x=>`<span class="cal-badge ${x.done?'':'ongoing'}" style="--tone:${calendarColor(x.sid)}">${esc(initials[x.sid])}</span>`;
   let h=`<section class="card cal" aria-label="Calendrier des séances">
     <div class="row"><b>Séances · ${events.length}</b><button class="ghost" data-a="cal-today">Aujourd’hui</button></div>
     <div class="row"><button data-a="cal-prev" aria-label="Mois précédent">‹</button><h2 aria-live="polite">${esc(label)}</h2><button data-a="cal-next" aria-label="Mois suivant" ${next>now.slice(0,7) && (move || next>end)?'disabled':''}>›</button></div>`;

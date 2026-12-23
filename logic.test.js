@@ -203,6 +203,8 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert.strictEqual(L.adjacentMonth('2026-01',-1),'2025-12');
   assert.strictEqual(L.adjacentMonth('2024-02',1),'2024-03');
   assert.notStrictEqual(L.calendarColor('upper-a'),L.calendarColor('lower-a'));
+  assert.deepStrictEqual(L.calendarInitials({a:'Pecs / Épaules',b:'Jambes A',c:'Dos / Biceps',d:'Jambes B'}),{a:'P',b:'JA',c:'D',d:'JB'});
+  assert.deepStrictEqual(L.calendarInitials({a:'Haut lourd',b:'Haut rapide mais lourd',c:' ',d:'H'}),{a:'H',b:'H',c:'•',d:'H'});
 }
 {
   const lib=require('./catalogue'), start='2027-01-04';
@@ -405,6 +407,24 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert.equal(before[0].reps,10);
     assert.equal(performanceRows(db.logs,e.id)[0].reps,10*before.length+1);
     assert.equal(trendFor(e,sid).state,'up');
+    // Semaine démarrée en avance : le tableau montre le jour réel, pas le lundi de la clé (23/12/2026)
+    {
+      const kept = recent.date, k = Object.keys(db.logs).find(x=>db.logs[x]===recent), real = addDays(k.slice(0,10),-1);
+      recent.date = real;
+      const row = trendFor(e,sid).rows.at(-1);
+      assert.deepEqual([row.key,row.date],[k.slice(0,10),real]);
+      assert(trendCard(e,P.sessions.find(s=>s.id===sid),sessionState().log,week()).includes('<td>'+shortDate(real)+'</td>'));
+      if (kept === undefined) delete recent.date; else recent.date = kept;
+      // Séance renommée : le calendrier prend le nom actuel, l'ancien reste si elle a quitté le programme
+      const old = recent.recorded;
+      recent.recorded = {...P.sessions.find(s=>s.id===sid),name:'Lundi — Ancien nom'};
+      assert.equal(calendarName(k),P.sessions.find(s=>s.id===sid).name);
+      const gone = k.slice(0,10)+'|retiree';
+      db.logs[gone] = {ex:{},recorded:{name:'Ancien nom',ex:[]}};
+      assert.equal(calendarName(gone),'Ancien nom');
+      delete db.logs[gone];
+      if (old) recent.recorded = old; else delete recent.recorded;
+    }
     assert.notEqual(JSON.stringify(hintFor(e,sid)),goal);
     assert.equal(setStats(recent.ex[e.id]).volume,setStats(before).volume+60);
     edits[0].remove = true;
