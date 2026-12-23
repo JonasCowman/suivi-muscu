@@ -2056,5 +2056,7 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
     assert(!L.canUndoAdvance(db,mon));
     assert.strictEqual(L.trainingMonday(db,'2026-12-28'),'2026-12-28');
   }
+  // Séance annulée : le journal vide recréé à l'affichage ne compte pas comme commencé
+  { const p=L.getProgram(); assert.deepStrictEqual(L.editorWeek({['2026-12-21|'+p.sessions[0].id]:{ex:{}}},'2026-12-21',p,p),{started:false,locked:false}); }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });

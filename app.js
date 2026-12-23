@@ -507,6 +507,7 @@ function viewWork() {
   };
   for (const pg of pages) h += pg.length === 2 ? `<div class="card ssbox" role="group" aria-label="Superset : ${esc(pg[0].n)} et ${esc(pg[1].n)}"><div class="sslab">Superset</div>${line(pg[0], 'ssline', 'A')}${line(pg[1], 'ssline', 'B')}</div>` : line(pg[0], 'card');
   h += `<button class="${log.done ? '' : 'ghost'}" style="width:100%;margin-top:8px" data-a="finish">${log.done ? 'Séance terminée ✓' : 'Terminer la séance'}</button>`;
+  if (log.start && !log.done) h += `<button class="ghost" style="width:100%;min-height:44px;margin-top:8px;color:var(--danger)" data-a="cancel-session">Annuler la séance</button>`;
   return h + viewJoints(log);
 }
 
@@ -3223,6 +3224,19 @@ document.addEventListener('click', ev => {
     save();
     if (l.done) return showSessionEnd(current);
     render();
+  }
+  else if (a === 'cancel-session') {
+    const { s, log } = sessionState(), n = Object.values(log.ex).reduce((t, x) => t + doneSets(x).length, 0);
+    if (!log.start || log.done) return;
+    if (!confirm(`Annuler la séance « ${s.name} » ? ${n ? n + (n > 1 ? ' séries validées seront effacées' : ' série validée sera effacée') : 'Aucune série validée'}. Toutes les saisies de cette séance seront perdues, sans retour possible.`)) return;
+    // Une série ajoutée ou retirée par cette séance a aussi changé le programme
+    for (const [id, v] of Object.entries(log.volume || {})) {
+      const sets = VOLUME_SETS[v];
+      if (sets && db.program?.sessions.find(x => x.id === s.id)?.ex.find(x => x.id === id)?.s === sets[1] && !setVolume(s.id, id, sets[0])) return;
+    }
+    delete db.logs[key + '|' + s.id];
+    ui.rest = null; ui.err = {};
+    save(); applyProgram(); render(); tick(); window.scrollTo(0, 0);
   }
   else if (a === 'rest-add' && ui.rest) { if (ui.rest.pausedMs) ui.rest.pausedMs += 30000; else ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; tick(); }
   else if (a === 'rest-skip') { ui.rest = null; tick(); }
