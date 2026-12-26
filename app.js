@@ -251,7 +251,7 @@ function viewDash() {
   if (db.next) h += `<div class="banner info"><b>${esc(db.next.name)}</b> · début le ${esc(frDate(db.next.start))}.<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="next-cancel">Annuler ce nouveau cycle</button></div>`;
   else if (end) h += `<div class="banner info">${end === 'last' ? 'Dernière semaine du programme.' : 'Programme terminé. Les séances restent allégées jusqu\'au nouveau cycle.'}<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="gen-open" data-cycle="1">Préparer un nouveau cycle</button></div>`;
   if (!m.deload && f >= 2) h += `<div class="banner ${adv.level}">Bilan de la semaine dernière : ${f} signaux. ${esc(adv.text)}</div>`;
-  if (isSunday && !db.fatigue[key]) h += `<div class="banner info row" data-a="go-fatigue" style="cursor:pointer"><span>C'est dimanche : fais ton bilan de fatigue</span><span class="chev">›</span></div>`;
+  if (isSunday && !db.fatigue[key]) h += `<button class="banner info row rowbtn" data-a="go-fatigue"><span>C'est dimanche : fais ton bilan de fatigue</span><span class="chev" aria-hidden="true">›</span></button>`;
   if (P.daily) {
     const done = !!(db.daily[t] || {}).oiseau;
     h += `<h2>Priorité quotidienne</h2><div class="card row"><div><div>${esc(P.daily.n)}</div>${P.daily.detail ? `<div class="mut">${esc(P.daily.detail)}</div>` : ''}</div><button class="check ${done ? 'on' : ''}" data-a="oiseau" aria-label="Fait aujourd'hui">${done ? '✓' : ''}</button></div>`;
@@ -263,7 +263,7 @@ function viewDash() {
   h += `<h2>Planning de la semaine</h2>`;
   for (const s of P.sessions) {
     const done = sessionDone(key, s.id);
-    h += `<div class="card row" data-a="open-session" data-sid="${s.id}" style="cursor:pointer"><span class="dot ${done ? 'done' : ''}"></span><div style="flex:1"><div>${esc(s.name)}</div><div class="mut">${done ? 'Faite' : esc(s.focus || '')}</div></div><span class="chev">›</span></div>`;
+    h += `<button class="card row rowbtn" data-a="open-session" data-sid="${s.id}"><span class="dot ${done ? 'done' : ''}"></span><div style="flex:1"><div>${esc(s.name)}</div><div class="mut">${done ? 'Faite' : esc(s.focus || '')}</div></div><span class="chev" aria-hidden="true">›</span></button>`;
   }
   h += `<button style="width:100%;min-height:44px;margin-top:12px" data-a="peek" data-v="1">Voir la semaine prochaine ›</button>`;
   h += `<div class="mut" style="margin-top:12px">${nd ? `Prochaine semaine allégée : S${nd}` : `${P.mesos.some(m => m.deload) ? 'Plus de semaine allégée prévue' : 'Semaine allégée seulement si le bilan de fatigue le demande'} · fin du programme en S${P.weeks}.`}</div>`;
@@ -508,7 +508,7 @@ function viewWork() {
   if (!log.done) h += `<button class="primary" style="width:100%;margin-bottom:12px" data-a="start">${log.start ? 'Reprendre la séance' : 'Démarrer la séance'}</button>`;
   const line = (e, cls, tag) => {
     const n = plannedSets(key, e), r = rangeFor(w, e), nDone = doneSets((log.ex[e.id] || []).slice(0, n)).length;
-    return `<div class="${cls} row" data-a="focus-ex" data-ex="${e.id}" style="cursor:pointer"><span class="dot ${nDone >= n ? 'done' : ''}"></span>${tag ? `<span class="ssb ssb-${tag.toLowerCase()}" aria-hidden="true">${tag}</span>` : ''}<div style="flex:1">${esc(e.n)}${e.unit === "s" ? "" : trendBadge(trendFor(e,sid))}</div><span class="mut">${nDone}/${n} · ${n} x ${r[0]}-${r[1]}${e.unit === 's' ? ' s' : ''}</span></div>`;
+    return `<button class="${cls} row rowbtn" data-a="focus-ex" data-ex="${e.id}"><span class="dot ${nDone >= n ? 'done' : ''}"></span>${tag ? `<span class="ssb ssb-${tag.toLowerCase()}" aria-hidden="true">${tag}</span>` : ''}<div style="flex:1">${esc(e.n)}${e.unit === "s" ? "" : trendBadge(trendFor(e,sid))}</div><span class="mut">${nDone}/${n} · ${n} x ${r[0]}-${r[1]}${e.unit === 's' ? ' s' : ''}</span></button>`;
   };
   for (const pg of pages) h += pg.length === 2 ? `<div class="card ssbox" role="group" aria-label="Superset : ${esc(pg[0].n)} et ${esc(pg[1].n)}"><div class="sslab">Superset</div>${line(pg[0], 'ssline', 'A')}${line(pg[1], 'ssline', 'B')}</div>` : line(pg[0], 'card');
   h += `<button class="${log.done ? '' : 'ghost'}" style="width:100%;margin-top:8px" data-a="finish">${log.done ? 'Séance terminée ✓' : 'Terminer la séance'}</button>`;
@@ -1053,7 +1053,9 @@ function toggleSet(exId, i) {
 }
 
 // ---------- Minuteur de repos ----------
-function startRest(sec) { ui.rest = { end: Date.now() + sec * 1000, total: sec }; ui.restEnd = 0; tick(); }
+// Repos lu par le lecteur d'écran, dans une zone hors de #view (jamais redessinée)
+const sayRest = txt => { $('#restSr').textContent = txt; };
+function startRest(sec) { ui.rest = { end: Date.now() + sec * 1000, total: sec }; ui.restEnd = 0; sayRest(''); tick(); }
 function tick() {
   const el = $('#rest');
   if (ui.tab === 'work' && ui.sid) {
@@ -1063,8 +1065,8 @@ function tick() {
   }
   if (ui.hold) { const t = $('#holdT'); if (t) t.textContent = mmss(holdSec()); if (holdSec() >= 600) { stopHold(); render(); } }
   const big = $('#bigT'), left = ui.rest ? Math.max(0, Math.round((ui.rest.pausedMs ?? (ui.rest.end - Date.now())) / 1000)) : 0;
-  if (ui.rest && restWarn(left, ui.rest.total, ui.rest.warned)) { ui.rest.warned = true; if (navigator.vibrate) navigator.vibrate(150); beep(660, [0]); }
-  if (ui.rest && left === 0) { ui.rest = null; ui.restEnd = Date.now(); if (navigator.vibrate) navigator.vibrate([300, 150, 300]); beep(); }
+  if (ui.rest && restWarn(left, ui.rest.total, ui.rest.warned)) { ui.rest.warned = true; if (navigator.vibrate) navigator.vibrate(150); beep(660, [0]); sayRest('Encore 10 secondes'); }
+  if (ui.rest && left === 0) { ui.rest = null; ui.restEnd = Date.now(); if (navigator.vibrate) navigator.vibrate([300, 150, 300]); beep(); sayRest('C\'est reparti'); }
   const over = !ui.rest && Date.now() - ui.restEnd < 15000; // "C'est reparti" reste affiché 15 s
   if (big) {
     big.textContent = ui.rest ? mmss(left) : over ? 'GO' : mmss(+big.dataset.rest);
@@ -1786,7 +1788,7 @@ function viewMuscleMap() {
   h += `</div><details class="more" ${sel?'open':''}><summary>Séries réalisées / prévues par semaine</summary>`;
   for (const m of Object.keys(MUSCLES).filter(m => st.plan[m] || st.sets[m]).sort((a, b) => (st.plan[b] || 0) - (st.plan[a] || 0))) {
     const per = (st.sets[m] || 0) / st.n, plan = st.plan[m], pct = plan ? Math.min(100, Math.round(per / plan * 100)) : 0;
-    h += `<div data-a="muscle" data-m="${m}" style="padding:6px 0;cursor:pointer${m === sel ? ';color:var(--acc)' : ''}"><div class="row"><span>${esc(MUSCLES[m])}</span><span class="mut">${plan ? `${fmt(per)} / ${fmt(plan)} séries par sem.` : `${fmt(per)} séries par sem. · non prévu`}</span></div>${plan ? `<div class="bar" style="margin-top:4px"><div style="width:${pct}%"></div></div>` : ''}</div>`;
+    h += `<button class="rowbtn musbtn" data-a="muscle" data-m="${m}" aria-pressed="${m === sel}"${m === sel ? ' style="color:var(--acc)"' : ''}><div class="row"><span>${esc(MUSCLES[m])}</span><span class="mut">${plan ? `${fmt(per)} / ${fmt(plan)} séries par sem.` : `${fmt(per)} séries par sem. · non prévu`}</span></div>${plan ? `<div class="bar" style="margin-top:4px"><div style="width:${pct}%"></div></div>` : ''}</button>`;
   }
   return h + `<div class="mut" style="margin-top:6px">Un muscle secondaire compte pour une demi-série (ex. triceps au développé).</div></details>`;
 }
@@ -2788,10 +2790,10 @@ async function shareFood(f) {
 function openShareLink() {
   if (!location.hash.includes('partage=')) return;
   const f = readShare(location.hash, 'm' + Date.now().toString(36));
-  history.replaceState(null, '', location.pathname + location.search);
+  history.replaceState({ d: navDepth }, '', location.pathname + location.search);
   ui.tab = 'nutri'; Object.assign(ui.nutri, f ? { shareIn: f } : { shareIn: null, lib: true, libMsg: 'Ce lien de partage est abîmé : demande à la personne de le renvoyer.' });
 }
-window.addEventListener('hashchange', () => { if (location.hash.includes('partage=')) { openShareLink(); render(); } });
+window.addEventListener('hashchange', () => { if (location.hash.includes('partage=')) { navDepth++; openShareLink(); render(); } });
 function downloadJson(obj, name) {
   const url = URL.createObjectURL(new Blob([JSON.stringify(obj, null, 1)], { type: 'application/json' }));
   const l = document.createElement('a'); l.href = url; l.download = name; l.click(); URL.revokeObjectURL(url);
@@ -2878,7 +2880,78 @@ function render() {
   document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.body.classList.toggle('focus', ui.blocked || !db.profile || !!ui.pe || (ui.tab === 'work' && !!ui.focus));
   tick(); keepAwake();
+  keepFocus(); syncNav();
 }
+
+// ---------- Focus ----------
+// Chaque rendu remplace #view : le focus revient sur le même bouton, ou va au titre si l'écran a changé.
+// Jamais sur un champ de saisie : le clavier du téléphone s'ouvrirait.
+let lastFocus = null, lastScreen = '';
+const focusId = e => e.tagName + JSON.stringify({ ...e.dataset });
+$('#view').addEventListener('focusin', ev => { lastFocus = ev.target.matches('button,summary,select,input[type=checkbox],input[type=radio]') && Object.keys(ev.target.dataset).length ? focusId(ev.target) : null; });
+function keepFocus() {
+  const screen = [ui.tab, ui.open, ...levels()].join(), moved = screen !== lastScreen;
+  lastScreen = screen;
+  if (!lastFocus || document.activeElement !== document.body) return;
+  let el = moved ? null : [...document.querySelectorAll('#view [data-a],#view [data-g]')].find(e => focusId(e) === lastFocus);
+  if (moved && (el = $(ui.tab === 'work' && ui.focus ? '#view .card .disp' : '#view h1'))) el.tabIndex = -1;
+  if (el) el.focus({ preventScroll: true });
+}
+// Fenêtre fermée après un rendu : son bouton d'origine a été remplacé
+document.addEventListener('close', () => setTimeout(keepFocus), true);
+
+// ---------- Retour du téléphone ----------
+// Écrans ouverts au-dessus de l'Accueil, du plus bas au plus haut : data-a du bouton qui ferme chacun
+function levels() {
+  const n = ui.nutri, pe = ui.pe, out = [], add = (on, ...a) => { if (on) out.push(...a); };
+  if (ui.blocked) return out;
+  if (!db.profile) add(true, ...Array(Math.max(0, (ui.setup.step || 1) - 1)).fill('setup-back'));
+  else {
+    add(ui.tab !== 'dash', 'home');
+    add(ui.tab === 'dash' && ui.peek, 'peek');
+    add(ui.tab === 'work' && ui.focus, 'back');
+    add(ui.tab === 'stats' && ui.report, 'report-close');
+    add(ui.tab === 'stats' && !ui.report && ui.calMove, 'cal-cancel');
+    add(ui.tab === 'prof' && ui.profSec, 'prof-back');
+    if (ui.tab === 'nutri') {
+      add(n.mealView, 'nutri-back'); add(n.adding, 'add-back'); add(n.edit, 'edit-cancel'); add(n.lib, 'lib-close'); add(n.lib && n.paste, 'paste-cancel');
+      add(n.recipe, 'recipe-cancel'); add(n.recipe && n.recipePick, 'ing-back');
+      add(n.form, 'food-cancel'); add(n.food && !n.edit, 'food-close'); add(n.shareIn, 'share-cancel');
+    }
+  }
+  if (ui.gen) add(true, 'gen-close', ...(ui.gen.res ? ['gen-edit'] : []));
+  else if (pe) {
+    add(true, 'pe-close'); add(pe.sid, 'pe-sessions');
+    add(pe.panel && (pe.panel !== 'settings' || pe.manual), 'pe-back'); add(['add', 'custom'].includes(pe.panel), 'pe-back');
+  }
+  return out;
+}
+// Une entrée d'historique par écran ouvert ({ d: rang }) : le retour ferme le dernier avec son propre bouton, donc avec ses confirmations
+let navDepth = history.state?.d || 0, navMoving = false;
+history.scrollRestoration = 'manual';
+function syncNav() {
+  if (navMoving) return;
+  const d = levels().length;
+  if (d < navDepth) { navMoving = true; const back = d - navDepth; navDepth = d; history.go(back); }
+  while (d > navDepth) history.pushState({ d: ++navDepth }, '');
+}
+window.addEventListener('popstate', ev => {
+  if (location.hash.includes('partage=')) return;  // lien de partage : traité par hashchange
+  navDepth = ev.state?.d || 0;
+  if (navMoving) { navMoving = false; return syncNav(); }  // retour demandé par syncNav()
+  const dlg = $('dialog[open]'), fin = $('.fin');
+  if (dlg) dlg.close(); else if (scan) stopScan(); else if (fin) fin.click();
+  else {
+    navMoving = true;
+    for (let n = levels().length; n > navDepth; n = levels().length) {
+      const a = levels().pop();
+      $(a === 'home' ? 'nav [data-tab=dash]' : `#view [data-a="${a}"]`)?.click();
+      if (levels().length >= n) break;  // refusé (changements non enregistrés)
+    }
+    navMoving = false;
+  }
+  syncNav();
+});
 
 // iPhone : sans écouteur tactile, Safari n'applique pas :active aux boutons
 document.addEventListener('touchstart', () => {}, { passive: true });
@@ -3254,8 +3327,8 @@ document.addEventListener('click', ev => {
     ui.rest = null; ui.err = {};
     save(); applyProgram(); render(); tick(); window.scrollTo(0, 0);
   }
-  else if (a === 'rest-add' && ui.rest) { if (ui.rest.pausedMs) ui.rest.pausedMs += 30000; else ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; tick(); }
-  else if (a === 'rest-skip') { ui.rest = null; tick(); }
+  else if (a === 'rest-add' && ui.rest) { if (ui.rest.pausedMs) ui.rest.pausedMs += 30000; else ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; sayRest(''); tick(); }
+  else if (a === 'rest-skip') { ui.rest = null; sayRest(''); tick(); }
   else if (a === 'peek') { ui.peek = t.dataset.v === '1'; render(); window.scrollTo(0, 0); }
   else if (a === 'go-fatigue') { ui.tab = 'stats'; ui.statsPage='body'; ui.report=false; render(); $('#fatigue').scrollIntoView(); }
   else if (a === 'fat-save') {
