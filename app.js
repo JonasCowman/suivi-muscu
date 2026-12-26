@@ -286,8 +286,11 @@ function sessionState() {
   let total = 0, done = 0;
   for (const e of exs) { const n = plannedSets(key, e); total += n; done += doneSets((log.ex[e.id] || []).slice(0, n)).length; }
   if (!ui.open || !exs.some(e => e.id === ui.open)) ui.open = (exs.find(e => doneSets(log.ex[e.id]).length < plannedSets(key, e)) || exs[0])?.id ?? null;
-  return { key, w, f: prevFatigue(key), sid, s, log, exs, pages, pct: total ? Math.round(done / total * 100) : 0 };
+  return { key, w, f: prevFatigue(key), sid, s, log, exs, pages, total, done, pct: total ? Math.round(done / total * 100) : 0 };
 }
+
+// Séries non faites : accord demandé avant de clore la séance (échauffement non compté)
+const okToFinish = ({ total, done }) => total === done || confirm(`Il reste ${total - done} ${total - done > 1 ? 'séries' : 'série'} sur ${total}. Terminer quand même ?`);
 
 const mmss = sec => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
@@ -547,6 +550,7 @@ function viewFocus() {
     const st = setStats(x.sets.slice(0, x.n), x.e.unit);
     h += `${ui.err[x.e.id] ? `<div class="err">${x.tag ? x.tag + ' · ' : ''}${esc(ui.err[x.e.id])}</div>` : ''}${x.e.unit === 's' ? '' : `<div class="exsum">${x.tag ? `<span class="ssb ssb-${x.tag.toLowerCase()}" aria-hidden="true">${x.tag}</span> ` : ''}Volume total : <b>${fmt(st.volume)} kg</b> · e1RM max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`}`;
   }
+  for (const x of info) h += exFoot(x, { s, log, w, two });
   // Muscles de la page : le plus fort coefficient de chaque muscle
   const em = {};
   for (const x of info) for (const [m, k] of Object.entries(x.e.muscles || exMuscles(x.e.id))) em[m] = Math.max(em[m] || 0, k);
@@ -554,25 +558,35 @@ function viewFocus() {
   const rest = two ? ssr : info[0].e.rest;
   h += `<div class="timer"><button data-a="rest-skip">Passer</button><div class="ring"><svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true"><circle cx="90" cy="90" r="80" fill="none" stroke="#242730" stroke-width="10"/><circle id="bigRing" cx="90" cy="90" r="80" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" stroke-dasharray="502.7" stroke-dashoffset="0" transform="rotate(-90 90 90)"/></svg><div class="ringtxt"><b id="bigT" data-rest="${rest}">${mmss(rest)}</b><span class="mut" id="bigL">Temps de repos</span></div></div><button data-a="rest-add">+30 s</button></div>`;
   const last = pi === pages.length - 1;
-  h += `<div class="bottom"><button data-a="next-set" style="flex:1">${cur ? 'Terminer la série' : two ? 'Superset terminé ✓' : 'Exercice terminé ✓'}</button><button class="primary" data-a="next-ex" style="flex:1">${last ? 'Terminer la séance' : 'Suivant'}</button></div>`;
+  h += `<div class="bottom"><button class="${cur ? 'primary' : ''}" data-a="next-set" style="flex:1">${cur ? 'Terminer la série' : two ? 'Superset terminé ✓' : 'Exercice terminé ✓'}</button><button class="${cur ? '' : 'primary'}" data-a="next-ex" style="flex:1">${last ? 'Terminer la séance' : 'Suivant'}</button></div>`;
   return h;
 }
 
-// En-tête d'un exercice de la page : nom, consignes, remplacement, alertes, objectif, note perso.
-// Superset : badge A/B, note repliée (S1 reste près du haut). Historique et journal : dans Progrès seulement, pour rester sur la séance
+// En-tête d'un exercice de la page : nom, consignes, alertes, objectif. Le reste est dans exFoot(), sous les séries.
+// Superset : badge A/B, note repliée. Historique et journal : dans Progrès seulement, pour rester sur la séance
 function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, two, ssr }) {
   const sec = e.unit === 's';
   let h = `<div class="${two ? 'ssh ss-' + tag.toLowerCase() : ''}"><div class="disp">${two ? `<span class="ssb ssb-${tag.toLowerCase()}">${tag}</span> ` : ''}${esc(e.n)}</div>`;
   if (e.orig) h += `<div class="mut">Remplace « ${esc(s.ex.find(x => x.id === e.orig).n)} » pour cette séance.</div>`;
   if (e.note) h += `<div class="warnchip">⚠ ${esc(e.note)}</div>`;
-  h += viewSwap(e, s, log, w);
   const al = guardOf(e, sid), names = esc(al.labels.join(', '));
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
   h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))} · dernière série</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   if (!sec) h += volumeActions(e, s, log);
-  h += trendCard(e, s, log, w);
+  if (plateauTop(e, s, log, w)) h += trendCard(e, s, log, w);
+  return h + `</div>`;
+}
+
+// Tendance avec un choix de plateau : gardée au-dessus des séries, il se fait avant la 1re
+const plateauTop = (e, s, log, w) => e.unit !== 's' && !!plateauActions(e, s, log, w, trendFor(e, s.id));
+
+// Sous les séries : remplacement, tendance, note perso
+function exFoot({ e, tag }, { s, log, w, two }) {
+  let h = `<div class="${two ? 'ssh ss-' + tag.toLowerCase() : ''}"${two ? ' style="margin-top:12px"' : ''}>${two ? `<div class="sslab"><span class="ssb ssb-${tag.toLowerCase()}">${tag}</span>${esc(e.n)}</div>` : ''}`;
+  h += viewSwap(e, s, log, w);
+  if (!plateauTop(e, s, log, w)) h += trendCard(e, s, log, w);
   const note = db.notes[e.id] || '';
   h += `<details class="more"${note && !two ? ' open' : ''}><summary>Note perso${two ? '' : ' (réglages, banc, poulie)'}</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
   return h + `</div>`;
@@ -2866,6 +2880,9 @@ function render() {
   tick(); keepAwake();
 }
 
+// iPhone : sans écouteur tactile, Safari n'applique pas :active aux boutons
+document.addEventListener('touchstart', () => {}, { passive: true });
+
 document.addEventListener('click', ev => {
   const t = ev.target.closest('[data-tab],[data-a]');
   unlockAudio();
@@ -3168,6 +3185,7 @@ document.addEventListener('click', ev => {
     if (pi < pages.length - 1) ui.open = pages[pi + 1][0].id;
     else {
       const current = sessionState();
+      if (!log.done && !okToFinish(current)) return;
       captureTrendMeta(current);
       setSessionDone(log,true,today()); finishJournal(current); ui.focus = false; ui.rest = null; save();
       return showSessionEnd(current);
@@ -3216,6 +3234,7 @@ document.addEventListener('click', ev => {
   else if (a === 'hold') { if (ui.hold && ui.hold.ex === t.dataset.ex && ui.hold.i === +t.dataset.i) { const r = stopHold(); render(); sayHold(`Chronomètre arrêté : ${r.sec} secondes`); } else startHold(t.dataset.ex, +t.dataset.i); }
   else if (a === 'finish') {
     const current = sessionState(), l = current.log;
+    if (!l.done && !okToFinish(current)) return;
     setSessionDone(l,!l.done,today());
     if (l.done) { captureTrendMeta(current); finishJournal(current); }
     save();
