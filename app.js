@@ -454,7 +454,9 @@ function trendCard(e, s, log, w) {
   const t = trendFor(e,s.id), rows = t.rows;
   const num = v => v == null ? '—' : fmt(v);
   const actions=plateauActions(e,s,log,w,t);
-  let h = `<details class="more" ${actions?'open':''}><summary>${trendBadge(t)}</summary><p>${esc(t.reason)}</p>`;
+  // Choix de plateau : badge, raison et choix visibles, tableau replié (les séries restent près du haut)
+  let h = actions ? `<div class="more">${trendBadge(t)}<p style="margin:6px 0">${esc(t.reason)}</p><details class="more"><summary>Voir les séances comparées ›</summary>`
+    : `<details class="more"><summary>${trendBadge(t)}</summary><p>${esc(t.reason)}</p>`;
   if (rows.length) {
     const line = (label,fn) => `<tr><th style="text-align:left">${label}</th>${rows.map(r => '<td>'+esc(fn(r))+'</td>').join('')}</tr>`;
     h += '<table style="width:100%;font-size:13px;text-align:right"><caption>Séances terminées</caption>' +
@@ -466,8 +468,7 @@ function trendCard(e, s, log, w) {
     if (rows.some(r => r.rir === null)) h += '<p>RIR incomplet. Comparaison quantitative uniquement pour les séances concernées.</p>';
     if (rows.some(r => r.calibrated)) h += '<p>Pour comparer les séances, ce tableau s’arrête au point d’estimation de chaque étalonnage. L’historique inclut toutes les répétitions.</p>';
   }
-  h+=actions;
-  return h + '</details>';
+  return h + '</details>' + (actions ? actions + '</div>' : '');
 }
 
 function trendSummary() {
@@ -526,7 +527,7 @@ function viewFocus() {
   const info = page.map((e, k) => ({ e, tag: two ? 'AB'[k] : '', n: plannedSets(key, e), r: rangeFor(w, e), sets: log.ex[e.id] || [], hint: hintFor(e, sid) }));
   const order = two ? ssOrder(info[0].n, info[1].n) : [...Array(info[0].n).keys()].map(i => [0, i]);
   const cur = order.find(([k, i]) => !(info[k].sets[i] || {}).done);
-  let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="back" aria-label="Retour à la séance" style="padding:4px 10px;font-size:22px">‹</button><div class="disp" style="flex:1;font-weight:700;font-size:21px">${esc(s.name)}</div><span class="mut">${pi + 1} / ${pages.length}</span></div>`;
+  let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="back" aria-label="Retour à la séance" style="min-width:44px;padding:4px 10px;font-size:22px">‹</button><div class="disp" style="flex:1;font-weight:700;font-size:21px">${esc(s.name)}</div><span class="mut">${pi + 1} / ${pages.length}</span></div>`;
   h += `<div class="mut" id="elapsed">${log.start ? '' : 'Pas commencée'}</div><div class="bar" style="margin:6px 0 14px"><div style="width:${pct}%"></div></div>`;
   h += `<div class="card">`;
   if (two) h += `<div class="sslab">Superset · enchaîne sans pause, repos après ${esc(info[1].e.n)}</div>`;
@@ -1112,7 +1113,7 @@ setInterval(tick, 500);
 // Journal alimentaire, rangé par date. Aliments : base intégrée + aliments du téléphone (scannés ou créés à la main).
 // Aliments du téléphone en premier (ordre de la recherche à égalité), leur version gagne sur la table
 const allFoods = () => ({ ...db.foods, ...BASE_FOODS, ...db.foods });
-const FIELD = 'width:100%;min-height:44px;font:inherit;font-size:17px;color:var(--txt);background:var(--card2);border:1px solid var(--line);border-radius:12px;padding:8px';
+const FIELD = 'width:100%;min-height:44px;font:inherit;font-size:17px;color:var(--txt);background:var(--card2);border:1px solid var(--field);border-radius:12px;padding:8px';
 const macroLine = x => `P ${fmt(x.p)} · G ${fmt(x.c)} · L ${fmt(x.f)}`;
 // Sucres, fibres, graisses saturées, sel connus d'un aliment ou d'une portion ; vide si aucun
 const extraLine = x => EXTRA.filter(k => typeof x[k] === 'number').map(k => `${EXTRA_LABELS[k]} ${fmt(x[k])} g`).join(' · ');
@@ -1907,7 +1908,7 @@ function viewExerciseStats() {
   if (![...visible,...archived].some(e=>e.id===ui.chartEx)) ui.chartEx = (P.keyLifts || []).find(id=>visible.some(e=>e.id===id)) || visible[0]?.id || archived[0]?.id;
   const filters=olds.length ? `<div class="pe-tools">${[['all','Tous'],['active','Actuels'],['old','Archivés']].map(([k,label])=>`<button data-a="chart-scope" data-v="${k}" aria-pressed="${scope===k}" class="${scope===k?'primary':'ghost'}">${label}</button>`).join('')}</div>` : '';
   const rows = performanceRows(db.logs,ui.chartEx);
-  let h = `<div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
+  let h = `<div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--field);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
   const latest = rows[0], session = latest && P.sessions.find(s=>s.id===latest.sid);
   const active = session && exsOf(session,db.logs[latest.k]).find(e=>e.id===ui.chartEx);
   if (active) {
@@ -1938,7 +1939,7 @@ function viewTracking() {
   const f = db.fatigue[key] || {};
   const sig = [['perf', 'Performances en baisse (2 exercices, 2 séances de suite)'], ['motiv', 'Je traîne les pieds pour aller à la salle'], ['sleep', 'Sommeil sous 7 h, ou réveils fatigués 3 nuits ou plus'], ['courb', 'Courbatures encore là après 72 h'], ['poids', 'Perte de poids de plus de 0,7 kg cette semaine (en sèche)']];
   h += `<h2 id="fatigue">Bilan fatigue · semaine ${w}</h2><div class="card">${sig.map(([k, l]) => `<label class="chk"><span>${l}</span><input type="checkbox" data-fat="${k}" ${f[k] ? 'checked' : ''}></label>`).join('')}`;
-  h += `<div style="padding:10px 0;border-top:1px solid var(--line)"><div class="row"><span>Douleur coudes / genoux</span><b id="painV">${f.pain || 0} / 10</b></div><input type="range" min="0" max="10" step="1" value="${f.pain || 0}" data-fat="pain"></div>`;
+  h += `<div style="padding:10px 0;border-top:1px solid var(--line)"><div class="row"><span>Douleur coudes / genoux</span><b id="painV">${f.pain || 0} / 10</b></div><input type="range" min="0" max="10" step="1" value="${f.pain || 0}" data-fat="pain" aria-label="Douleur coudes et genoux, de 0 à 10"></div>`;
   h += `<button class="primary" style="width:100%" data-a="fat-save">Enregistrer le bilan</button>`;
   if (f.count !== undefined) { const a = fatigueAdvice(f.count,progWeek(addDays(key,7))); h += `<div class="banner ${a.level === 'ok' ? 'info' : a.level}" style="margin:10px 0 0">${f.count} ${f.count > 1 ? 'signaux' : 'signal'} · semaine prochaine : ${esc(a.text)}</div>`; }
   h += `</div>`;
@@ -1961,7 +1962,7 @@ function viewTracking() {
 function profileFields(pr, k) {
   pr = pr || {};
   const sx = pr.sexe || '';
-  return `<div class="grid2"><label class="mut">Prénom<input type="text" data-${k}="prenom" value="${esc(pr.prenom || '')}" autocomplete="given-name" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px"></label><label class="mut">Taille (cm)<input type="number" inputmode="numeric" data-${k}="taille" value="${esc(pr.taille || '')}" placeholder="175"></label></div>
+  return `<div class="grid2"><label class="mut">Prénom<input type="text" data-${k}="prenom" value="${esc(pr.prenom || '')}" autocomplete="given-name" style="width:100%;font:inherit;font-size:16px;color:var(--txt);background:var(--bg);border:1px solid var(--field);border-radius:8px;padding:8px"></label><label class="mut">Taille (cm)<input type="number" inputmode="numeric" data-${k}="taille" value="${esc(pr.taille || '')}" placeholder="175"></label></div>
   <div class="mut" style="margin-top:10px">Sexe (corps affiché et calcul de la masse grasse)</div>
   <div class="row" style="margin-top:6px"><button style="flex:1" class="${sx === 'h' ? 'on-sel' : ''}" data-a="pick-sex" data-k="${k}" data-v="h">Homme</button><button style="flex:1" class="${sx === 'f' ? 'on-sel' : ''}" data-a="pick-sex" data-k="${k}" data-v="f">Femme</button></div>
   <label class="mut" style="display:block;margin-top:10px">Date de début du programme<input type="date" data-${k}="start" value="${esc(pr.start || '')}"></label>
@@ -1981,7 +1982,7 @@ function viewZones() {
   let h = `<h2>Zones suivies</h2><div class="card"><div class="mut">Facultatif. Demandées après chaque séance. Ce sont des données de santé : elles restent sur ce téléphone et dans tes fichiers exportés.</div>`;
   if (!P.sessions.some(s => s.ex.some(e => exTags(e).length))) h += `<div class="banner mid" style="margin:10px 0 0">Ce programme n'a pas de tags : aucune zone ne peut agir sur ses exercices.</div>`;
   h += zones.map(z => `<div class="row" style="margin-top:10px"><div><div>${esc(z.label)}</div><div class="mut">${z.tags.map(t => TAGS[t]).join(', ')}</div></div><button data-a="zone-del" data-z="${z.id}" aria-label="Supprimer ${esc(z.label)}" style="min-height:44px">Supprimer</button></div>`).join('');
-  h += `<label class="mut" style="display:block;margin-top:14px">Nom de la nouvelle zone<input type="text" maxlength="30" data-zl value="${esc(f.label)}" style="width:100%;min-height:44px;font:inherit;font-size:17px;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px"></label>`;
+  h += `<label class="mut" style="display:block;margin-top:14px">Nom de la nouvelle zone<input type="text" maxlength="30" data-zl value="${esc(f.label)}" style="width:100%;min-height:44px;font:inherit;font-size:17px;color:var(--txt);background:var(--bg);border:1px solid var(--field);border-radius:8px;padding:8px"></label>`;
   h += `<div class="mut" style="margin-top:10px">Articulations et mouvements concernés</div><div class="zones" role="group" aria-label="Articulations et mouvements concernés">${Object.entries(TAGS).map(([t, l]) => `<button class="${f.tags.includes(t) ? 'on-sel' : ''}" data-a="zone-tag" data-tag="${t}" aria-pressed="${f.tags.includes(t)}">${f.tags.includes(t) ? '✓ ' : ''}${l}</button>`).join('')}</div>`;
   return h + `<div class="err" role="alert">${esc(ui.err.zone || '')}</div><button class="primary" style="width:100%;margin-top:10px" data-a="zone-add">Ajouter la zone</button></div>`;
 }
@@ -2332,7 +2333,7 @@ function peStructure(pe,s) {
 function viewProgEdit() {
   const pe = ui.pe, p = pe.p, s = p.sessions.find(x => x.id === pe.sid), dirty = peDirty();
   if (pe.panel) return '<div class="pe-panel">'+pePanel(pe,s)+'</div><div id="peNote" class="pe-note" role="alert">'+peNote()+'</div>';
-  let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="${s ? 'pe-sessions' : 'pe-close'}" aria-label="${s ? 'Retour aux séances' : 'Fermer sans enregistrer'}" style="padding:4px 10px;font-size:22px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${s ? esc(s.name) : pe.manual?esc(p.name):'Modifier le programme'}</h1></div>`;
+  let h = `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="${s ? 'pe-sessions' : 'pe-close'}" aria-label="${s ? 'Retour aux séances' : 'Fermer sans enregistrer'}" style="min-width:44px;padding:4px 10px;font-size:22px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${s ? esc(s.name) : pe.manual?esc(p.name):'Modifier le programme'}</h1></div>`;
   if(pe.manual) h+=`<div class="mut">2 / 3 · ${p.sessions.filter(x=>x.ex.length).length}/${p.sessions.length} séances remplies · ${dirty?'Non enregistré':'Brouillon enregistré'}</div>
     ${s?'':'<div class="pe-tools"><button data-a="pe-settings">'+p.weeks+' semaines · '+esc(frDate(p.start))+' · Modifier</button><button data-a="cycles-open" data-v="draft">Personnaliser les mésocycles</button></div>'}`;
   else h += `<div class="mut" style="margin-bottom:10px">${dirty ? 'Changements pas encore enregistrés.' : 'Hors séance : rien ne change avant « Enregistrer ».'}</div>`;
@@ -2716,7 +2717,7 @@ function showGen() { render(); window.scrollTo(0, 0); $('#view h1').focus(); }
 
 // Premier lancement : création du profil en 5 pages (ui.setup.step), une question par page
 const SETUP_STEPS = 5;
-const field = 'width:100%;min-height:44px;font:inherit;font-size:17px;color:var(--txt);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px';
+const field = 'width:100%;min-height:44px;font:inherit;font-size:17px;color:var(--txt);background:var(--bg);border:1px solid var(--field);border-radius:8px;padding:8px';
 function viewSetup() {
   const s = ui.setup, n = s.step || 1;
   const lost = localStorage.getItem(KEY + '-secours') ? `<div class="banner high">Des données enregistrées sur ce téléphone n'ont pas pu être lues. Elles sont gardées de côté, rien ne les efface.<button style="width:100%;min-height:44px;margin-top:8px" data-a="secours">Télécharger ces données</button></div>` : '';
@@ -2812,7 +2813,7 @@ function viewProf() {
     save: () => `<div class="card"><div class="mut" style="margin-bottom:10px">Tes données restent sur ce téléphone. Exporte-les chaque semaine : si l'appli est supprimée, elles sont perdues.</div><div class="row"><button data-a="export" style="flex:1">Exporter</button><button style="flex:1" data-a="import-btn">Importer</button><input type="file" accept="application/json" id="importFile" hidden></div>${ui.err.imp ? `<div class="err">${esc(ui.err.imp)}</div>` : ''}</div>`
   }[ui.profSec]();
   // Le titre de la sous-page remplace le <h2> des cartes partagées avec le premier lancement
-  return `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="prof-back" aria-label="Retour au profil" style="padding:4px 10px;font-size:22px;min-height:44px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${sec.t}</h1></div>${body.replace(/^<h2>[^<]*<\/h2>/, '')}`;
+  return `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="prof-back" aria-label="Retour au profil" style="padding:4px 10px;font-size:22px;min-width:44px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${sec.t}</h1></div>${body.replace(/^<h2>[^<]*<\/h2>/, '')}`;
 }
 
 // Tuiles de l'onglet Profil : titre et icône (traits 24 × 24, même style que la barre d'onglets)
@@ -2891,6 +2892,9 @@ const focusId = e => e.tagName + JSON.stringify({ ...e.dataset });
 $('#view').addEventListener('focusin', ev => { lastFocus = ev.target.matches('button,summary,select,input[type=checkbox],input[type=radio]') && Object.keys(ev.target.dataset).length ? focusId(ev.target) : null; });
 function keepFocus() {
   const screen = [ui.tab, ui.open, ...levels()].join(), moved = screen !== lastScreen;
+  // Fondu entre deux écrans, jamais au premier affichage ; barre du bas laissée fixe
+  if (moved && lastScreen && !matchMedia('(prefers-reduced-motion: reduce)').matches)
+    document.querySelectorAll('#view>:not(.bottom,.gen),#view>.gen>:not(.bottom)').forEach(e => e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' }));
   lastScreen = screen;
   if (!lastFocus || document.activeElement !== document.body) return;
   let el = moved ? null : [...document.querySelectorAll('#view [data-a],#view [data-g]')].find(e => focusId(e) === lastFocus);
