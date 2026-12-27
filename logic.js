@@ -453,7 +453,7 @@ function cycleReport(db, from, date) {
       if(e?.unit==='s' || isHold(id)) continue;
       const stats=setStats(sets);
       report.volume+=stats.volume;
-      if (hasAdj(l.knees?.adj?.[id])) continue; // séance adaptée : volume compté, hors comparaison
+      if (isAdapted(l,id)) continue; // séance adaptée : volume compté, hors comparaison
       const ref=sid+'|'+id;
       if(!groups.has(ref)) groups.set(ref,{sid,id,name:e?.n || db.oldEx?.[id]?.n || id,session:l.decisions?.[id]?.session || session?.name || sid,history:[],first:null,last:null});
       const g=groups.get(ref), meta=l.trendMeta?.[id];
@@ -956,8 +956,7 @@ function performanceRows(logs,id) {
     const sets = doneSets(log.ex[id]);
     if (!sets.length) continue;
     const [day,sid] = k.split('|'), date = isDate(log.date) ? log.date : day;
-    const orig = Object.keys(log.swap || {}).find(o => log.swap[o] === id) || id;
-    rows.push({id,k,sid,date,dated:isDate(log.date),sets,light:!!log.light,adapted:hasAdj(log.knees?.adj?.[orig]),edited:!!log.corrected?.[id],
+    rows.push({id,k,sid,date,dated:isDate(log.date),sets,light:!!log.light,adapted:isAdapted(log,id),edited:!!log.corrected?.[id],
       time:log.start || 0, reps:sets.reduce((n,s)=>n+s.reps,0),
       kg:Math.max(...sets.map(s=>s.kg)), low:Math.min(...sets.map(s=>s.kg)), ...setStats(sets)});
   }
@@ -1083,6 +1082,8 @@ const isScore = v => isInt(v, 0, 10);
 const STOP_WHY = { pain: 'Douleur', cramp: 'Crampe', other: 'Autre raison' };
 const KNEE_WAIT = 20 * 3600e3;
 const hasAdj = a => !!a && Object.keys(a).length > 0;
+// Exercice fait avec un réglage du suivi dans cette séance, variante du jour comprise
+const isAdapted = (log, id) => hasAdj(log.knees?.adj?.[Object.keys(log.swap || {}).find(o => log.swap[o] === id) || id]);
 const kneeText = (v, max) => (isText(v) ? v.trim().slice(0, max) : '');
 
 function cleanAdj(a) {
@@ -1155,7 +1156,7 @@ function kneeVerdict(logs, rehab, e, sid, curKey, now) {
   const list = Object.entries(logs).map(([k, l]) => ({ l, key: k.split('|')[0], s: k.split('|')[1] }))
     .filter(x => x.l.done && x.l.knees?.adj && (x.key === curKey ? x.s !== sid && x.l.start < at : x.key < curKey))
     .sort((a, b) => a.key.localeCompare(b.key) || a.l.start - b.l.start).map(x => x.l);
-  const mine = list.findLast(l => l.knees.adj[id] && kneeSets(l, id).length), any = list.at(-1), why = [], miss = [];
+  const mine = list.findLast(l => l.knees.adj[id] && kneeSets(l, id).length), any = list.at(-1), why = [], miss = rehab ? [] : ['seuil de douleur (Profil → Suivi des genoux)'];
   if (mine) {
     const peak = mine.knees.ex?.[id] || {}, stops = kneeSets(mine, id).filter(s => s.stop);
     for (const [k, name] of sides) if (peak[k] > rehab?.max) why.push(`${name} à ${peak[k]}/10 pendant l'exercice, seuil ${rehab.max}`); else if (peak[k] === undefined) miss.push('pic du ' + name);

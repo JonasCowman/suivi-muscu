@@ -2136,6 +2136,8 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
   assert.strictEqual(V([other]).state, 'review');
   const sw = ses(0, good); sw[1].ex = { hack: cut('pain') }; sw[1].swap = { presse: 'hack' };
   assert.strictEqual(V([sw]).state, 'review', 'variante du jour');
+  // Réglages perdus (retour d'une ancienne version) : seuil inconnu, donc jamais « tolérée »
+  assert.match(L.kneeVerdict(Object.fromEntries([ses(0, good)]), undefined, e, 'a', day(9), 1e6).text, /seuil de douleur/);
   // Note corrigée : nouveau verdict
   const fix = Object.fromEntries([ses(0, { ...good, post: { ref: 'Marche', l: 4, r: 1, at: 9 } })]), k0 = Object.keys(fix)[0];
   assert.strictEqual(L.kneeVerdict(fix, kneeRehab(), e, 'a', day(9), 1e6).state, 'review');
@@ -2268,6 +2270,9 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     assert.deepEqual(sessionState().exs.map(x => x.id).filter(x => /hack|legext/.test(x)), ['legext_hold']);
     assert.match(viewWork(), /Leg extension \\(activation\\) · isométrie/);
     ui.open = 'legext_hold'; assert.match(viewFocus(), /Charge en kg, facultatif/); assert.doesNotMatch(viewFocus(), /Remplacer l'exercice/);
+    // Séance commencée sans réglages (retour d'une ancienne version) : les écrans s'ouvrent, la séance garde ses adaptations
+    { const keep = db.rehab, l = logFor(wk(), sid); kneeStart(l, keep, sid, ['presse', 'hack', 'legext']); l.start = 5; delete db.rehab;
+      assert.doesNotMatch(viewWork(), /Hack squat/); assert.match(viewFocus(), /isométrie/); db.rehab = keep; delete db.logs[wk() + '|' + sid]; }
     // Séance adaptée tolérée : hausse annoncée, jamais préremplie ; douleur au-dessus du seuil : même charge
     const done = past(1, { ex: { presse: [1, 2].map(() => ({ kg: 40, reps: 12, rir: 4, done: true })) }, trendMeta: { presse: { n: 2, range: '12-12', target: '4' } },
       knees: { phase: 1, adj: { presse: { s: 2, r: [12, 12], rir: 4 }, hack: { off: true } }, pre: { ref: 'Marche', l: 1, r: 1 }, ex: { presse: { l: 2, r: 1 } }, end: 5, post: { ref: 'Marche', l: 1, r: 1, at: 9 } } });

@@ -1091,7 +1091,7 @@ const kneePair = (v, attrs, what) => `<div class="grid2 knee">${Object.entries(K
 
 // Avant la séance : note du geste de référence
 function viewKneePre(s, log) {
-  if (!exsOf(s, log).some(e => e.rehab)) return '';
+  if (!db.rehab || !exsOf(s, log).some(e => e.rehab)) return '';
   const pre = log.knees?.pre || {};
   return `<div class="card"><div class="disp">Tes genoux avant la séance</div><div class="row"><span>Geste : <b>${esc(pre.ref || db.rehab.ref)}</b></span><button class="ghost" data-a="knee-ref">Modifier</button></div>${kneePair(pre, 'data-knee="pre"', 'douleur avant la séance')}<div class="mut" style="margin-top:6px">Facultatif. Enregistré dès que tu choisis.</div></div>`;
 }

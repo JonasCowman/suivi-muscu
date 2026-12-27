@@ -18,6 +18,14 @@ Sur certains exercices d’isolation à la machine ou à la poulie, « Étalonne
 
 L’historique conserve le total des répétitions et le RIR final de 0. Le rappel indique l’estimation et la réserve observée au point d’arrêt. Pour les objectifs et le tableau de comparaison, seules les répétitions au point d’arrêt et la réserve observée à cet instant (plafonnée à 5) sont utilisées. Les autres RIR ne sont pas corrigés automatiquement.
 
+### Suivi des genoux (facultatif)
+
+Profil › Suivi des genoux. Désactivé par défaut. Note la douleur de chaque genou, de 0 à 10, avant la séance, au plus fort de chaque exercice suivi et le lendemain au même geste. Le seuil de douleur est à choisir, sans valeur proposée.
+
+Sur les exercices suivis, une douleur au-dessus du seuil, une série arrêtée pour douleur, une aggravation le lendemain ou une note manquante retiennent la hausse de charge. Une hausse possible est annoncée, jamais préremplie. Les autres exercices ne changent pas.
+
+Des phases, changées à la main, peuvent mettre un exercice de côté, réduire ses séries, changer sa fourchette, relever le RIR visé ou le passer en isométrie. Le programme enregistré n’est jamais modifié : désactiver le suivi suffit pour le retrouver. Aucun dosage n’est fourni : à fixer avec un professionnel de santé. L’application ne pose aucun diagnostic.
+
 ### Crédits
 
 - Tracés anatomiques : [react-muscle-highlighter](https://github.com/soroojshehryar/react-muscle-highlighter) (MIT), voir `body-data.js`
