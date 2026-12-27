@@ -871,6 +871,7 @@ function sessionStartDay(log) {
 
 function setSessionDone(log,done,today) {
   log.done=done;
+  if (done && log.knees?.adj && !log.knees.end) log.knees.end=Date.now(); // point de départ du relevé du lendemain
   if (!done || isDate(log.date)) return;
   const day=sessionStartDay(log);
   log.date=day && day<=today?day:today;
@@ -1063,6 +1064,76 @@ function protectKg(kg, inc) {
   if (v >= kg) v = kg - p;
   return v > 0 ? v : kg;
 }
+
+// ---------- Suivi des genoux (facultatif, choix de l'utilisateur, 27/12/2026) ----------
+// db.rehab = { on, since, ref, max, ids, phase, phaseAt, phases: [{ n, adj: { 'séance|exercice': réglage } }] } ; ids = exercices suivis, max = seuil de douleur
+// réglage = { off: true } mis de côté, { hold: true, s, r } isométrie en secondes, ou { s, r, rir } séries, fourchette et RIR minimum, chacun facultatif
+// log.knees = { phase, adj: { exercice: réglage }, pre: { ref, l, r }, ex: { exercice: { l, r, amp, note } }, end, post: { ref, l, r, at } }
+// adj est figé au démarrage : ses clés sont les exercices suivis ce jour-là. l = gauche, r = droit ; note absente = inconnue, jamais 0
+const isScore = v => isInt(v, 0, 10);
+const STOP_WHY = { pain: 'Douleur', cramp: 'Crampe', other: 'Autre raison' };
+const KNEE_WAIT = 20 * 3600e3;
+const hasAdj = a => !!a && Object.keys(a).length > 0;
+const kneeText = (v, max) => (isText(v) ? v.trim().slice(0, max) : '');
+
+function cleanAdj(a) {
+  if (!isObj(a)) return null;
+  if (a.off === true) return { off: true };
+  const hold = a.hold === true, out = { ...(isInt(a.s, 1, 10) && { s: a.s }), ...(isRange(a.r, hold ? 600 : 100) && { r: [...a.r] }) };
+  if (hold) return out.s && out.r ? { hold, ...out } : null;
+  return { ...out, ...(isInt(a.rir, 0, 5) && { rir: a.rir }) };
+}
+const cleanAdjs = (v, ok) => Object.fromEntries(Object.entries(isObj(v) ? v : {}).map(([k, a]) => [k, ok(k) && cleanAdj(a)]).filter(([, a]) => a));
+
+// null : suivi jamais réglé, ou réglages illisibles
+function cleanRehab(v) {
+  if (!isObj(v) || !Array.isArray(v.ids) || !Array.isArray(v.phases) || !isScore(v.max)) return null;
+  const ids = cleanIds(v.ids), ref = kneeText(v.ref, 40);
+  const pair = k => { const p = k.split('|'); return p.length === 2 && p.every(isId); };
+  const phases = v.phases.slice(0, 12).filter(p => isObj(p) && isText(p.n)).map(p => ({ n: kneeText(p.n, 60), adj: cleanAdjs(p.adj, pair) }));
+  if (!ids.length || !ref || !phases.length) return null;
+  return { on: v.on === true, ...(isDate(v.since) && { since: v.since }), ref, max: v.max, ids, phase: isInt(v.phase, 0, phases.length - 1) ? v.phase : 0, ...(isDate(v.phaseAt) && { phaseAt: v.phaseAt }), phases };
+}
+
+// null : rien à garder
+function cleanKnees(v) {
+  if (!isObj(v)) return null;
+  const out = {}, time = t => Number.isFinite(t) && t > 0;
+  const read = x => ({ ...(isScore(x.l) && { l: x.l }), ...(isScore(x.r) && { r: x.r }) });
+  const ref = x => (isText(x.ref) ? { ref: kneeText(x.ref, 40) } : {});
+  if (isObj(v.adj)) Object.assign(out, isInt(v.phase, 0, 11) ? { phase: v.phase } : {}, { adj: cleanAdjs(v.adj, isId) });
+  if (isObj(v.pre) && hasAdj(read(v.pre))) out.pre = { ...ref(v.pre), ...read(v.pre) };
+  const ex = {};
+  for (const [id, x] of Object.entries(isObj(v.ex) ? v.ex : {})) {
+    if (!isId(id) || !isObj(x)) continue;
+    const row = { ...read(x), ...(['full', 'partial'].includes(x.amp) && { amp: x.amp }), ...(isText(x.note) && { note: x.note.slice(0, 300) }) };
+    if (hasAdj(row)) ex[id] = row;
+  }
+  if (hasAdj(ex)) out.ex = ex;
+  if (time(v.end)) out.end = v.end;
+  // Sans note : « geste non refait », la réponse est gardée pour ne plus poser la question
+  if (isObj(v.post) && time(v.post.at)) out.post = { ...ref(v.post), ...read(v.post), at: v.post.at };
+  return hasAdj(out) ? out : null;
+}
+
+// Réglage de chaque exercice suivi pour la séance sid : figé si elle a commencé, sinon celui de la phase en cours
+function adjFor(rehab, sid, log) {
+  if (log?.knees?.adj) return log.knees.adj;
+  if (!rehab?.on || log?.start || log?.done) return {};
+  return Object.fromEntries(rehab.ids.map(id => [id, rehab.phases[rehab.phase].adj[sid + '|' + id] || {}]));
+}
+// Au démarrage d'une séance. ids = exercices de la séance
+function kneeStart(log, rehab, sid, ids) {
+  const adj = adjFor(rehab, sid, log), mine = ids.filter(id => adj[id]);
+  if (mine.length) log.knees = { ...log.knees, phase: rehab.phase, adj: structuredClone(Object.fromEntries(mine.map(id => [id, adj[id]]))) };
+}
+// Séance qui attend le relevé du lendemain : la dernière séance suivie, terminée depuis 20 h ou plus. null : aucune
+function kneePending(logs, now) {
+  const [k, l] = Object.entries(logs).filter(([, l]) => l.done && l.knees?.adj && l.knees.end).sort((a, b) => a[1].knees.end - b[1].knees.end).at(-1) || [];
+  return k && !l.knees.post && now - l.knees.end >= KNEE_WAIT ? k : null;
+}
+// Pose le réglage du jour sur un exercice du programme, sans toucher au programme. e.rehab présent = exercice suivi
+const rehabEx = (e, adj) => (adj ? { ...e, rehab: adj } : e);
 
 // Conseil du jour. sets = dernière séance (hors semaine allégée), need = séries prévues ce jour-là, n = séries prévues aujourd'hui,
 // past = séances comparables jusqu'à sets compris, efforts = effortOf() de chacune, light = semaine allégée en cours,
@@ -1533,8 +1604,8 @@ function lastCalibration(logs, id) {
 // Garde la série, sans son RIR ou son arrêt s'ils ne sont pas valides
 function cleanSet(s) {
   if (!isObj(s)) return {};
-  const { rir, stop, calibration:c, rirUnknown, rirPlus, ...rest } = s;
-  if (stop === true) return { ...rest, stop };
+  const { rir, stop, calibration:c, rirUnknown, rirPlus, why, ...rest } = s;
+  if (stop === true) return { ...rest, stop, ...(typeof why === 'string' && Object.hasOwn(STOP_WHY, why) && { why }) };
   if (!isRir(rir)) return rirUnknown===true ? {...rest,rirUnknown} : rest;
   if (rir===4 && rirPlus===true) return {...rest,rir,rirPlus};
   if (rir===0 && s.done===true && isObj(c) && Number.isSafeInteger(s.reps) &&
@@ -2072,7 +2143,8 @@ function migrate(d, defaultProgram, today) {
       key = mondayOf(log.start > 0 ? new Date(log.start).toLocaleDateString('sv-SE') : isDate(log.date) ? log.date : weekKey(+w));
       while (logs[key + '|' + sid]) key = addDays(key, -7);
     }
-    logs[key + '|' + sid] = { ...log, ex, ...('plateau' in log && {plateau:cleanPlateau(log.plateau)}), ...('volume' in log && {volume:cleanVolume(log.volume)}), ...('decisions' in log && { decisions: cleanDecisions(log.decisions) }), ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('warmPlan' in log && { warmPlan: cleanWarmPlan(log.warmPlan) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
+    const { knees: savedKnees, ...kept } = log, knees = cleanKnees(savedKnees);
+    logs[key + '|' + sid] = { ...kept, ex, ...(knees && { knees }), ...('plateau' in log && {plateau:cleanPlateau(log.plateau)}), ...('volume' in log && {volume:cleanVolume(log.volume)}), ...('decisions' in log && { decisions: cleanDecisions(log.decisions) }), ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('warmPlan' in log && { warmPlan: cleanWarmPlan(log.warmPlan) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
   }
   const fatigue = {};
   for (const [k, f] of Object.entries(isObj(d.fatigue) ? d.fatigue : {})) {
@@ -2101,7 +2173,8 @@ function migrate(d, defaultProgram, today) {
     d.earlyEdit.date===addDays(mondayOf(d.earlyStart),7) ? {date:d.earlyEdit.date,prev:previous(d.earlyEdit.prev)} : null;
   // Programme en attente de sa date de début
   const next = profile && d.next && !validateProgram(d.next).length ? undated(d.next) : null;
-  return { v: 2, ...(earlyEdit && {earlyEdit}), ...(isDate(d.earlyStart) && d.earlyStart<=today && {earlyStart:d.earlyStart}), logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
+  const rehab = profile && cleanRehab(d.rehab);
+  return { v: 2, ...(rehab && { rehab }), ...(earlyEdit && {earlyEdit}), ...(isDate(d.earlyStart) && d.earlyStart<=today && {earlyStart:d.earlyStart}), logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { cutOffer, volumeOffer, addedSetTarget, cleanVolume, practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, calendarInitials, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { cleanRehab, cleanKnees, adjFor, kneeStart, kneePending, rehabEx, cutOffer, volumeOffer, addedSetTarget, cleanVolume, practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, calendarInitials, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

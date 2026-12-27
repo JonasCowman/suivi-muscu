@@ -2034,6 +2034,70 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
   assert.ok(!('linked' in sw2), 'liste vide retirée');
 }
 
+// Suivi des genoux (choix de l'utilisateur, 27/12/2026). Données fictives
+const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, ids: ['presse', 'hack'], phase: 0, phaseAt: '2027-01-04', phases: [{ n: 'P1', adj: {} }, { n: 'P2', adj: {} }], ...o });
+{
+  // Notes de 0 à 10, entières ; une valeur refusée devient absente, jamais 0
+  const pre = v => (L.cleanKnees({ adj: {}, pre: { ref: 'Marche', l: v, r: 1 } }).pre || {}).l;
+  assert.deepStrictEqual([0, 3, 4, 10].map(pre), [0, 3, 4, 10]);
+  assert.deepStrictEqual([-1, 11, 2.5, '3', null, NaN].map(pre), Array(6).fill(undefined));
+  assert.strictEqual(L.cleanKnees({}), null);
+  assert.strictEqual(L.cleanKnees('x'), null);
+  assert.deepStrictEqual(L.cleanKnees({ pre: { ref: 'Marche' }, ex: { presse: {}, 'a b': { l: 1 } } }), null, 'relevés vides retirés');
+  const knees = { phase: 1, adj: { presse: { s: 2, r: [12, 12], rir: 4 }, hack: { off: true }, legext: { hold: true, s: 3, r: [30, 30] } }, pre: { ref: 'Marche', l: 2, r: 1 },
+    ex: { presse: { l: 3, amp: 'partial', note: 'Descente lente' } }, end: 5, post: { ref: 'Marche', l: 4, r: 1, at: 9 } };
+  assert.deepStrictEqual(L.cleanKnees(clone(knees)), knees);
+  assert.deepStrictEqual(L.cleanKnees({ ...knees, post: { at: 9 } }).post, { at: 9 }, 'geste non refait : réponse gardée, sans note');
+  assert.strictEqual(L.cleanKnees({ ...knees, post: { l: 4 } }).post, undefined, 'relevé sans heure refusé');
+  assert.deepStrictEqual(L.cleanKnees({ adj: { a: { s: 0, r: [12, 8], rir: 9 }, b: { hold: true }, c: 1 } }).adj, { a: {} }, 'réglages faux retirés');
+  // Motif d'arrêt : seulement avec « Arrêt »
+  const why = s => L.migrate({ v: 2, logs: { '2027-01-04|a': { ex: { x: [s] } } }, program: DEF }, DEF, '2027-01-05').logs['2027-01-04|a'].ex.x[0];
+  assert.deepStrictEqual(why({ reps: 5, stop: true, why: 'pain' }), { reps: 5, stop: true, why: 'pain' });
+  assert.deepStrictEqual(why({ reps: 5, stop: true, why: 'zz' }), { reps: 5, stop: true });
+  assert.deepStrictEqual(why({ reps: 5, rir: 2, why: 'pain' }), { reps: 5, rir: 2 });
+
+  // Réglages : contrôlés, sans valeur inventée
+  assert.deepStrictEqual(L.cleanRehab(kneeRehab()), kneeRehab());
+  for (const bad of [null, {}, kneeRehab({ ref: ' ' }), kneeRehab({ max: null }), kneeRehab({ max: 11 }), kneeRehab({ ids: [] }), kneeRehab({ phases: [] })]) assert.strictEqual(L.cleanRehab(bad), null);
+  assert.strictEqual(L.cleanRehab(kneeRehab({ phase: 7 })).phase, 0);
+  assert.deepStrictEqual(L.cleanRehab(kneeRehab({ phases: [{ n: 'P', adj: { 'a|presse': { off: true }, presse: { off: true }, 'a|b|c': { off: true } } }] })).phases[0].adj, { 'a|presse': { off: true } });
+
+  // Sauvegarde : aller-retour sans perte, ancienne sauvegarde inchangée
+  const old = { v: 2, logs: { '2027-01-04|mardi': { done: true, start: 5, ex: { presse: [{ kg: 80, reps: 12, rir: 2, done: true }] } } }, profile: { prenom: 'Test', sexe: 'h', taille: 175 }, program: DEF };
+  const was = L.migrate(clone(old), DEF, '2027-01-10');
+  assert.ok(!('rehab' in was) && !('knees' in was.logs['2027-01-04|mardi']));
+  const full = clone(was); full.rehab = kneeRehab(); full.logs['2027-01-04|mardi'].knees = knees;
+  assert.deepStrictEqual(L.migrate(clone(full), DEF, '2027-01-10'), full);
+
+  // Réglages du jour : phase en cours avant la séance, figés ensuite
+  const R1 = kneeRehab({ phases: [{ n: 'P1', adj: { 'a|presse': { s: 2 } } }, { n: 'P2', adj: { 'a|presse': { off: true } } }] });
+  assert.deepStrictEqual(L.adjFor(R1, 'a', { ex: {} }), { presse: { s: 2 }, hack: {} });
+  assert.deepStrictEqual(L.adjFor(R1, 'b', undefined), { presse: {}, hack: {} }, 'même exercice, autre séance : pas adapté');
+  assert.deepStrictEqual(L.adjFor({ ...R1, on: false }, 'a', { ex: {} }), {});
+  assert.deepStrictEqual(L.adjFor(undefined, 'a', { ex: {} }), {});
+  assert.deepStrictEqual(L.adjFor(R1, 'a', { ex: {}, start: 5 }), {}, 'séance commencée avant l\'activation : non suivie');
+  const log = { ex: {}, knees: { pre: { ref: 'Marche', l: 1 } } };
+  L.kneeStart(log, R1, 'a', ['presse', 'mollets']); log.start = 10;
+  assert.deepStrictEqual(log.knees, { pre: { ref: 'Marche', l: 1 }, phase: 0, adj: { presse: { s: 2 } } }, 'exercices de la séance seulement');
+  for (const r of [{ ...R1, phase: 1 }, { ...R1, on: false }, undefined]) assert.deepStrictEqual(L.adjFor(r, 'a', log), { presse: { s: 2 } }, 'changement ou arrêt en cours de séance : rien ne bouge');
+  const upper = { ex: {} }; L.kneeStart(upper, R1, 'a', ['mollets']); assert.ok(!upper.knees, 'aucun exercice suivi');
+
+  // Relevé du lendemain : 20 h après la fin, dernière séance suivie seulement, sans limite de retard
+  const h = 3600e3, done = (end, o) => ({ done: true, ex: {}, knees: { adj: { presse: {} }, end, ...o } });
+  L.setSessionDone(log, true, '2027-01-05'); assert.ok(log.knees.end > 0, 'heure de fin notée');
+  const end = log.knees.end; L.setSessionDone(log, false, '2027-01-05'); L.setSessionDone(log, true, '2027-01-05'); assert.strictEqual(log.knees.end, end, 'séance rouverte : heure gardée');
+  const plain = {}; L.setSessionDone(plain, true, '2027-01-05'); assert.ok(!plain.knees);
+  const one = { 'k|a': done(0 + 1) };
+  assert.strictEqual(L.kneePending(one, 19 * h), null);
+  assert.strictEqual(L.kneePending(one, 21 * h), 'k|a');
+  assert.strictEqual(L.kneePending(one, 200 * h), 'k|a', 'réponse tardive : toujours la bonne séance');
+  assert.strictEqual(L.kneePending({ 'k|a': done(1, { post: { at: 5 } }) }, 99 * h), null);
+  const twoS = { 'k|a': done(1), 'k|b': done(18 * h) };
+  assert.strictEqual(L.kneePending(twoS, 21 * h), null, 'séance plus récente pas encore à 20 h');
+  assert.strictEqual(L.kneePending(twoS, 40 * h), 'k|b');
+  assert.strictEqual(L.kneePending({ 'k|a': { done: true, ex: {} } }, 99 * h), null);
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);

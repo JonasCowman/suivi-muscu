@@ -68,8 +68,8 @@ function logFor(key, sid) {
 // Alerte des zones suivies sur un exercice, pour la séance en cours
 // Étiquettes de morphologie et d'antécédents du profil : consignes des variantes et variantes interdites
 const profTags = () => (db.profile && db.profile.morpho ? morphoTags(db.profile.morpho, MORPHO) : []);
-// Exercices d'une séance avec les remplacements du jour (log.swap)
-const exsOf = (s, log) => sessionEx(s, log, LIBRARY, profTags());
+// Exercices d'une séance avec les remplacements du jour (log.swap) et les réglages du suivi des genoux (e.rehab)
+const exsOf = (s, log) => { const adj = adjFor(db.rehab, s.id, log); return sessionEx(s, log, LIBRARY, profTags()).map(e => rehabEx(e, adj[e.orig || e.id])); };
 const guardOf = (e, sid, key = wk()) => guard(db.logs, db.profile.trackedZones || [], e, sid, key, Date.now(), plannedSets, exsOf);
 
 // Objectif de l'exercice pour la semaine key (par défaut la semaine en cours ; semaine prochaine dans l'aperçu)
@@ -242,6 +242,7 @@ function viewDash() {
   if (key>t) h += `<div class="banner info">Semaine commencée en avance. Les séances seront conservées lundi. La semaine suivante commencera le ${esc(frDate(addDays(key,7)))}.
     ${canUndoAdvance(db,t)?'<button class="ghost" style="width:100%;min-height:44px" data-a="undo-advance">Annuler le démarrage anticipé</button>':''}</div>`;
   h += `<div class="mut" style="margin-bottom:14px">Semaine ${w} sur ${P.weeks}${shiftCount() ? ` · calendrier décalé de ${shiftCount()} sem.` : ''}</div>`;
+  h += viewKneeCard();
   h+='<button class="cal-shortcut" data-a="cal-open">Calendrier des séances <span>›</span></button>';
   if (!notStarted) {
     const transition=cycleBlocks().find(b=>b.to<P.weeks && w>=b.to-1 && w<=b.to+1);
@@ -510,6 +511,7 @@ function viewWork() {
   if (!exs.length) h += `<div class="banner info">Aucun exercice prévu sur cette séance cette semaine.</div>`;
   if (f === 2 && !mesoOf(w).deload) h += `<div class="banner mid">Séries bonus retirées et RIR 2 minimum cette semaine (bilan fatigue : 2 signaux).</div>`;
   if (f >= 3 && !mesoOf(w).deload) h += `<div class="banner high">Semaine allégée anticipée, RIR ${esc(lightTarget(w))} (bilan fatigue : ${f} signaux).</div>`;
+  if (!log.done) h += viewKneePre(s, log);
   if (!log.done) h += `<button class="primary" style="width:100%;margin-bottom:12px" data-a="start">${log.start ? 'Reprendre la séance' : 'Démarrer la séance'}</button>`;
   const line = (e, cls, tag) => {
     const n = plannedSets(key, e), r = rangeFor(w, e), nDone = doneSets((log.ex[e.id] || []).slice(0, n)).length;
@@ -591,7 +593,7 @@ const plateauTop = (e, s, log, w) => e.unit !== 's' && !!plateauActions(e, s, lo
 // Sous les séries : remplacement, tendance, note perso
 function exFoot({ e, tag }, { s, log, w, two }) {
   let h = `<div class="${two ? 'ssh ss-' + tag.toLowerCase() : ''}"${two ? ' style="margin-top:12px"' : ''}>${two ? `<div class="sslab"><span class="ssb ssb-${tag.toLowerCase()}">${tag}</span>${esc(e.n)}</div>` : ''}`;
-  h += viewSwap(e, s, log, w);
+  h += viewKneePeak(e, log) + viewSwap(e, s, log, w);
   if (!plateauTop(e, s, log, w)) h += trendCard(e, s, log, w);
   const note = db.notes[e.id] || '';
   h += `<details class="more"${note && !two ? ' open' : ''}><summary>Note perso${two ? '' : ' (réglages, banc, poulie)'}</summary><textarea data-note="${e.id}" maxlength="300" rows="2" aria-label="Note perso pour ${esc(e.n)}">${esc(note)}</textarea></details>`;
@@ -737,10 +739,10 @@ function showRir(id,i,startTest=false) {
       <div class="mut">Série complète · ${x.reps} reps à ${fmt(x.kg)} kg · RIR final 0. Pour la progression, on retient ${mark} reps avec ${extra} en réserve.</div>`+
       button('close','Retour à la séance','primary rir-wide')+button('test','Corriger les valeurs','ghost rir-wide'));
   }
-  function commit(value,calibration) {
-    delete x.stop; delete x.rir; delete x.rirPlus; delete x.rirUnknown; delete x.calibration;
+  function commit(value,calibration,why) {
+    delete x.stop; delete x.why; delete x.rir; delete x.rirPlus; delete x.rirUnknown; delete x.calibration;
     if (calibration) x.calibration=calibration;
-    if (value==='stop') x.stop=true;
+    if (value==='stop') { x.stop=true; if (why) x.why=why; }
     else if (value==='?') x.rirUnknown=true;
     else if (value!=='clear') {
       x.rir=parseInt(value,10);
@@ -780,13 +782,14 @@ function showRir(id,i,startTest=false) {
       screen(title('Série interrompue')+`<p class="mut">Douleur, crampe ou interruption. Seules les répétitions réalisées seront comptées, sans RIR ni étalonnage.</p>
         <form><label>Charge (kg)<input name="load" type="number" min="0" step="any" inputmode="decimal" required value="${esc(load)}"></label>
         <label>Répétitions réalisées<input name="actual" type="number" min="1" required inputmode="numeric" value="${esc(total>0?total:reps.value)}"></label>
+        ${e.rehab?`<label>Motif de l’arrêt<select name="why" required><option value="">Choisir</option>${Object.entries(STOP_WHY).map(([v,l])=>`<option value="${v}"${x.why===v?' selected':''}>${l}</option>`).join('')}</select></label>`:''}
         <button class="primary rir-wide">Valider sans RIR</button></form>`);
       dlg.querySelector('form').onsubmit=event=>{
         event.preventDefault();
         const fields=event.target.elements;
         kg.value=fields.load.value; reps.value=fields.actual.value;
         x.kg=kg.valueAsNumber; x.reps=reps.valueAsNumber;
-        commit('stop'); dlg.close();
+        commit('stop',null,fields.why?.value); dlg.close();
       };
       return;
     }
@@ -806,7 +809,7 @@ function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
     const on = !!ui.hold && ui.hold.ex === e.id && ui.hold.i === i;
     h += `<input type="number" inputmode="numeric" min="0" max="600" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Durée tenue en secondes, série ${i + 1}${who}">`;
     h += `<button class="hold ${on ? 'on' : ''}" data-a="hold" data-ex="${e.id}" data-i="${i}" ${x.done ? 'disabled' : ''} aria-label="${on ? 'Arrêter' : 'Démarrer'} le chronomètre, série ${i + 1}${who}">${on ? '■' : '▶'}</button>`;
-    h += `<select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="Série arrêtée exprès, série ${i + 1}${who}"><option value=""${x.stop ? '' : ' selected'}>–</option><option value="stop"${x.stop ? ' selected' : ''}>Arrêt</option></select>`;
+    h += `<select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="Série arrêtée exprès, série ${i + 1}${who}"><option value=""${x.stop ? '' : ' selected'}>–</option>${e.rehab ? Object.entries(STOP_WHY).map(([v, l]) => `<option value="stop:${v}"${x.stop && x.why === v ? ' selected' : ''}>Arrêt · ${l.toLowerCase()}</option>`).join('') : `<option value="stop"${x.stop ? ' selected' : ''}>Arrêt</option>`}</select>`;
     h += `<button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}${who}">${x.done ? '✓' : ''}</button></div>`;
     if (on) h += `<div class="holdbig" aria-hidden="true" id="holdT">${mmss(holdSec())}</div>`;
     return h + `</div>`;
@@ -1021,8 +1024,8 @@ function toggleWarm(id, i) {
 // Range un champ de la ligne de série. « Arrêt » n'est pas un nombre : il va dans stop, pas dans rir
 function setField(x, inp) {
   const v = inp.value;
-  if (inp.dataset.in === 'rir') x.stop = v === 'stop' || undefined;
-  x[inp.dataset.in] = v === '' || v === 'stop' ? undefined : +v;
+  if (inp.dataset.in === 'rir') { const [st, why] = v.split(':'); x.stop = st === 'stop' || undefined; x.why = why; }
+  x[inp.dataset.in] = v === '' || v.startsWith('stop') ? undefined : +v;
 }
 
 function toggleSet(exId, i) {
@@ -1046,7 +1049,7 @@ function toggleSet(exId, i) {
   x.done = !x.done;
   if (i === 0) rememberStart(log,sessionState().exs.find(e=>e.id===exId),ui.sid);
   if (x.done) {
-    if (!log.start) log.start = Date.now();
+    if (!log.start) { kneeStart(log, db.rehab, ui.sid, P.sessions.find(s => s.id === ui.sid).ex.map(e => e.id)); log.start = Date.now(); }
     log.light = light(key);
     // Superset : pas de repos après A tant que la même série de B reste à faire
     const { pages } = sessionState(), pg = pages.find(p => p.some(e => e.id === exId)), isA = pg.length === 2 && pg[0].id === exId;
@@ -1056,6 +1059,93 @@ function toggleSet(exId, i) {
     if (!(isA && ssNoRest(true, i, nB, log.ex[pg[1].id]))) startRest(pg.length === 2 && (!isA || i < nB) ? ssRest(pg[0], pg[1]) : pg[0].rest);
   }
   save(); render();
+}
+
+// ---------- Suivi des genoux ----------
+const KNEE_SIDES = { l: 'Gauche', r: 'Droit' };
+// Deux listes gauche / droit. « – » = pas de réponse : un curseur partirait de 0 et ferait passer un oubli pour une absence de douleur
+const kneePair = (v, attrs, what) => `<div class="grid2 knee">${Object.entries(KNEE_SIDES).map(([k, l]) => `<label class="mut">${l}<select ${attrs} data-side="${k}" aria-label="Genou ${l.toLowerCase()}, ${what}, de 0 à 10"><option value="">–</option>${[...Array(11).keys()].map(n => `<option value="${n}"${v[k] === n ? ' selected' : ''}>${n}${n === 0 ? ' · aucune' : n === 10 ? ' · maximale' : ''}</option>`).join('')}</select></label>`).join('')}</div>`;
+
+// Avant la séance : note du geste de référence
+function viewKneePre(s, log) {
+  if (!exsOf(s, log).some(e => e.rehab)) return '';
+  const pre = log.knees?.pre || {};
+  return `<div class="card"><div class="disp">Tes genoux avant la séance</div><div class="row"><span>Geste : <b>${esc(pre.ref || db.rehab.ref)}</b></span><button class="ghost" data-a="knee-ref">Modifier</button></div>${kneePair(pre, 'data-knee="pre"', 'douleur avant la séance')}<div class="mut" style="margin-top:6px">Facultatif. Enregistré dès que tu choisis.</div></div>`;
+}
+
+// Pendant : pic de douleur sur un exercice suivi, sous ses séries
+function viewKneePeak(e, log) {
+  if (!e.rehab) return '';
+  const id = e.orig || e.id, v = log.knees?.ex?.[id] || {}, at = `data-knee="ex" data-kx="${id}"`;
+  return `<div class="exsum"><div>Genoux · pic de douleur pendant l'exercice</div>${kneePair(v, at, 'pic pendant ' + esc(e.n))}<details class="more"${v.amp || v.note ? ' open' : ''}><summary>Amplitude et note</summary><div class="knee"><select ${at} data-f="amp" aria-label="Amplitude, ${esc(e.n)}">${[['', 'Amplitude : –'], ['full', 'Amplitude complète'], ['partial', 'Amplitude réduite']].map(([k, l]) => `<option value="${k}"${(v.amp || '') === k ? ' selected' : ''}>${l}</option>`).join('')}</select><textarea ${at} data-f="note" maxlength="300" rows="2" style="margin-top:8px" aria-label="Note sur les genoux, ${esc(e.n)}">${esc(v.note || '')}</textarea></div></details></div>`;
+}
+
+// Après : relevé du lendemain, attaché à sa séance même en cas de retard
+function viewKneeCard() {
+  const k = db.rehab?.on && kneePending(db.logs, Date.now());
+  if (!k) return '';
+  const { pre, end } = db.logs[k].knees, h = Math.round((Date.now() - end) / 3600e3), when = h < 48 ? h + ' h' : Math.round(h / 24) + ' jours';
+  return `<div class="card" id="kneePost"><div class="disp">Comment vont tes genoux ?</div><div class="mut">${esc(calendarName(k))} · terminée il y a ${when}</div><div style="margin-top:6px">Même geste : <b>${esc(pre?.ref || db.rehab.ref)}</b></div>${kneePair({}, '', 'douleur après la séance')}<div class="err" role="alert" id="err-knee"></div><div class="row" style="margin-top:10px"><button class="primary" style="flex:1" data-a="knee-post" data-k="${esc(k)}">Enregistrer</button><button style="flex:1" data-a="knee-skip" data-k="${esc(k)}">Geste non refait</button></div></div>`;
+}
+
+// Note choisie pendant la séance : une valeur vide retire la note
+function kneeSet(i) {
+  const log = logFor(wk(), ui.sid), k = { ...log.knees }, { knee, side, f, kx } = i.dataset, name = side || f;
+  const o = knee === 'pre' ? (k.pre = { ref: db.rehab.ref, ...k.pre }) : ((k.ex = { ...k.ex })[kx] = { ...k.ex[kx] });
+  if (i.value === '') delete o[name]; else o[name] = side ? +i.value : i.value;
+  const clean = cleanKnees(k);
+  if (clean) log.knees = clean; else delete log.knees;
+  save();
+}
+
+// Réglages : brouillon ui.kn, enregistré par « Activer » ou « Enregistrer »
+const kneeList = () => { const all = P.sessions.flatMap(s => s.ex).filter((e, i, a) => a.findIndex(x => x.id === e.id) === i), knee = all.filter(e => (e.joints || []).includes('genoux')); return knee.length ? knee : all; };
+function kneeDraft() {
+  return ui.kn ||= db.rehab ? structuredClone(db.rehab) : { on: false, ref: '', max: null, ids: kneeList().map(e => e.id).filter(id => ['legext', 'hack', 'presse', 'split'].includes(id)), phase: 0, phases: ['Trouver une charge tolérée', 'Réintroduire le mouvement', 'Renforcer', 'Revenir aux gestes visés'].map(n => ({ n, adj: {} })) };
+}
+function viewKnees() {
+  const d = kneeDraft(), on = !!db.rehab?.on, zones = (db.profile.trackedZones || []).filter(z => z.tags.includes('joint:genoux'));
+  let h = `<div class="card"><p style="margin-top:0">Note la douleur de chaque genou avant, pendant et le lendemain des séances. ${on ? '<b>Suivi activé.</b>' : 'Désactivé pour l\'instant.'}</p>
+    <div class="mut">Ce suivi ne pose aucun diagnostic et ne remplace pas un avis médical. Douleur très intense, fièvre, genou rouge, chaud et très gonflé : consulte dans la journée. Tes notes sont des données de santé : elles restent sur ce téléphone et dans tes fichiers exportés.</div></div>`;
+  h += `<h2>Réglages</h2><div class="card knee"><label>Geste de référence, habituel et toléré<input type="text" maxlength="40" data-kn="ref" value="${esc(d.ref)}" placeholder="Marche, escalier…"></label>
+    <label style="display:block;margin-top:12px">Seuil de douleur pendant l'exercice<select data-kn="max" aria-describedby="kneeMax"><option value="">À choisir</option>${[...Array(11).keys()].map(n => `<option value="${n}"${d.max === n ? ' selected' : ''}>${n} / 10</option>`).join('')}</select></label><div class="mut" id="kneeMax">Au-dessus, aucune hausse n'est proposée. À fixer avec ton kiné ou ton médecin.</div>
+    <fieldset style="border:0;margin:12px 0 0;padding:0"><legend style="padding:0">Exercices suivis</legend>${kneeList().map(e => `<label class="cfgchk"><input type="checkbox" data-kn="id" value="${e.id}"${d.ids.includes(e.id) ? ' checked' : ''}><span>${esc(e.n)}</span></label>`).join('')}</fieldset>
+    ${zones.length ? `<div class="mut">Sur ces exercices, tes notes remplacent le check-in « ${zones.map(z => esc(z.label)).join(', ')} ». Il reste actif pour les autres.</div>` : ''}
+    <div class="err" role="alert" id="err-knee">${esc(ui.err.knee || '')}</div><button class="primary" style="width:100%;margin-top:10px" data-a="knee-save">${on ? 'Enregistrer' : 'Activer le suivi'}</button>${on ? '<button class="ghost" style="width:100%;margin-top:8px" data-a="knee-off">Désactiver le suivi</button>' : ''}</div>`;
+  return h;
+}
+// Champ des réglages : brouillon mis à jour sans redessiner
+function kneeInput(i) {
+  const d = kneeDraft(), k = i.dataset.kn;
+  if (k === 'id') d.ids = i.checked ? [...d.ids, i.value] : d.ids.filter(x => x !== i.value);
+  else if (k === 'max') d.max = i.value === '' ? null : +i.value;
+  else if (k === 'ref') d.ref = i.value;
+}
+function kneeSave() {
+  const d = kneeDraft();
+  ui.err.knee = !d.ref.trim() ? 'Indique un geste de référence.' : d.max === null ? 'Choisis le seuil de douleur.' : !d.ids.length ? 'Coche au moins un exercice.' : '';
+  if (ui.err.knee) return showErr('knee');
+  db.rehab = cleanRehab({ ...d, on: true, since: d.since || today(), phaseAt: d.phaseAt || today() });
+  ui.kn = null; save(); render(); window.scrollTo(0, 0);
+}
+function kneeClick(a, t) {
+  const l = db.logs[t.dataset.k];
+  if (a === 'knee-save') return kneeSave();
+  if (a === 'knee-off') { if (!confirm('Désactiver le suivi des genoux ? Tes relevés et tes séances sont conservés.')) return; db.rehab.on = false; ui.kn = null; save(); return render(); }
+  if (a === 'knee-ref') {
+    const v = (prompt('Geste habituel et toléré, à refaire le lendemain (marche, escalier…)', db.rehab.ref) || '').trim().slice(0, 40), pre = logFor(wk(), ui.sid).knees?.pre;
+    if (!v) return;
+    db.rehab.ref = v; if (pre) pre.ref = v;
+    save(); return render();
+  }
+  // Relevé du lendemain
+  const post = { ref: l.knees.pre?.ref || db.rehab.ref, at: Date.now() };
+  if (a === 'knee-skip') delete post.ref;
+  else {
+    document.querySelectorAll('#kneePost select').forEach(s => { if (s.value !== '') post[s.dataset.side] = +s.value; });
+    if (post.l === undefined && post.r === undefined) { ui.err.knee = 'Note au moins un genou, ou touche « Geste non refait ».'; return showErr('knee'); }
+  }
+  l.knees.post = post; ui.err.knee = ''; save(); render();
 }
 
 // ---------- Minuteur de repos ----------
@@ -2809,13 +2899,13 @@ const appVersion = new URL(document.currentScript.src).searchParams.get("v");
 function viewProf() {
   const nLogs = Object.values(db.logs).filter(l => l.done).length;
   const pr = db.profile, zones = pr.trackedZones || [], sec = PROF_SECS[ui.profSec];
-  if (!sec) return `<div class="row"><h1>Profil</h1><span class="pill">Version ${esc(appVersion)}</span></div><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div><div class="ptiles">${profTile('me', 'prof-sec', [pr.prenom, pr.taille + ' cm', pr.sexe === 'f' ? 'Femme' : 'Homme'].map(esc).join(' · '))}${profTile('zones', 'prof-sec', zones.length ? zones.map(z => esc(z.label)).join(', ') : 'Aucune zone')}${profTile('prog', 'prof-sec', esc(P.name))}${profTile('cal', 'prof-sec', shiftCount() ? `Décalé de ${shiftCount()} sem.` : 'Décalage des semaines')}${profTile('nutri', 'prof-sec', 'Objectifs nutritionnels')}${profTile('save', 'prof-sec', 'Exporter et importer les données')}${profTile('reset', 'reset', 'Effacer toutes les données')}${profTile('trial', 'trial-start', 'Programme par défaut, rien n\'est enregistré')}</div>`;
+  if (!sec) return `<div class="row"><h1>Profil</h1><span class="pill">Version ${esc(appVersion)}</span></div><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div><div class="ptiles">${profTile('me', 'prof-sec', [pr.prenom, pr.taille + ' cm', pr.sexe === 'f' ? 'Femme' : 'Homme'].map(esc).join(' · '))}${profTile('zones', 'prof-sec', zones.length ? zones.map(z => esc(z.label)).join(', ') : 'Aucune zone')}${profTile('knees', 'prof-sec', db.rehab?.on ? `Activé · ${db.rehab.ids.length} exercice${db.rehab.ids.length > 1 ? 's' : ''}` : 'Facultatif, désactivé')}${profTile('prog', 'prof-sec', esc(P.name))}${profTile('cal', 'prof-sec', shiftCount() ? `Décalé de ${shiftCount()} sem.` : 'Décalage des semaines')}${profTile('nutri', 'prof-sec', 'Objectifs nutritionnels')}${profTile('save', 'prof-sec', 'Exporter et importer les données')}${profTile('reset', 'reset', 'Effacer toutes les données')}${profTile('trial', 'trial-start', 'Programme par défaut, rien n\'est enregistré')}</div>`;
   const body = {
     me: () => `<div class="card">${profileFields(ui.profDraft || pr, 'p')}${ui.err.prof ? `<div class="err">${esc(ui.err.prof)}</div>` : ''}<button class="primary" style="width:100%;margin-top:10px" data-a="prof-save">Enregistrer le profil</button></div>`,
-    zones: viewZones, prog: viewProgramCard,
+    zones: viewZones, knees: viewKnees, prog: viewProgramCard,
     nutri: () => `<div class="card">${viewNutriGoals(db.macroGoal || {}, pr.nutriGoal)}</div>`,
     cal: () => `<div class="card"><div class="row"><span>Décalage</span><b>${shiftCount()} semaine${shiftCount() > 1 ? 's' : ''}</b></div><div class="mut" style="margin:6px 0 10px">Après des séances ratées (fêtes) ou une semaine allégée anticipée, décale d'une semaine : le programme reprend la semaine précédente, tes séances déjà faites ne bougent pas.</div><div class="row"><button data-a="shift" data-d="-1" style="flex:1">Annuler le dernier</button><button data-a="shift" data-d="1" style="flex:1">+ 1 semaine</button></div></div>`,
-    save: () => `<div class="card"><div class="mut" style="margin-bottom:10px">Tes données restent sur ce téléphone. Exporte-les chaque semaine : si l'appli est supprimée, elles sont perdues.</div><div class="row"><button data-a="export" style="flex:1">Exporter</button><button style="flex:1" data-a="import-btn">Importer</button><input type="file" accept="application/json" id="importFile" hidden></div>${ui.err.imp ? `<div class="err">${esc(ui.err.imp)}</div>` : ''}</div>`
+    save: () => `<div class="card"><div class="mut" style="margin-bottom:10px">Tes données restent sur ce téléphone. Exporte-les chaque semaine : si l'appli est supprimée, elles sont perdues.${db.rehab ? ' Le fichier contient tes notes de douleur, des données de santé : range-le dans un espace personnel.' : ''}</div><div class="row"><button data-a="export" style="flex:1">Exporter</button><button style="flex:1" data-a="import-btn">Importer</button><input type="file" accept="application/json" id="importFile" hidden></div>${ui.err.imp ? `<div class="err">${esc(ui.err.imp)}</div>` : ''}</div>`
   }[ui.profSec]();
   // Le titre de la sous-page remplace le <h2> des cartes partagées avec le premier lancement
   return `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="prof-back" aria-label="Retour au profil" style="padding:4px 10px;font-size:22px;min-width:44px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${sec.t}</h1></div>${body.replace(/^<h2>[^<]*<\/h2>/, '')}`;
@@ -2825,6 +2915,7 @@ function viewProf() {
 const PROF_SECS = {
   me: { t: 'Mon profil', i: '<circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/>' },
   zones: { t: 'Zones suivies', i: '<circle cx="12" cy="12" r="3"/><path d="M12 3v6M12 15v6M6 6l3.5 3.5M18 18l-3.5-3.5"/>' },
+  knees: { t: 'Suivi des genoux', i: '<path d="M8 3v6a4 4 0 0 0 1 3l1 1v8M16 3v5a5 5 0 0 1-1 3l-1 2v8"/><circle cx="12" cy="11.5" r="2"/>' },
   prog: { t: 'Programme', i: '<rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 4V2.5h6V4M9 10h6M9 14h6M9 18h3"/>' },
   cal: { t: 'Calendrier', i: '<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/>' },
   nutri: { t: 'Nutrition', i: '<path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 21V3c-2 1-3 4-3 8h3"/>' },
@@ -3056,7 +3147,8 @@ document.addEventListener('click', ev => {
     if (!Object.values(db.logs).some(l => l.start) || confirm('Quitter la séance d\'essai ? Elle sera effacée. Tes vraies données sont intactes.')) endTrial();
     return;
   }
-  if (a === 'prof-sec') { ui.profSec = t.dataset.v; window.scrollTo(0, 0); render(); return $('#view h1').focus(); }
+  if (a.startsWith('knee-')) return kneeClick(a, t);
+  if (a === 'prof-sec') { ui.kn = null; delete ui.err.knee; ui.profSec = t.dataset.v; window.scrollTo(0, 0); render(); return $('#view h1').focus(); }
   if (a === 'prof-back') { ui.profSec = null; ui.profDraft = null; ui.nutri.calc = null; delete ui.err.prof; delete ui.err.calc; delete ui.err.goals; window.scrollTo(0, 0); return render(); }
   if (a === 'oiseau') { const d = db.daily[today()] || (db.daily[today()] = {}); d.oiseau = !d.oiseau; save(); render(); }
   else if (a === 'open-session' || a === 'pick') { ui.sid = t.dataset.sid; ui.open = null; ui.focus = false; ui.tab = 'work'; window.scrollTo(0, 0); render(); }
@@ -3523,7 +3615,9 @@ document.addEventListener('input', ev => {
   } else if (i.dataset.note) {
     if (i.value.trim()) db.notes[i.dataset.note] = i.value.slice(0, 300); else delete db.notes[i.dataset.note];
     save();
-  } else if ('lq' in i.dataset) { ui.nutri.lq = i.value; $('#lres').innerHTML = libList(); }
+  } else if (i.dataset.knee && i.tagName === 'TEXTAREA') kneeSet(i);
+  else if (i.dataset.kn === 'ref') kneeInput(i);
+  else if ('lq' in i.dataset) { ui.nutri.lq = i.value; $('#lres').innerHTML = libList(); }
   else if ('rn' in i.dataset || 'rw' in i.dataset || 'rp' in i.dataset) {
     const r = ui.nutri.recipe, v = i.value.trim();
     if ('rn' in i.dataset) r.name = i.value; else r['rw' in i.dataset ? 'weight' : 'portions'] = v === '' ? undefined : +v;
@@ -3553,6 +3647,8 @@ document.addEventListener('change', ev => {
     return;
   }
   if (ui.pe && i.dataset.pe) return peInput(i);
+  if (i.dataset.knee && i.tagName === 'SELECT') return kneeSet(i);
+  if (i.dataset.kn) return kneeInput(i);
   if ('gs' in i.dataset) ui.gen.start = i.value;
   if (i.dataset.g) {
     const g = ui.gen, put = (list, v) => i.checked ? [...list, v] : list.filter(x => x !== v), box = k => [...document.querySelectorAll(`[data-g=${k}]`)];
