@@ -83,7 +83,7 @@ function hintFor(e, sid, key = wk()) {
   });
   const { past, efforts, guard: alert } = applyGuard(all, all.map(t => effortOf(t.sets, rirFor(progWeek(t.key), e, prevFatigue(t.key)))), guardOf(e, sid, key));
   const last = past[past.length - 1];
-  const hint = progressionHint(last && last.sets, { range: rangeFor(progWeek(key), e), need: last ? setsFor(progWeek(last.key), e, prevFatigue(last.key)) : e.s, inc: incFor(e), light: light(key), past: past.map(t => t.sets), efforts, guard: alert, n: plannedSets(key, e), unit: e.unit });
+  const hint = progressionHint(last && last.sets, { range: rangeFor(progWeek(key), e), need: last ? setsFor(progWeek(last.key), e, prevFatigue(last.key)) : e.s, inc: incFor(e), light: light(key), past: past.map(t => t.sets), efforts, guard: alert, n: plannedSets(key, e), unit: e.unit, stopped: last?.stopped });
   if (!last && e.formatChanged && !e.unit && alert.state==='ok') {
     const old = lastReference(Object.fromEntries(Object.entries(db.logs).filter(([k])=>k.endsWith('|'+sid) && k.slice(0,10)<e.since)),e.id);
     const kg = old?.sets.at(-1)?.kg;
@@ -123,11 +123,12 @@ function hintFor(e, sid, key = wk()) {
 }
 
 // Changer le nombre de séries : exercice du programme à n séries, bilan de fatigue récent à 0 ou 1 signal, sans protection,
-// semaine normale, pas de modification prévue
+// semaine normale, pas de modification prévue, dernière séance sans « Arrêt »
 function volumeReady(e, s, log, key, n) {
   const f = db.fatigue[key] || db.fatigue[addDays(key, -7)];
   return s.ex.some(x => x.id === e.id) && e.s === n && plannedSets(key, e) === n && !!f && f.count <= 1 && !light(key) &&
-    !db.pendingEdit && !log.plateau?.[e.id] && !hintFor(e, s.id, key).blockAdvice;
+    !db.pendingEdit && !log.plateau?.[e.id] && !hintFor(e, s.id, key).blockAdvice &&
+    pastTimes(db.logs, e, s.id, key, Date.now()).at(-1)?.stopped === undefined; // séance arrêtée : ni série de plus, ni séries plus lourdes
 }
 
 // Retour en arrière : 4 à 3 séries plus lourdes (choix de l'utilisateur, 20/12/2026). null : rien à proposer

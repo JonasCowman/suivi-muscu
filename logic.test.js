@@ -966,6 +966,24 @@ assert.deepStrictEqual(advise([[2, { sets: R(60, 8, 8) }]]), [55, null, 'Charge 
 // Exercice fait pour la première fois sous protection : pas de charge d'avant, donc pas de baisse
 assert.strictEqual(advise([[2, off], [N, { sets: R(60, 8, 8, 8) }]])[0], 60);
 assert.strictEqual(advise([])[0], null);
+// Séance arrêtée (choix de l'utilisateur, 27/12/2026) : aucune hausse au-delà de sa charge à la séance suivante
+{
+  L.setProgram({ ...clone(DEF), sessions: [{ id: 'a', name: 'A', ex: [eX] }] });
+  const stop = (kg, extra) => [N, { sets: [...R(kg, 12, 12), { kg, reps: 5, done: true, stop: true, ...extra }] }];
+  const after = (list, o) => {
+    const logs = build(list), last = L.pastTimes(logs, eX, 'a', wkKey(list.length), 999), end = last[last.length - 1];
+    const h = L.progressionHint(end.sets, { range: [8, 12], need: 3, inc: 2.5, light: false, past: last.map(t => t.sets), n: 3, efforts: last.map(() => 'up'), stopped: end.stopped, ...o });
+    return [h.kg, h.text];
+  };
+  const full = [N, { sets: R(100, 12, 12, 12) }];
+  assert.strictEqual(after([full])[0], 102.5, 'sans arrêt : hausse habituelle');
+  assert.deepStrictEqual(after([full, stop(100)]), [100, 'Dernière séance arrêtée : même charge (100 kg), mêmes reps, sans hausse.']);
+  assert.strictEqual(after([full, stop(90)])[0], 90, 'charge déjà réduite : on repart de la plus basse');
+  assert.strictEqual(after([full, stop(102.5)])[0], 102.5, 'arrêt à la charge déjà proposée : objectif inchangé');
+  assert.strictEqual(after([full, stop(100), full])[0], 102.5, 'séance complète ensuite : moteur normal');
+  assert.strictEqual(after([[N, { sets: R(0, 12, 12, 12) }], stop(0)])[0], 0, 'poids du corps : pas de lest');
+  assert.match(after([full, stop(100)], { light: true })[1], /^Semaine allégée/);
+}
 // Exercice postural (comparé à la séance juste avant), même semaine : rouge en 1re séance, baisse dès la 2e, une seule baisse, sortie
 L.setProgram({ ...clone(DEF), sessions: ['l', 'm', 'j', 'v'].map(id => ({ id, name: id, ex: [{ id: 'x', n: 'X', s: 3, r: [8, 12], rest: 60, muscles: { dos: 1 }, cat: 'postural', joints: ['chevilles'] }] })) });
 const eP = { id: 'x', cat: 'postural', joints: ['chevilles'] }, W = '2026-11-30';

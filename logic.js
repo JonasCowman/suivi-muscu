@@ -973,7 +973,9 @@ function pastTimes(logs, e, sid, curKey, today) {
   out.sort((a, b) => a.key.localeCompare(b.key) || (a.start && b.start ? a.start - b.start : a.rank - b.rank));
   const list = !all && out.some(t => t.same) ? out.filter(t => t.same) : out;
   // Une séance avec une série arrêtée (stop) ne fait ni avancer ni reculer l'objectif
-  const full = list.filter(t => !t.sets.some(s => s.stop));
+  const full = list.filter(t => !t.sets.some(s => s.stop)), end = list.at(-1);
+  // Arrêt à la dernière séance : sa charge est gardée, pour ne rien proposer de plus lourd ensuite (choix de l'utilisateur, 27/12/2026)
+  if (full.length && end.sets.some(s => s.stop)) full.push({ ...full.pop(), stopped: Math.max(...end.sets.map(s => s.kg || 0)) });
   return full.length ? full : list;
 }
 
@@ -1064,9 +1066,9 @@ function protectKg(kg, inc) {
 
 // Conseil du jour. sets = dernière séance (hors semaine allégée), need = séries prévues ce jour-là, n = séries prévues aujourd'hui,
 // past = séances comparables jusqu'à sets compris, efforts = effortOf() de chacune, light = semaine allégée en cours,
-// guard = alerte de applyGuard(). target = objectif par série, ou null
+// guard = alerte de applyGuard(). target = objectif par série, ou null. stopped = charge d'une séance arrêtée depuis (pastTimes)
 // unit 's' : exercice en durée, secondes dans reps et kg 0 ; mêmes règles, textes sans charge (choix de l'utilisateur, 06/12/2026)
-function progressionHint(sets, { range, need, inc, light, past, n, efforts = [], guard = { state: 'ok' }, unit }) {
+function progressionHint(sets, { range, need, inc, light, past, n, efforts = [], guard = { state: 'ok' }, unit, stopped }) {
   const done = (sets || []).filter(s => s && s.kg >= 0 && s.reps > 0);
   if (unit === 's') return timeHint(done, { range, need, light, past, n, efforts, guard });
   if (!done.length) return { kg: null, target: null, text: 'Première fois : bas de fourchette, note ta charge.' };
@@ -1079,8 +1081,9 @@ function progressionHint(sets, { range, need, inc, light, past, n, efforts = [],
   const top = done.length >= need && done.every(s => s.kg === kg && s.reps >= range[1]);
   // RIR manquant en haut de fourchette : pas de hausse et une alerte (choix de l'utilisateur, 27/12/2026)
   const noRir = top && effort === 'missing' && guard.state === 'ok' && !guard.exit;
-  if (top && !hard && !noRir) {
-    const up = kg + inc;
+  const rise = top && !hard && !noRir, up = kg + inc;
+  if (stopped !== undefined && (rise ? up : use) > stopped) return { kg: stopped, cut: use < kg, target: null, text: `Dernière séance arrêtée : même charge (${stopped ? fr(stopped) + ' kg' : 'poids du corps'}), mêmes reps, sans hausse.` };
+  if (rise) {
     return { kg: up, target: null, text: `Haut de fourchette atteint : ${fr(up)} kg${kg ? '' : ' de lest'} (ou le cran suivant), repars à ${range[0]} reps.` };
   }
   if (past && done.length >= need && done.length === n && done.every(s => s.kg === kg)) {
