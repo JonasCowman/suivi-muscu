@@ -1575,6 +1575,14 @@ assert.deepStrictEqual(L.programTooLong(DEF), [], 'programme par défaut dans le
   assert.strictEqual((app.match(/adding: null, mealView: (meal|t\.dataset\.meal) \}/g) || []).length, 3, 'ajout, ajout rapide et reprise de repas ouvrent le repas');
 }
 
+// Séance d'essai (27/12/2026) : rien n'est écrit sur l'appareil, le chronomètre s'arrête avant le retour des vraies données
+{
+  const app = require('fs').readFileSync(__dirname + '/app.js', 'utf8');
+  assert.ok(/const save = \(\) => \{\s*if \(trial\) return;/.test(app), 'save() ne fait rien pendant l\'essai');
+  assert.ok(!/setItem\(KEY,/.test(app.replace(/const save = [\s\S]*?\n\};/, '')), 'save() seule écrit les données');
+  assert.ok(/function endTrial\(\) \{\s*stopHold\(\);[^\n]*\n\s*db = trial; trial = null;/.test(app), 'chronomètre arrêté avant de rendre les données');
+}
+
 // ---------- Cibles caloriques (chiffres choisis par l'utilisateur le 29/11/2026, profils fictifs) ----------
 {
   const h = { sexe: 'h', poids: 80, taille: 180, age: 30, activity: '1.5' };

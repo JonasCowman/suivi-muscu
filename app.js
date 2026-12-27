@@ -8,6 +8,8 @@ const KEY = 'muscu-v1';
 const blank = () => ({ v: 2, logs: {}, daily: {}, fatigue: {}, mesures: [], shifts: [], profile: null, program: null, oldEx: {}, prev: null, next: null, notes: {}, foods: {}, foodLogs: {}, macroGoal: null, mealSplit: null });
 const today = () => new Date().toLocaleDateString('sv-SE');
 let db = blank();
+// Séance d'essai en cours : vraies données mises de côté. db est alors un carnet jetable, jamais enregistré
+let trial = null;
 const raw = localStorage.getItem(KEY);
 if (raw) {
   let old = null;
@@ -23,6 +25,7 @@ if (raw) {
 // imgUrl (vignette distante d'un résultat) n'est jamais écrit
 const stored = () => JSON.stringify(db, (k, v) => (k === 'imgUrl' ? undefined : v));
 const save = () => {
+  if (trial) return;
   try { localStorage.setItem(KEY, stored()); } catch (e) {
     const foods = Object.values(db.foods || {});
     if (!foods.some(f => f.img)) throw e;
@@ -34,7 +37,7 @@ const save = () => {
 if (raw && db.program && !JSON.parse(raw).program) save(); // programme figé par migrate() : enregistré avant toute mise à jour de l'appli
 if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 // Sans profil : programme neutre du générateur. DEFAULT_PROGRAM (31 semaines) ne sert qu'aux profils existants, voir migrate()
-function neutralProgram(sexe) { return generateProgram({ equipment: Object.keys(EQUIPMENT), start: nextMonday(), sexe }, LIBRARY).program; }
+function neutralProgram(sexe, start = nextMonday()) { return generateProgram({ equipment: Object.keys(EQUIPMENT), start, sexe }, LIBRARY).program; }
 function baseProgram() { return db.program || (db.profile ? DEFAULT_PROGRAM : neutralProgram(ui.setup.sexe)); }
 const applyProgram = () => setProgram(baseProgram(), db.profile && db.profile.start);
 
@@ -2805,7 +2808,7 @@ const appVersion = new URL(document.currentScript.src).searchParams.get("v");
 function viewProf() {
   const nLogs = Object.values(db.logs).filter(l => l.done).length;
   const pr = db.profile, zones = pr.trackedZones || [], sec = PROF_SECS[ui.profSec];
-  if (!sec) return `<div class="row"><h1>Profil</h1><span class="pill">Version ${esc(appVersion)}</span></div><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div><div class="ptiles">${profTile('me', 'prof-sec', [pr.prenom, pr.taille + ' cm', pr.sexe === 'f' ? 'Femme' : 'Homme'].map(esc).join(' · '))}${profTile('zones', 'prof-sec', zones.length ? zones.map(z => esc(z.label)).join(', ') : 'Aucune zone')}${profTile('prog', 'prof-sec', esc(P.name))}${profTile('cal', 'prof-sec', shiftCount() ? `Décalé de ${shiftCount()} sem.` : 'Décalage des semaines')}${profTile('nutri', 'prof-sec', 'Objectifs nutritionnels')}${profTile('save', 'prof-sec', 'Exporter et importer les données')}${profTile('reset', 'reset', 'Effacer toutes les données')}</div>`;
+  if (!sec) return `<div class="row"><h1>Profil</h1><span class="pill">Version ${esc(appVersion)}</span></div><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div><div class="ptiles">${profTile('me', 'prof-sec', [pr.prenom, pr.taille + ' cm', pr.sexe === 'f' ? 'Femme' : 'Homme'].map(esc).join(' · '))}${profTile('zones', 'prof-sec', zones.length ? zones.map(z => esc(z.label)).join(', ') : 'Aucune zone')}${profTile('prog', 'prof-sec', esc(P.name))}${profTile('cal', 'prof-sec', shiftCount() ? `Décalé de ${shiftCount()} sem.` : 'Décalage des semaines')}${profTile('nutri', 'prof-sec', 'Objectifs nutritionnels')}${profTile('save', 'prof-sec', 'Exporter et importer les données')}${profTile('reset', 'reset', 'Effacer toutes les données')}${profTile('trial', 'trial-start', 'Programme par défaut, rien n\'est enregistré')}</div>`;
   const body = {
     me: () => `<div class="card">${profileFields(ui.profDraft || pr, 'p')}${ui.err.prof ? `<div class="err">${esc(ui.err.prof)}</div>` : ''}<button class="primary" style="width:100%;margin-top:10px" data-a="prof-save">Enregistrer le profil</button></div>`,
     zones: viewZones, prog: viewProgramCard,
@@ -2827,12 +2830,33 @@ const PROF_SECS = {
   save: { t: 'Sauvegarde', i: '<path d="M7 18a4 4 0 0 1-.5-8A6 6 0 0 1 18 9a4 4 0 0 1-1 9M12 11v8M9 16l3 3 3-3"/>' }
 };
 const PROF_LINKS = {
-  reset: { t: 'Réinitialiser', i: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>' }
+  reset: { t: 'Réinitialiser', i: '<path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/>' },
+  trial: { t: 'Séance d\'essai', i: '<path d="M6 7v10M18 7v10M3 10v4M21 10v4M6 12h12"/>' }
 };
 function profTile(k, a, sub) {
   const s = PROF_SECS[k] || PROF_LINKS[k];
-  return `<button class="ptile${k === 'reset' ? ' danger' : ''}" data-a="${a}" data-v="${k}"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${s.i}</svg></span><span class="pt"><b>${s.t}</b><span class="mut">${sub}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+  return `<button class="ptile${PROF_LINKS[k] ? ' wide' : ''}${k === 'reset' ? ' danger' : ''}" data-a="${a}" data-v="${k}"><span class="ic" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${s.i}</svg></span><span class="pt"><b>${s.t}</b><span class="mut">${sub}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
 }
+
+// ---------- Séance d'essai ----------
+// Programme neutre en semaine 1, avec le profil de l'utilisateur. Un seul écran (Séance) : export, import et réinitialisation hors d'atteinte
+function startTrial() {
+  const real = db;
+  db = { ...blank(), profile: { ...JSON.parse(JSON.stringify(real.profile)), start: null }, program: neutralProgram(sex(), mondayOf(today())) };
+  trial = real;
+  switchTrial('work');
+}
+function endTrial() {
+  stopHold();  // avant de rendre les vraies données : il écrit dans db
+  db = trial; trial = null;
+  switchTrial('prof');
+}
+function switchTrial(tab) {
+  applyProgram();
+  Object.assign(ui, { tab, sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, swap: null, swapPick: null, profDraft: null });
+  sayRest(''); render(); window.scrollTo(0, 0);
+}
+const trialBar = () => `<div class="banner info row trialbar"><span><b>Séance d'essai</b><br>Rien n'est enregistré</span><button data-a="trial-end">Quitter l'essai</button></div>`;
 
 // ---------- Rendu et événements ----------
 // Brouillon du profil : garde la saisie tant qu'elle n'est pas enregistrée
@@ -2874,10 +2898,12 @@ function curPage() { const { pages } = sessionState(); return (pages.find(p => p
 function render() {
   if(ui.pe?.manual) saveManualDraft(ui.pe);
   applyNext();
+  if (trial) ui.tab = 'work';
   // Chronomètre de série oublié : arrêté (600 s au plus) dès qu'on quitte l'exercice
   if (ui.hold && (ui.tab !== 'work' || !ui.focus || ui.sid !== ui.hold.sid || !curPage().includes(ui.hold.ex))) stopHold();
   const v = ui.blocked ? viewBlocked() : ui.gen ? viewGen() : !db.profile ? viewSetup() : ui.pe ? viewProgEdit() : { dash: viewDash, work: viewWork, nutri: viewNutri, stats: viewStats, prof: viewProf }[ui.tab]();
-  $('#view').innerHTML = v;
+  $('#view').innerHTML = (trial ? trialBar() : '') + v;
+  document.body.classList.toggle('trial', !!trial);
   if(ui.pe?.panel==='settings') manualEnd();
   document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.body.classList.toggle('focus', ui.blocked || !db.profile || !!ui.pe || (ui.tab === 'work' && !!ui.focus));
@@ -2912,7 +2938,7 @@ function levels() {
   if (ui.blocked) return out;
   if (!db.profile) add(true, ...Array(Math.max(0, (ui.setup.step || 1) - 1)).fill('setup-back'));
   else {
-    add(ui.tab !== 'dash', 'home');
+    add(ui.tab !== 'dash', trial ? 'trial-end' : 'home');
     add(ui.tab === 'dash' && ui.peek, 'peek');
     add(ui.tab === 'work' && ui.focus, 'back');
     add(ui.tab === 'stats' && ui.report, 'report-close');
@@ -3024,6 +3050,11 @@ document.addEventListener('click', ev => {
     ui.progOk='';window.scrollTo(0,0);return render();
   }
   if (a === 'pe-open') { openPe(); window.scrollTo(0, 0); return render(); }
+  if (a === 'trial-start') return startTrial();
+  if (a === 'trial-end') {
+    if (!Object.values(db.logs).some(l => l.start) || confirm('Quitter la séance d\'essai ? Elle sera effacée. Tes vraies données sont intactes.')) endTrial();
+    return;
+  }
   if (a === 'prof-sec') { ui.profSec = t.dataset.v; window.scrollTo(0, 0); render(); return $('#view h1').focus(); }
   if (a === 'prof-back') { ui.profSec = null; ui.profDraft = null; ui.nutri.calc = null; delete ui.err.prof; delete ui.err.calc; delete ui.err.goals; window.scrollTo(0, 0); return render(); }
   if (a === 'oiseau') { const d = db.daily[today()] || (db.daily[today()] = {}); d.oiseau = !d.oiseau; save(); render(); }
