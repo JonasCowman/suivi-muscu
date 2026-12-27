@@ -70,7 +70,7 @@ function logFor(key, sid) {
 const profTags = () => (db.profile && db.profile.morpho ? morphoTags(db.profile.morpho, MORPHO) : []);
 // Exercices d'une séance avec les remplacements du jour (log.swap) et les réglages du suivi des genoux (e.rehab)
 const exsOf = (s, log) => { const adj = adjFor(db.rehab, s.id, log); return sessionEx(s, log, LIBRARY, profTags()).map(e => rehabEx(e, adj[e.orig || e.id])); };
-const guardOf = (e, sid, key = wk()) => guard(db.logs, db.profile.trackedZones || [], e, sid, key, Date.now(), plannedSets, exsOf);
+const guardOf = (e, sid, key = wk()) => guard(db.logs, kneeZones(db.profile.trackedZones || [], e), e, sid, key, Date.now(), plannedSets, exsOf);
 
 // Objectif de l'exercice pour la semaine key (par défaut la semaine en cours ; semaine prochaine dans l'aperçu)
 function hintFor(e, sid, key = wk()) {
@@ -99,6 +99,11 @@ function hintFor(e, sid, key = wk()) {
     hint.text='Reprise progressive. Ajuste la charge au RIR cible, sans hausse.';
   }
   hint.blockAdvice = ease || light(key) || alert.state !== 'ok' || alert.exit;
+  // Suivi des genoux, en dernier : objectif retenu si une règle plus prudente ne le retient pas déjà. Aucune série ajoutée ni étalonnage
+  if (e.rehab) {
+    const knee = kneeVerdict(db.logs, db.rehab, e, sid, key, Date.now()), only = !hint.blockAdvice;
+    return { ...(only ? capHint(hint, knee, last, plannedSets(key, e), e.unit) : hint), knee, kneeOnly: only, blockAdvice: true };
+  }
   const choice=db.logs[key+'|'+sid]?.plateau?.[e.id];
   if (choice?.action==='ease' && !hint.blockAdvice) {
     hint.kg=choice.target;
@@ -326,7 +331,7 @@ function captureTrendMeta({log, exs, key, w, f}) {
 function trendFor(e, sid, key = wk(), logs = db.logs) {
   const fatigue = Math.max(prevFatigue(key), db.fatigue[key]?.count || 0);
   // Inclure le bilan articulaire du jour, même après la dernière séance terminée.
-  const g = guard(logs, db.profile.trackedZones || [], e, sid, addDays(key,7), Date.now(), plannedSets, exsOf), history = [];
+  const g = guard(logs, kneeZones(db.profile.trackedZones || [], e), e, sid, addDays(key,7), Date.now(), plannedSets, exsOf), history = [];
   const shared = sharedExercise(P,e);
   for (const k of g.order) {
     const [day, id] = k.split('|'), log = logs[k];
@@ -371,6 +376,7 @@ function rememberStart(log, e, sid) {
   const goal = `${n} × ${rangeFor(w,e).join('–')} rép. · RIR ${rirFor(w,e,prevFatigue(key))} à la dernière série. ${hint.text}`;
   const entry = log.decisions[e.id] ||= { goal, session:P.sessions.find(s=>s.id===sid)?.name };
   if (alert.state !== 'ok') entry.warning = (alert.state === 'watch' ? 'Surveillance' : 'Protection')+' · '+alert.labels.join(', ');
+  else if (hint.knee?.state === 'review') entry.warning = 'Charge à revoir · '+hint.knee.text;
   entry.advice = n > 1 ? adviceText(e,sets,hint) : '';
 }
 
@@ -580,6 +586,7 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, two, ssr }) {
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
   h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))} · dernière série</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
+  if (hint.knee && !log.done) h += `<div class="banner ${KNEE_STATES[hint.knee.state][0]}" style="margin:10px 0 0"><b>${KNEE_STATES[hint.knee.state][1]}</b><br>${esc(hint.knee.text)}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   if (hint.noRir && !hint.blockAdvice && !log.done && !isRir((log.ex[e.id] || [])[n - 1]?.rir)) h += `<div class="banner mid" style="margin:10px 0 0"><b>⚠ Hausse de charge en attente</b><br>Tu as atteint le haut de la fourchette, mais le RIR de la dernière série n’a pas été noté. Refais l’objectif et note-le aujourd’hui : la hausse sera proposée si l’effort est dans la cible.</div>`;
   if (!sec) h += volumeActions(e, s, log);
@@ -627,7 +634,7 @@ function warmTable({ e, tag, sets, hint }, exs, log) {
 // Une ligne de série. Superset : légende autonome au-dessus (A · S1, nom, unités), car A et B peuvent avoir des unités différentes
 function adviceText(e, sets, hint) {
   const target = rirFor(progWeek(wk()), e, prevFatigue(wk()));
-  const advice = firstSetAdvice(e, sets, target, hint.blockAdvice);
+  const advice = firstSetAdvice(e, sets, target, hint.blockAdvice && !hint.kneeOnly);
   if (!advice) return '';
   return `RIR ${rirLabel(sets[0])} dès la 1re série, pour une cible de ${target} à la dernière. Tu peux réduire la charge de 5 à 10 %.`;
 }
@@ -1063,6 +1070,7 @@ function toggleSet(exId, i) {
 
 // ---------- Suivi des genoux ----------
 const KNEE_SIDES = { l: 'Gauche', r: 'Droit' };
+const KNEE_STATES = { review: ['high', '⚠ Charge à revoir'], missing: ['mid', '… Bilan incomplet'], ok: ['info', '✓ Séance tolérée'] };
 // Deux listes gauche / droit. « – » = pas de réponse : un curseur partirait de 0 et ferait passer un oubli pour une absence de douleur
 const kneePair = (v, attrs, what) => `<div class="grid2 knee">${Object.entries(KNEE_SIDES).map(([k, l]) => `<label class="mut">${l}<select ${attrs} data-side="${k}" aria-label="Genou ${l.toLowerCase()}, ${what}, de 0 à 10"><option value="">–</option>${[...Array(11).keys()].map(n => `<option value="${n}"${v[k] === n ? ' selected' : ''}>${n}${n === 0 ? ' · aucune' : n === 10 ? ' · maximale' : ''}</option>`).join('')}</select></label>`).join('')}</div>`;
 

@@ -2097,6 +2097,68 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
   assert.strictEqual(L.kneePending(twoS, 40 * h), 'k|b');
   assert.strictEqual(L.kneePending({ 'k|a': { done: true, ex: {} } }, 99 * h), null);
 }
+// Verdict : douleur au-dessus du seuil, arrêt pour douleur ou aggravation au même geste, puis donnée manquante, puis séance tolérée
+{
+  const e = { id: 'presse', rehab: {} }, good = { adj: { presse: {} }, pre: { ref: 'Marche', l: 2, r: 1 }, ex: { presse: { l: 3, r: 1 } }, end: 5, post: { ref: 'marche ', l: 2, r: 0, at: 9 } };
+  const R3 = [100, 100, 100].map(kg => ({ kg, reps: 15, rir: 3, done: true })), day = i => L.addDays('2027-01-04', 7 * i);
+  const ses = (i, knees, o = {}) => [day(i) + '|' + (o.sid || 'a'), { start: i * 100 + (o.t || 1), done: true, ex: { presse: o.sets || R3 }, knees }];
+  const V = (list, o = {}) => L.kneeVerdict(Object.fromEntries(list), kneeRehab({ max: o.max ?? 3 }), o.e || e, 'a', day(9), 1e6);
+  const st = (k, o) => V([ses(0, { ...good, ...k })], o).state;
+  assert.strictEqual(st({}), 'ok', 'geste comparé sans tenir compte des majuscules ni des espaces');
+  // Seuil 3 : 3 passe, 4 bloque ; 0 et 10
+  assert.deepStrictEqual([0, 3, 4, 10].map(l => st({ ex: { presse: { l, r: 0 } } })), ['ok', 'ok', 'review', 'review']);
+  assert.strictEqual(st({ ex: { presse: { l: 1, r: 0 } } }, { max: 0 }), 'review');
+  // Aggravation d'un seul côté : le moins bon décide, chaque genou comparé à lui-même
+  const left = V([ses(0, { ...good, post: { ref: 'Marche', l: 4, r: 1, at: 9 } })]);
+  assert.strictEqual(left.state, 'review'); assert.match(left.text, /^Genou gauche de 2 à 4\/10/); assert.ok(!/droit/.test(left.text)); assert.match(left.text, /dans son ensemble/);
+  assert.strictEqual(st({ pre: { ref: 'Marche', l: 5, r: 1 }, ex: { presse: { l: 3, r: 1 } }, post: { ref: 'Marche', l: 4, r: 1, at: 9 } }), 'ok', 'gauche en baisse, droit stable');
+  // Donnée absente : jamais lue comme 0, et champ manquant nommé
+  const miss = k => V([ses(0, { ...good, ...k })]);
+  assert.match(miss({ ex: { presse: { l: 3 } } }).text, /pic du genou droit/);
+  assert.match(miss({ ex: undefined }).text, /pic du genou gauche, pic du genou droit/);
+  assert.match(miss({ post: { ref: 'Marche', l: 2, at: 9 } }).text, /genou droit le lendemain/);
+  assert.match(miss({ post: undefined }).text, /genou gauche le lendemain, genou droit le lendemain/);
+  assert.match(miss({ pre: undefined }).text, /genou gauche avant, genou droit avant/);
+  assert.match(miss({ post: { at: 9 } }).text, /geste non refait/);
+  assert.match(miss({ post: { ref: 'Escalier', l: 9, r: 9, at: 9 } }).text, /geste différent/);
+  for (const k of [{ post: undefined }, { pre: undefined }, { post: { at: 9 } }, { post: { ref: 'Escalier', l: 9, r: 9, at: 9 } }, { ex: undefined }]) assert.strictEqual(miss(k).state, 'missing');
+  assert.strictEqual(st({ ex: { presse: { l: 5 } } }), 'review', 'une douleur connue passe avant une note absente');
+  // Arrêt : douleur bloque, crampe non, motif absent demandé
+  const cut = why => [...R3.slice(0, 2), { kg: 100, reps: 4, done: true, stop: true, ...(why && { why }) }];
+  assert.deepStrictEqual(['pain', 'cramp', 'other', null].map(w => V([ses(0, good, { sets: cut(w) })]).state), ['review', 'ok', 'ok', 'missing']);
+  // Premier relevé, séance en cours exclue, exercice mis de côté, autre Lower, variante du jour, isométrie
+  assert.strictEqual(V([]).state, 'missing'); assert.match(V([]).text, /Premier relevé/);
+  assert.strictEqual(L.kneeVerdict(Object.fromEntries([ses(9, { ...good, ex: { presse: { l: 9, r: 9 } } })]), kneeRehab(), e, 'a', day(9), 1e6).text, V([]).text);
+  assert.strictEqual(V([ses(0, { ...good, ex: { presse: { l: 9, r: 0 } } }), ses(1, good)]).state, 'ok', 'dernière séance seulement');
+  assert.strictEqual(V([ses(0, { ...good, ex: { presse: { l: 9, r: 0 } } }), ses(1, { ...good, adj: { presse: { off: true } }, ex: {} }, { sets: [] })]).state, 'review', 'mis de côté : le dernier essai compte toujours');
+  const other = ses(0, { ...good, adj: { split: {} }, ex: {}, post: { ref: 'Marche', l: 5, r: 1, at: 9 } }, { sid: 'b', t: 50 });
+  assert.strictEqual(V([ses(0, good), other]).state, 'review', 'aggravation après l\'autre Lower : mêmes genoux');
+  assert.strictEqual(V([other]).state, 'review');
+  const sw = ses(0, good); sw[1].ex = { hack: cut('pain') }; sw[1].swap = { presse: 'hack' };
+  assert.strictEqual(V([sw]).state, 'review', 'variante du jour');
+  // Note corrigée : nouveau verdict
+  const fix = Object.fromEntries([ses(0, { ...good, post: { ref: 'Marche', l: 4, r: 1, at: 9 } })]), k0 = Object.keys(fix)[0];
+  assert.strictEqual(L.kneeVerdict(fix, kneeRehab(), e, 'a', day(9), 1e6).state, 'review');
+  fix[k0].knees.post.l = 2; assert.strictEqual(L.kneeVerdict(fix, kneeRehab(), e, 'a', day(9), 1e6).state, 'ok');
+
+  // Effet sur l'objectif : jamais plus que la dernière charge, hausse annoncée seulement si la séance est tolérée
+  const up = { kg: 105, target: null, text: 'Haut de fourchette atteint : 105 kg' }, last = { sets: R3 };
+  const ok = L.capHint(up, { state: 'ok' }, last, 3);
+  assert.deepStrictEqual([ok.kg, ok.target], [100, null]); assert.match(ok.text, /Hausse possible : 105 kg/);
+  const same = { kg: 100, target: [12, 12, 13], text: 'Objectif' }; assert.deepStrictEqual(L.capHint(same, { state: 'ok' }, last, 3), same, 'pas de hausse de charge : objectif habituel');
+  for (const state of ['review', 'missing']) {
+    assert.deepStrictEqual(L.capHint(up, { state }, last, 3), { kg: 100, target: [15, 15, 15], text: 'Même charge (100 kg), mêmes reps, sans hausse.' });
+    assert.strictEqual(L.capHint(same, { state }, last, 3).target.join(), '15,15,15');
+    assert.strictEqual(L.capHint(up, { state }, last, 2).target, null, 'nombre de séries changé : fourchette affichée');
+    assert.strictEqual(L.capHint(up, { state }, { sets: R3, stopped: 90 }, 3).kg, 90);
+    assert.strictEqual(L.capHint({ kg: null, target: null, text: 'Première fois' }, { state }, undefined, 3).text, 'Première fois');
+    assert.strictEqual(L.capHint({ kg: 0, target: [31, 31], text: '' }, { state }, { sets: [{ kg: 0, reps: 30 }, { kg: 0, reps: 30 }] }, 2, 's').text, 'Mêmes durées que la dernière fois, sans hausse.');
+  }
+  // Check-in des genoux remplacé pour les exercices suivis seulement ; autres zones gardées
+  const zs = [{ id: 'g', label: 'G', tags: ['joint:genoux', 'pattern:quads'] }, { id: 'h', label: 'H', tags: ['joint:hanches'] }];
+  assert.deepStrictEqual(L.kneeZones(zs, e).map(z => z.id), ['h']);
+  assert.deepStrictEqual(L.kneeZones(zs, { id: 'presse' }), zs);
+}
 
 (async () => {
   const fake = [sha('elodie')];
