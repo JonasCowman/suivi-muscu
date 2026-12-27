@@ -575,6 +575,7 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, two, ssr }) {
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
   h += `<div><span class="tag c">${n} x ${r[0]}-${r[1]}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))} · dernière série</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
+  if (hint.noRir && !hint.blockAdvice && !log.done && !isRir((log.ex[e.id] || [])[n - 1]?.rir)) h += `<div class="banner mid" style="margin:10px 0 0"><b>⚠ Hausse de charge en attente</b><br>Tu as atteint le haut de la fourchette, mais le RIR de la dernière série n’a pas été noté. Refais l’objectif et note-le aujourd’hui : la hausse sera proposée si l’effort est dans la cible.</div>`;
   if (!sec) h += volumeActions(e, s, log);
   if (plateauTop(e, s, log, w)) h += trendCard(e, s, log, w);
   return h + `</div>`;

@@ -980,12 +980,13 @@ function pastTimes(logs, e, sid, curKey, today) {
 // Effort d'une séance (choix de l'utilisateur, 20/12/2026) : seule la dernière série de travail compte, les premières gardent
 // naturellement plus de réserve. Écart = RIR noté - bas du RIR visé, 0 dans la fourchette ou au-dessus.
 // 'up' (écart 0) : hausse permise, 'soft' (-1) : +1 rep seulement, 'hold' (-2 ou moins) : consolidation,
-// null : dernière série sans RIR (vide ou « Je ne sais pas ») ou RIR visé illisible
+// 'missing' : dernière série sans RIR (vide ou « Je ne sais pas ») ; null : aucune série comptée ou RIR visé illisible
 function effortOf(sets, target) {
   const m = /^\s*(\d)(?:\s*-\s*(\d))?\s*$/.exec(target);
   if (!m) return null;
   const last = sets.filter(s => s && !s.stop).at(-1);
-  if (!last || !isRir(last.rir)) return null;
+  if (!last) return null;
+  if (!isRir(last.rir)) return 'missing';
   const d = Math.min(0, last.rir - +m[1]);
   return d === 0 ? 'up' : d === -1 ? 'soft' : 'hold';
 }
@@ -1076,7 +1077,9 @@ function progressionHint(sets, { range, need, inc, light, past, n, efforts = [],
   if (done.some(s => s.stop)) return { kg: use, cut: use < kg, target: null, text: `${verb} (${load}), mêmes reps.` };
   const effort = efforts[efforts.length - 1], hard = effort === 'hold' || effort === 'soft';
   const top = done.length >= need && done.every(s => s.kg === kg && s.reps >= range[1]);
-  if (top && !hard) {
+  // RIR manquant en haut de fourchette : pas de hausse et une alerte (choix de l'utilisateur, 27/12/2026)
+  const noRir = top && effort === 'missing' && guard.state === 'ok' && !guard.exit;
+  if (top && !hard && !noRir) {
     const up = kg + inc;
     return { kg: up, target: null, text: `Haut de fourchette atteint : ${fr(up)} kg${kg ? '' : ' de lest'} (ou le cran suivant), repars à ${range[0]} reps.` };
   }
@@ -1084,10 +1087,12 @@ function progressionHint(sets, { range, need, inc, light, past, n, efforts = [],
     const target = top ? Array(n).fill(range[1]) : repTarget(past.map(p => p.filter(s => s && s.kg >= 0 && s.reps > 0)), range[1], efforts);
     const goal = `bjectif ${target.join('-')} ${kg ? 'à ' + load : 'au poids du corps'}`;
     if (guard.state !== 'ok' || guard.exit) return { kg: use, cut: use < kg, target, text: `${guard.exit && guard.state === 'ok' ? 'Sortie de protection : o' : 'O'}${goal}, ${guard.state === 'watch' ? 'charge maintenue' : 'sans hausse'}.` };
+    if (noRir) return { kg, target, noRir, text: `O${goal} : charge maintenue, RIR de la dernière série manquant.` };
     if (effort === 'hold') return { kg, target, text: `Consolidation : o${goal}, effort au-dessus de la cible.` };
     return { kg, target, text: top ? `O${goal} : charge maintenue, effort un peu au-dessus de la cible.` : `O${goal}.` };
   }
   if (guard.state !== 'ok' || guard.exit) return { kg: use, cut: use < kg, target: null, text: `${verb} (${load}), mêmes reps.` };
+  if (noRir) return { kg, target: null, noRir, text: `Même charge (${load}), mêmes reps : RIR de la dernière série manquant.` };
   if (top || effort === 'hold') return { kg, target: null, text: `Même charge (${load}), mêmes reps : effort au-dessus de la cible.` };
   return { kg, target: null, text: `Même charge (${load}), +1 rep sur une série.` };
 }

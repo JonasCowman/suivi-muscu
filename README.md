@@ -12,7 +12,7 @@ Un programme personnalisé s'importe depuis Profile › Programme. Format décri
 
 En séance, touche la case RIR après avoir saisi la charge et les répétitions. Le choix valide la série et déclenche le repos habituel. Tu peux aussi valider sans RIR avec la coche, puis le renseigner plus tard. « Je ne sais pas » reste distinct d’une interruption. La saisie regroupe les réserves élevées en 4+, sauf si la cible ou une ancienne valeur demande de distinguer 5+.
 
-Le RIR visé porte sur la dernière série : les premières séries gardent normalement plus de réserve. Seul le RIR de la dernière série décide de la progression. À la cible ou au-dessus, la charge peut monter ; une répétition sous la cible ajoute seulement une répétition à l’objectif ; deux ou plus maintiennent l’objectif.
+Le RIR visé porte sur la dernière série : les premières séries gardent normalement plus de réserve. Seul le RIR de la dernière série décide de la progression. À la cible ou au-dessus, la charge peut monter ; une répétition sous la cible ajoute seulement une répétition à l’objectif ; deux ou plus maintiennent l’objectif. Sans RIR à la dernière série (vide ou « Je ne sais pas »), la charge ne monte pas : une alerte demande de le noter.
 
 Sur certains exercices d’isolation à la machine ou à la poulie, « Étalonner la dernière série » apparaît une fois les séries précédentes validées. Le test reste facultatif. Il est désactivé notamment en semaine allégée, en cas de protection, de fatigue signalée à partir de deux signaux ou de consigne sans échec.
 

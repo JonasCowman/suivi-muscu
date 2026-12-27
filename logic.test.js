@@ -689,11 +689,31 @@ assert.strictEqual(E([2, 1, 1], '1-2'), 'up', 'dans la fourchette');
 assert.strictEqual(E([2, 1, 0], '1-2'), 'soft');
 assert.strictEqual(E([0, 0, 0], '0-1'), 'up');
 assert.strictEqual(E([4], '2'), 'up', 'une seule série');
-assert.strictEqual(E([2, null], '2'), null, 'dernière série sans RIR : effort ignoré');
-assert.strictEqual(E([2, '?'], '2'), null, '« Je ne sais pas » en dernière série : effort ignoré');
+assert.strictEqual(E([2, null], '2'), 'missing', 'dernière série sans RIR : effort non vérifié');
+assert.strictEqual(E([2, '?'], '2'), 'missing', '« Je ne sais pas » en dernière série : comme un RIR vide');
 assert.strictEqual(E([3, 2, 'stop'], '2'), 'up', 'série interrompue ignorée : la précédente compte');
 assert.strictEqual(E([], '2'), null);
-assert.strictEqual(E([null, 'stop'], '2'), null);
+assert.strictEqual(E([null, 'stop'], '2'), 'missing');
+assert.strictEqual(E(['stop'], '2'), null);
+assert.strictEqual(E([2, null], 'échec'), null, 'RIR visé illisible : ne bloque jamais');
+// RIR manquant (choix de l'utilisateur, 27/12/2026) : pas de hausse en haut de fourchette, sinon +1 rep comme avant
+{
+  const S = (...reps) => reps.map(r => ({ kg: 60, reps: r, done: true })), top = S(12, 12, 12), opt = { range: [8, 12], need: 3, inc: 2.5, n: 3 };
+  const hint = (sets, efforts, o) => L.progressionHint(sets, { ...opt, past: [sets], efforts, ...o });
+  const h = hint(top, ['missing']);
+  assert.deepStrictEqual([h.kg, h.target, h.noRir], [60, [12, 12, 12], true]);
+  assert.ok(/RIR de la dernière série manquant/.test(h.text));
+  const twice = L.progressionHint(top, { ...opt, past: [top, top], efforts: ['missing', 'missing'] });
+  assert.deepStrictEqual([twice.kg, twice.noRir], [60, true], 'bloqué tant que le RIR manque');
+  const more = hint(top, ['missing'], { n: 4 });
+  assert.deepStrictEqual([more.kg, more.target, more.noRir], [60, null, true], 'nombre de séries différent : bloqué aussi');
+  assert.strictEqual(hint(top, ['up']).kg, 62.5, 'RIR noté à la cible : hausse');
+  assert.strictEqual(hint(top, [null]).kg, 62.5, 'RIR visé illisible : hausse comme avant');
+  const under = hint(S(10, 10, 9), ['missing']);
+  assert.deepStrictEqual([under.target, under.noRir], [[10, 10, 10], undefined], 'sous le haut : +1 rep, sans alerte');
+  assert.strictEqual(hint(top, ['missing'], { light: true }).noRir, undefined);
+  assert.strictEqual(hint(top, ['hold'], { guard: { state: 'watch' } }).noRir, undefined, 'gêne : son message passe avant');
+}
 for (const t of ['échec', '', '3 ou 4', undefined]) assert.strictEqual(E([0, 0, 0], t), null, 'RIR visé illisible : ignoré');
 // Étalonnage en dernière série : la réserve observée au point d'arrêt décide
 {
