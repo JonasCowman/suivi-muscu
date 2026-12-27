@@ -2224,6 +2224,22 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
   const none = clone(R4); L.kneeSwap(none, {}, 'mardi', 'mollets', 'molletsassis', false); assert.deepStrictEqual(none, R4);
   L.kneeSwap(undefined, {}, 'mardi', 'a', 'b', false);
 }
+// Lignes des courbes : une par séance suivie, dans l'ordre, une mesure absente reste absente
+{
+  const k = (pre, post, o = {}) => ({ done: true, start: 5, ex: {}, knees: { adj: { presse: {} }, ...(pre && { pre }), ...(post && { post }), end: 7 }, ...o });
+  const rows = L.kneeRows({ '2027-01-11|b': k({ ref: 'Marche', l: 1 }, null, { date: '2027-01-15' }), '2027-01-11|a': k(null, { ref: 'Marche', l: 2, r: 0, at: 9 }, { date: '2027-01-12' }), '2027-01-04|a': { done: true, ex: {} }, '2027-01-18|a': k({ l: 1 }, null, { done: false }) });
+  assert.deepStrictEqual(rows.map(r => [r.k, r.date, r.pre, r.post.r]), [['2027-01-11|a', '2027-01-12', {}, 0], ['2027-01-11|b', '2027-01-15', { ref: 'Marche', l: 1 }, undefined]]);
+  // Écart par côté : seulement au même geste, avec les deux notes
+  const gap = (pre, post) => ['l', 'r'].map(s => L.kneeGap({ pre, post }, s));
+  assert.deepStrictEqual(gap({ ref: 'Marche', l: 2, r: 1 }, { ref: 'marche', l: 4, r: 1 }), [2, 0]);
+  assert.deepStrictEqual(gap({ ref: 'Marche', l: 2, r: 0 }, { ref: 'Marche', l: 0 }), [-2, null]);
+  assert.deepStrictEqual(gap({ ref: 'Marche', l: 2, r: 1 }, { ref: 'Escalier', l: 4, r: 1 }), [null, null]);
+  // Historique : séance adaptée signalée, jamais comparée à une séance habituelle ; variante du jour comprise
+  const set = [{ kg: 40, reps: 12, done: true }], h = { '2027-01-04|a': { done: true, ex: { presse: set } }, '2027-01-11|a': { done: true, ex: { presse: set }, knees: { adj: { presse: { s: 1 } } } }, '2027-01-18|a': { done: true, ex: { hack: set }, swap: { presse: 'hack' }, knees: { adj: { presse: { s: 1 } } } } };
+  const pr = L.performanceRows(h, 'presse'); assert.deepStrictEqual(pr.map(r => r.adapted), [true, false]);
+  assert.strictEqual(L.comparablePerformance(h, [], pr[0], pr[1]), false);
+  assert.strictEqual(L.performanceRows(h, 'hack')[0].adapted, true);
+}
 // Du suivi à l'objectif affiché, par les fonctions de l'appli : activation, phase, retour au programme
 {
   const vm = require('vm'), ctx = vm.createContext({ assert, structuredClone, CIQUAL: [], bodySvg: () => '', navigator: {}, localStorage: { getItem: () => null } });

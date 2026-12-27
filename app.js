@@ -1121,6 +1121,89 @@ function kneeSet(i) {
   save();
 }
 
+// ---- Progrès : courbes gauche et droite, tableau avant / lendemain, correction ----
+// Couleurs contrôlées sur fond #1c1e24 (daltonisme compris) ; trait plein et ronds à gauche, pointillé et carrés à droite
+const KNEE_LOOK = { l: ['#d97706', '', 'G'], r: ['#0d9488', '6 4', 'D'] };
+const kneeMark = (s, x, y) => (s === 'l' ? `<circle cx="${x}" cy="${y}" r="4.5" fill="${KNEE_LOOK.l[0]}" stroke="#1c1e24" stroke-width="1.5"/>` : `<rect x="${x - 5.5}" y="${y - 5.5}" width="11" height="11" fill="none" stroke="${KNEE_LOOK.r[0]}" stroke-width="2.5"/>`);
+// rows = séances de la période, get(row) = { l, r }. Une note absente coupe la courbe
+function kneeChart(rows, get, from, limit) {
+  const W = 320, H = 168, L = 22, R = 26, T = 10, B = 24, days = dayDiff(from, today()) || 1;
+  const X = d => +(L + (W - L - R) * Math.max(0, dayDiff(from, d)) / days).toFixed(1), Y = v => +(T + (H - T - B) * (1 - v / 10)).toFixed(1);
+  let g = [0, 5, 10].map(v => `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" stroke="#2e323c"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${v}</text>`).join('');
+  if (limit !== undefined) g += `<line x1="${L}" x2="${W - R}" y1="${Y(limit)}" y2="${Y(limit)}" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="2 4"/>`;
+  g += [from, addDays(from, Math.round(days / 2)), today()].map((d, i) => `<text x="${X(d)}" y="${H - 6}" text-anchor="${['start', 'middle', 'end'][i]}">${shortDate(d)}</text>`).join('');
+  const last = {};
+  for (const s of ['l', 'r']) {
+    let run = [];
+    const flush = () => { if (run.length > 1) g += `<polyline points="${run.join(' ')}" fill="none" stroke="${KNEE_LOOK[s][0]}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="${KNEE_LOOK[s][1]}"/>`; run = []; };
+    for (const r of rows) { const v = get(r)[s]; if (v === undefined) flush(); else { run.push(X(r.date) + ',' + Y(v)); last[s] = [X(r.date), v]; } }
+    flush();
+  }
+  for (const r of rows) for (const s of ['r', 'l']) if (get(r)[s] !== undefined) g += kneeMark(s, X(r.date), Y(get(r)[s]));
+  const both = last.l && last.r && last.l[1] === last.r[1] && last.l[0] === last.r[0];
+  g += both ? `<text class="end" x="${last.l[0] + 9}" y="${Y(last.l[1]) + 4}">G D</text>` : ['l', 'r'].filter(s => last[s]).map(s => `<text class="end" x="${last[s][0] + 9}" y="${Y(last[s][1]) + 4}">${KNEE_LOOK[s][2]}</text>`).join('');
+  const val = (r, s) => get(r)[s] ?? 'non noté';
+  g += rows.map(r => `<rect class="hit" x="${X(r.date) - 12}" y="0" width="24" height="${H - B}" fill="transparent" tabindex="0" role="button" data-a="knee-pt" data-k="${esc(r.k)}" aria-label="${esc(frDate(r.date))}, gauche ${val(r, 'l')}, droit ${val(r, 'r')}"${ui.kneePt === r.k ? ' stroke="#9ca3af"' : ''}/>`).join('');
+  return `<svg class="kneechart" viewBox="0 0 ${W} ${H}" role="group" aria-label="Douleur de chaque genou, de 0 à 10">${g}</svg>`;
+}
+function viewKneeStats() {
+  const all = kneeRows(db.logs);
+  if (!all.length && !db.rehab?.on) return '';
+  const weeks = ui.kneeW || 4, from = addDays(today(), -7 * weeks), rows = all.filter(r => r.date >= from), when = ui.kneeM || 'post';
+  const chips = (k, list, cur) => `<div class="chips">${list.map(([v, l]) => `<button class="${v === cur ? 'on' : ''}" data-a="knee-view" data-f="${k}" data-v="${v}" aria-pressed="${v === cur}">${l}</button>`).join('')}</div>`;
+  const moves = [...new Map(all.flatMap(r => [r.pre.ref, r.post.ref]).filter(Boolean).map(m => [normName(m), m])).values()], latest = all.map(r => r.pre.ref || r.post.ref).filter(Boolean).at(-1), move = moves.find(m => m === ui.kneeRef) || moves.find(m => sameMove(m, latest));
+  const exs = [...new Set(all.flatMap(r => Object.keys(r.ex)))], ex = exs.includes(ui.kneeEx) ? ui.kneeEx : exs[0], name = id => exById(id)?.n || db.oldEx[id]?.n || id;
+  const get = r => (when === 'ex' ? r.ex[ex] || {} : normName(r[when].ref || move || '') === normName(move || '') ? r[when] : {});
+  const pick = (f, list, cur, label) => (list.length > 1 ? `<select data-kf="${f}" aria-label="${label}">${list.map(([v, l]) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>` : '');
+  let h = `<h2 id="knees">Genoux</h2><div class="card knee">${chips('kneeW', [[4, '4 semaines'], [12, '12 semaines']], weeks)}${chips('kneeM', [['pre', 'Avant'], ['ex', 'Pic'], ['post', 'Lendemain']], when)}`;
+  h += when === 'ex' ? pick('kneeEx', exs.map(id => [id, name(id)]), ex, 'Exercice') : pick('kneeRef', moves.map(m => [m, m]), move, 'Geste de référence');
+  if (!rows.length) return h + `<p class="mut">${all.length ? 'Aucun relevé sur cette période.' : 'Tes relevés apparaîtront après ta première séance suivie.'}</p></div>`;
+  h += `<div class="mut" style="margin-top:8px">Douleur de 0 à 10 · ${esc(when === 'ex' ? 'pic · ' + (ex ? name(ex) : 'aucun exercice noté') : `${when === 'pre' ? 'avant la séance' : 'le lendemain'} · ${move || 'aucun geste noté'}`)}</div>
+    <div class="kneekey">${when === 'ex' && db.rehab ? `<span class="mut" style="order:1"><svg width="24" height="14" aria-hidden="true"><line x1="0" x2="24" y1="7" y2="7" stroke="#9ca3af" stroke-width="1.5" stroke-dasharray="2 4"/></svg>Seuil ${db.rehab.max}</span>` : ''}${Object.entries(KNEE_SIDES).map(([s, l]) => `<span><svg width="30" height="14" aria-hidden="true"><line x1="0" x2="30" y1="7" y2="7" stroke="${KNEE_LOOK[s][0]}" stroke-width="2" stroke-dasharray="${KNEE_LOOK[s][1]}"/>${kneeMark(s, 15, 7)}</svg>${l}</span>`).join('')}</div>${kneeChart(rows, get, from, when === 'ex' ? db.rehab?.max : undefined)}`;
+  const pt = rows.find(r => r.k === ui.kneePt);
+  h += `<div role="status" class="mut">${pt ? `<b style="color:var(--txt)">${esc(frDate(pt.date))}</b> · gauche ${get(pt).l ?? 'non noté'}, droit ${get(pt).r ?? 'non noté'}` : 'Touche une séance pour lire ses notes. Une note absente laisse un trou.'}</div>`;
+  const gap = v => (v === null ? '–' : v > 0 ? '+' + v : String(v)), line = (r, s) => { const o = when === 'ex' ? [get(r)[s] ?? '–'] : [r.pre[s] ?? '–', r.post[s] ?? '–', gap(kneeGap(r, s))]; return `<td class="s">${KNEE_SIDES[s]}</td>${o.map(v => `<td>${v}</td>`).join('')}`; };
+  h += `<table class="kneetab"><thead><tr><th>Séance</th><th>Genou</th>${(when === 'ex' ? ['Pic'] : ['Avant', 'Lendemain', 'Écart']).map(t => `<th>${t}</th>`).join('')}</tr></thead>${rows.slice().reverse().map(r => `<tbody><tr><th rowspan="2"><button class="ghost" data-a="knee-edit" data-k="${esc(r.k)}" aria-label="Corriger le relevé du ${esc(frDate(r.date))}">${shortDate(r.date)} ✎</button>${r.adapted ? '<div>Adaptée</div>' : ''}</th>${line(r, 'l')}</tr><tr>${line(r, 'r')}</tr></tbody>`).join('')}</table>`;
+  if (when !== 'ex' && rows.some(r => !sameMove(r.pre.ref, r.post.ref))) h += '<p class="mut">Pas d\'écart quand le geste du lendemain est différent.</p>';
+  return h + '</div>';
+}
+// Corriger ou supprimer un relevé. Le verdict des séances suivantes est recalculé
+function editKnees(k) {
+  const log = db.logs[k], n = log?.knees;
+  if (!n?.adj) return;
+  const ids = Object.keys(n.adj).filter(id => n.ex?.[id] || Object.keys(log.ex).some(x => x === id || x === id + HOLD || x === log.swap?.[id])), name = id => exById(id)?.n || db.oldEx[id]?.n || id;
+  const block = (key, title, v, ref) => `<fieldset data-block="${esc(key)}"><legend>${esc(title)}</legend>${ref === undefined ? '' : `<label class="mut">Geste<input type="text" maxlength="40" name="ref" value="${esc(ref)}"></label>`}${kneePair(v, '', esc(title))}</fieldset>`;
+  const dlg = document.createElement('dialog');
+  dlg.className = 'hist-dialog knee';
+  dlg.setAttribute('aria-labelledby', 'knee-title');
+  dlg.innerHTML = `<form><h2 id="knee-title">Corriger le relevé</h2><b>${esc(calendarName(k))}</b><div class="mut">${esc(frDate(calendarDate(log) || k.slice(0, 10)))}</div>
+    ${block('pre', 'Avant la séance', n.pre || {}, n.pre?.ref || db.rehab?.ref || '')}${ids.map(id => block('ex:' + id, 'Pic · ' + name(id), n.ex?.[id] || {})).join('')}${block('post', 'Le lendemain', n.post || {}, n.post?.ref || n.pre?.ref || db.rehab?.ref || '')}
+    ${n.post && n.end ? `<div class="mut">Relevé noté ${Math.round((n.post.at - n.end) / 3600e3)} h après la séance.</div>` : ''}<p role="alert" class="err"></p>
+    <div class="row"><button type="button" class="ghost" data-cancel>Annuler</button><button class="primary">Enregistrer</button></div><button type="button" class="ghost" style="width:100%;margin-top:8px;color:var(--danger)" data-del>Supprimer ce relevé</button></form>`;
+  const put = knees => {
+    const previous = log.knees;
+    log.knees = cleanKnees(knees);
+    try { save(); } catch { log.knees = previous; dlg.querySelector('[role=alert]').textContent = 'Enregistrement impossible. Le relevé initial est conservé.'; return; }
+    dlg.close(); render();
+  };
+  dlg.querySelector('[data-cancel]').onclick = () => dlg.close();
+  // Réponse vide gardée : la carte du lendemain ne revient pas pour un relevé supprimé
+  dlg.querySelector('[data-del]').onclick = () => { if (confirm('Supprimer toutes les notes de genoux de cette séance ? Les séries sont conservées.')) put({ phase: n.phase, adj: n.adj, end: n.end, post: { at: Date.now() } }); };
+  dlg.querySelector('form').onsubmit = ev => {
+    ev.preventDefault();
+    const out = { ...n, ex: { ...n.ex } };
+    dlg.querySelectorAll('[data-block]').forEach(b => {
+      const key = b.dataset.block, v = Object.fromEntries([...b.querySelectorAll('select')].filter(s => s.value !== '').map(s => [s.dataset.side, +s.value])), ref = b.querySelector('[name=ref]')?.value;
+      if (key === 'pre') out.pre = { ref, ...v };
+      else if (key === 'post') { if (hasAdj(v)) out.post = { ref, ...v, at: n.post?.at || Date.now() }; else if (n.post) out.post = { at: n.post.at }; }
+      else { const { l, r, ...rest } = n.ex?.[key.slice(3)] || {}; out.ex[key.slice(3)] = { ...rest, ...v }; }
+    });
+    put(out);
+  };
+  dlg.onclose = () => dlg.remove();
+  document.body.appendChild(dlg); dlg.showModal();
+}
+
 // Réglages : brouillon ui.kn, enregistré par « Activer » ou « Enregistrer »
 const kneeList = () => { const all = P.sessions.flatMap(s => s.ex).filter((e, i, a) => a.findIndex(x => x.id === e.id) === i), knee = all.filter(e => (e.joints || []).includes('genoux')); return knee.length ? knee : all; };
 function kneeDraft() {
@@ -1204,6 +1287,9 @@ function kneeSave() {
 }
 function kneeClick(a, t) {
   const l = db.logs[t.dataset.k];
+  if (a === 'knee-view') { ui[t.dataset.f] = t.dataset.f === 'kneeW' ? +t.dataset.v : t.dataset.v; return render(); }
+  if (a === 'knee-pt') { ui.kneePt = ui.kneePt === t.dataset.k ? null : t.dataset.k; return render(); }
+  if (a === 'knee-edit') return editKnees(t.dataset.k);
   if (a === 'knee-save') return kneeSave();
   if (a === 'knee-off') {
     if (!confirm('Désactiver le suivi des genoux ? Tes relevés et tes séances sont conservés. Une séance déjà commencée garde ses adaptations.\n\nEnsuite :\n' + kneeAfter())) return;
@@ -1704,7 +1790,7 @@ function performanceCard(r, prev) {
   const delta = comparable ? r.reps - prev.reps : 0;
   const change = !comparable ? '' : !delta ? ' · Stable' : ` · ${delta>0?'+':''}${delta} rép.`;
   return `<div class="card" data-history="${esc(r.k)}">
-    <div class="row"><div><b>${esc(historyDate(r))}</b><div class="mut">${esc(session)}${db.logs[r.k].plateau?.[r.id]?.action==='ease'?' · Décharge ponctuelle':''}${r.light?' · Allégée':''}${r.edited?' · Corrigée':''}</div></div>
+    <div class="row"><div><b>${esc(historyDate(r))}</b><div class="mut">${esc(session)}${db.logs[r.k].plateau?.[r.id]?.action==='ease'?' · Décharge ponctuelle':''}${r.light?' · Allégée':''}${r.adapted?' · Adaptée':''}${r.edited?' · Corrigée':''}</div></div>
     </div><div class="pe-tools"><button class="ghost" data-a="date-edit" data-k="${esc(r.k)}">Modifier la date</button><button class="ghost" data-a="history-edit" data-k="${esc(r.k)}">Modifier les séries</button></div>
     <div class="hist-sets">${r.sets.map((s,i)=>`<div class="hist-set"><small>Série ${i+1}</small><strong>${esc(s.reps)}</strong>${esc(loadLabel(s.kg))}<small>${s.stop?'Arrêt':'RIR '+rirLabel(s)}</small></div>`).join('')}</div>
     ${r.sets.filter(s=>s.calibration).map(s=>`<p class="mut">Étalonnage après ${s.calibration.mark} reps · RIR estimé ${s.calibration.guess} · observé ${s.reps-s.calibration.mark}</p>`).join('')}
@@ -1721,9 +1807,9 @@ function performanceChart(rows) {
     (!max ? '<p>Aucune donnée pour cet indicateur.</p>' : `<div class="hist-bars">${rows.map(r=>{
       const charge = r.low === r.kg ? loadLabel(r.kg) : 'Mixte';
       return `<button data-a="history-jump" data-k="${esc(r.k)}" aria-label="${esc(historyDate(r))}, ${fmt(r[metric])}, ${esc(charge)}">
-      <b>${r[metric] ? fmt(r[metric]) : '—'}</b><i style="height:${Math.round(88*r[metric]/max)}px;${r.light?'background:var(--mut)':''}"></i>
+      <b>${r[metric] ? fmt(r[metric]) : '—'}</b><i style="height:${Math.round(88*r[metric]/max)}px;${r.light || r.adapted?'background:var(--mut)':''}"></i>
       <small>${r.date.slice(8)}/${r.date.slice(5,7)}</small><small>${esc(charge)}</small></button>`;
-    }).join('')}</div><div class="mut">Touche une barre pour voir la séance.${rows.some(r=>r.light)?' En gris, les séances allégées.':''}</div>`);
+    }).join('')}</div><div class="mut">Touche une barre pour voir la séance.${rows.some(r=>r.light || r.adapted)?' En gris, les séances allégées ou adaptées.':''}</div>`);
 }
 
 function jumpToHistory(k) {
@@ -2114,7 +2200,7 @@ function viewExerciseStats() {
 
 function viewTracking() {
   const w=week(), key=wk();
-  let h='';
+  let h=viewKneeStats();
   const f = db.fatigue[key] || {};
   const sig = [['perf', 'Performances en baisse (2 exercices, 2 séances de suite)'], ['motiv', 'Je traîne les pieds pour aller à la salle'], ['sleep', 'Sommeil sous 7 h, ou réveils fatigués 3 nuits ou plus'], ['courb', 'Courbatures encore là après 72 h'], ['poids', 'Perte de poids de plus de 0,7 kg cette semaine (en sèche)']];
   h += `<h2 id="fatigue">Bilan fatigue · semaine ${w}</h2><div class="card">${sig.map(([k, l]) => `<label class="chk"><span>${l}</span><input type="checkbox" data-fat="${k}" ${f[k] ? 'checked' : ''}></label>`).join('')}`;
@@ -3719,7 +3805,7 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && ev.target.dataset && 'sv' in ev.target.dataset) { ev.preventDefault(); $('[data-a=sv-ok]').click(); }
   if (ev.key === 'Enter' && ev.target.dataset && 'rn' in ev.target.dataset) { ev.preventDefault(); $('[data-a=rename-ok]').click(); }
   if (ev.key === 'Enter' && ev.target.dataset && 'nq' in ev.target.dataset) { ev.preventDefault(); $('[data-a=food-search]').click(); }
-  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ev.target.dataset.a === 'chart-pt') { ev.preventDefault(); ev.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
+  if ((ev.key === 'Enter' || ev.key === ' ') && ev.target.dataset && ['chart-pt', 'knee-pt'].includes(ev.target.dataset.a)) { ev.preventDefault(); ev.target.dispatchEvent(new MouseEvent('click', { bubbles: true })); }
   if (ev.key === 'Enter' && ev.target.dataset.s && $('[data-a=setup-next]')) { ev.preventDefault(); $('[data-a=setup-next]').click(); }
 });
 
@@ -3733,6 +3819,7 @@ document.addEventListener('change', ev => {
   if (ui.pe && i.dataset.pe) return peInput(i);
   if (i.dataset.knee && i.tagName === 'SELECT') return kneeSet(i);
   if (i.dataset.kn) return kneeInput(i);
+  if (i.dataset.kf) { ui[i.dataset.kf] = i.value; return render(); }
   if ('gs' in i.dataset) ui.gen.start = i.value;
   if (i.dataset.g) {
     const g = ui.gen, put = (list, v) => i.checked ? [...list, v] : list.filter(x => x !== v), box = k => [...document.querySelectorAll(`[data-g=${k}]`)];
