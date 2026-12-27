@@ -2159,6 +2159,118 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
   assert.deepStrictEqual(L.kneeZones(zs, e).map(z => z.id), ['h']);
   assert.deepStrictEqual(L.kneeZones(zs, { id: 'presse' }), zs);
 }
+// Réglages d'une phase : posés sur l'exercice, jamais sur le programme. Le plus prudent l'emporte entre le bloc, la fatigue et la phase
+{
+  L.setProgram(clone(DEF));
+  const jA = L.getProgram().sessions.find(s => s.id === 'mardi'), base = id => jA.ex.find(e => e.id === id), as = (id, adj) => L.rehabEx(base(id), adj);
+  const before = JSON.stringify(L.getProgram());
+  assert.strictEqual(L.rehabEx(base('presse'), undefined), base('presse'), 'exercice non suivi : même objet');
+  // Mis de côté : 0 série, y compris en semaine allégée (le minimum habituel est 1)
+  assert.deepStrictEqual([[3, 0], [7, 0], [3, 3], [3, 2]].map(([w, f]) => L.setsFor(w, as('hack', { off: true }), f)), [0, 0, 0, 0]);
+  // Séries : la plus petite valeur. presse = 3 séries, 2 en semaine allégée
+  assert.deepStrictEqual([[3, 0], [7, 0]].map(([w, f]) => L.setsFor(w, base('presse'), f)), [3, 2]);
+  assert.deepStrictEqual([1, 2, 3, 6].map(s => L.setsFor(3, as('presse', { s }))), [1, 2, 3, 3]);
+  assert.strictEqual(L.setsFor(7, as('presse', { s: 3 })), 2, 'semaine allégée gardée');
+  for (const w of [1, 3, 7, 20]) for (const f of [0, 2, 3]) for (const id of ['presse', 'hack', 'legext']) {
+    assert.strictEqual(L.setsFor(w, as(id, {}), f), L.setsFor(w, base(id), f)); assert.strictEqual(L.rirFor(w, as(id, {}), f), L.rirFor(w, base(id), f)); assert.deepStrictEqual(L.rangeFor(w, as(id, {})), L.rangeFor(w, base(id)));
+    assert.ok(parseFloat(L.rirFor(w, as(id, { rir: 4 }), f)) >= 4); assert.strictEqual(L.rirFor(w, as(id, { rir: 0 }), f), L.rirFor(w, base(id), f), 'un RIR plus bas que le bloc ne le baisse jamais');
+  }
+  assert.deepStrictEqual(L.rangeFor(3, as('hack', { r: [12, 12] })), [12, 12], 'exercice lourd compris');
+  // Semaines « force » en 4-6 : jamais sur un exercice suivi
+  const force = clone(DEF); force.mesos[0].adapt = { kind: 'force' }; L.setProgram(force);
+  assert.deepStrictEqual([L.rangeFor(1, base('hack')), L.rangeFor(1, as('hack', {}))], [[4, 6], force.mesos[0].bigR]);
+  L.setProgram(clone(DEF));
+  // Isométrie : autre identifiant, en secondes, sans volume ni 1RM ni ligne dans l'historique des reps
+  const iso = as('legext', { hold: true, s: 3, r: [30, 30] });
+  assert.deepStrictEqual([iso.id, iso.orig, iso.unit, L.setsFor(3, iso), L.setsFor(7, iso), L.rangeFor(3, iso)], ['legext_hold', 'legext', 's', 3, 2, [30, 30]]);
+  assert.ok(L.isHold('legext_hold') && !L.isHold('legext'));
+  const held = { '2027-01-04|mardi': { done: true, start: 5, ex: { legext_hold: [{ kg: 40, reps: 30, done: true }] }, knees: { adj: { legext: iso.rehab } } } };
+  assert.deepStrictEqual(L.performanceRows(held, 'legext_hold'), []);
+  assert.strictEqual(L.sessionTonnage([iso], held['2027-01-04|mardi'], () => 3), 0);
+  // Volume prévu de la semaine : suit les réglages
+  const off = s => s.ex.map(e => (e.id === 'hack' ? L.rehabEx(e, { off: true }) : e));
+  assert.strictEqual(L.plannedWeekly(3).quadriceps - L.plannedWeekly(3, 0, off).quadriceps, 3);
+  assert.strictEqual(JSON.stringify(L.getProgram()), before, 'programme identique');
+
+  // Séances de référence de la charge
+  const S3 = kg => [1, 2].map(() => ({ kg, reps: 12, rir: 4, done: true })), m = i => L.addDays('2027-01-04', 7 * i);
+  const log = (i, kg, adj, o = {}) => [m(i) + '|' + (o.sid || 'mardi'), { start: i * 10 + 1, done: true, ex: kg ? { presse: S3(kg) } : {}, ...(adj && { knees: { adj: { presse: adj } } }) }];
+  const ref = (list, adj, i = 9) => { const logs = Object.fromEntries(list), e = as('presse', adj); return L.kneePast(L.pastTimes(logs, e, 'mardi', m(i), 1e6), logs, e, 'mardi').map(t => t.sets[0].kg); };
+  const A2 = { s: 2, r: [12, 12], rir: 4 };
+  assert.deepStrictEqual(ref([log(0, 100), log(1, 105)], undefined), [100, 105], 'sans suivi : inchangé');
+  assert.deepStrictEqual(ref([log(0, 100)], {}), [100], 'suivi sans adaptation : inchangé');
+  assert.deepStrictEqual(ref([log(0, 100)], A2), [], 'première séance adaptée : aucune charge préremplie');
+  assert.deepStrictEqual(ref([log(0, 100), log(1, 40, A2)], A2), [40]);
+  assert.deepStrictEqual(ref([log(0, 100), log(1, 40, A2)], { s: 3, r: [10, 10] }), [40], 'phase suivante : la charge tolérée reste la référence');
+  assert.deepStrictEqual(ref([log(0, 100), log(1, 40, A2)], undefined).at(-1), 40, 'suivi désactivé : dernière charge faite');
+  for (const adj of [undefined, {}]) assert.deepStrictEqual(ref([log(0, 100), log(1, 0, { off: true })], adj), [], 'resté de côté : pas de charge tolérée');
+  assert.deepStrictEqual(ref([log(0, 100), log(1, 0, { off: true }), log(2, 50)], undefined), [50]);
+  assert.deepStrictEqual(ref([log(0, 100), log(1, 0, { hold: true, s: 3, r: [30, 30] })], A2), [], 'isométrie puis mouvement : charge à trouver');
+  assert.deepStrictEqual(ref([log(0, 100), log(1, 0, { off: true }, { sid: 'vendredi' })], undefined), [100], 'mis de côté dans l\'autre séance seulement');
+  // Verdict : l'isométrie compte pour l'exercice suivi
+  const kh = { '2027-01-04|mardi': { ...held['2027-01-04|mardi'], knees: { adj: { legext: iso.rehab }, pre: { l: 1, r: 1 }, ex: { legext: { l: 6, r: 0 } }, post: { l: 1, r: 1, at: 9 } } } };
+  assert.strictEqual(L.kneeVerdict(kh, kneeRehab(), iso, 'mardi', m(9), 1e6).state, 'review');
+  assert.strictEqual(L.kneeVerdict(kh, kneeRehab(), as('legext', A2), 'mardi', m(9), 1e6).state, 'review');
+
+  // Saisie des réglages
+  assert.deepStrictEqual([{ off: true }, A2, { rir: 3 }, { hold: true, s: 3, r: [30, 30] }].map(L.adjOk), [true, true, true, true]);
+  assert.deepStrictEqual([{}, { s: 0 }, { s: '' }, { s: 2, r: [12, ''] }, { r: [12, 8] }, { hold: true, s: 3 }, { hold: true, s: 3, r: [700, 700] }, { rir: 6 }].map(L.adjOk), Array(8).fill(false));
+
+  // « Remplacer → Toujours » : le suivi passe sur le nouvel exercice, réglages et séance en cours compris
+  const R4 = kneeRehab({ phases: [{ n: 'P1', adj: { 'mardi|presse': A2, 'vendredi|presse': { s: 1 } } }] }), cur = { knees: { adj: { presse: A2 } } };
+  const moved = clone(R4); L.kneeSwap(moved, cur, 'mardi', 'presse', 'squat', false);
+  assert.deepStrictEqual([moved.ids, moved.phases[0].adj, cur.knees.adj], [['hack', 'squat'], { 'mardi|squat': A2, 'vendredi|presse': { s: 1 } }, { squat: A2 }]);
+  const both = clone(R4); L.kneeSwap(both, { ex: {} }, 'mardi', 'presse', 'squat', true); assert.deepStrictEqual(both.ids, ['presse', 'hack', 'squat'], 'encore présent dans une autre séance');
+  const none = clone(R4); L.kneeSwap(none, {}, 'mardi', 'mollets', 'molletsassis', false); assert.deepStrictEqual(none, R4);
+  L.kneeSwap(undefined, {}, 'mardi', 'a', 'b', false);
+}
+// Du suivi à l'objectif affiché, par les fonctions de l'appli : activation, phase, retour au programme
+{
+  const vm = require('vm'), ctx = vm.createContext({ assert, structuredClone, CIQUAL: [], bodySvg: () => '', navigator: {}, localStorage: { getItem: () => null } });
+  for (const name of ['logic', 'programme-defaut', 'catalogue', 'app']) {
+    const src = require('fs').readFileSync(__dirname + '/' + name + '.js', 'utf8');
+    vm.runInContext(name === 'app' ? src.slice(0, src.indexOf('document.addEventListener')) : src, ctx);
+  }
+  vm.runInContext(`
+    const p0 = JSON.parse(JSON.stringify(DEFAULT_PROGRAM));
+    db.profile = { start: addDays(wk(), -21), trackedZones: [{ id: 'g', label: 'Fictive', tags: ['joint:genoux'] }] }; db.program = p0; applyProgram();
+    const sid = 'mardi', ses = P.sessions.find(s => s.id === sid), get = id => exsOf(ses, db.logs[wk() + '|' + sid]).find(e => (e.orig || e.id) === id), H = id => hintFor(get(id), sid);
+    const past = (weeks, o) => { const key = addDays(wk(), -7 * weeks); db.logs[key + '|' + sid] = { start: Date.parse(key) + 1e8, done: true, light: false, ex: Object.fromEntries(ses.ex.map(e => [e.id, Array.from({ length: 3 }, () => ({ kg: 100, reps: rangeFor(progWeek(key), e)[1], rir: 5, done: true }))])), ...o }; return db.logs[key + '|' + sid]; };
+    past(2);
+    const plain = JSON.stringify(ses.ex.map(e => hintFor(e, sid))), planned = JSON.stringify(db.program);
+    assert.strictEqual(H('presse').kg, 105); assert.strictEqual(H('presse').knee, undefined);
+    // Activé sans adaptation : hausse différée au premier relevé, exercices non suivis inchangés
+    db.rehab = { on: true, ref: 'Marche', max: 3, ids: ['presse', 'legext', 'hack'], phase: 0, phases: [{ n: 'A', adj: {} }, { n: 'B', adj: { 'mardi|presse': { s: 2, r: [12, 12], rir: 4 }, 'mardi|hack': { off: true }, 'mardi|legext': { hold: true, s: 3, r: [30, 30] } } }] };
+    assert.deepEqual([H('presse').kg, H('presse').knee.state, H('presse').blockAdvice], [100, 'missing', true]);
+    assert.strictEqual(JSON.stringify(H('mollets')), JSON.stringify(hintFor(ses.ex.find(e => e.id === 'mollets'), sid)));
+    // Phase avec adaptations : charge vide, séries, fourchette et RIR de la phase, exercice mis de côté absent des pages
+    db.rehab.phase = 1;
+    const e = get('presse');
+    assert.deepEqual([H('presse').kg, plannedSets(wk(), e), rangeFor(week(), e), rirFor(week(), e)], [null, 2, [12, 12], '4']);
+    assert.match(H('presse').text, /Charge à trouver, légère et contrôlée. Avant l'adaptation : 100 kg/);
+    ui.sid = sid; delete db.logs[wk() + '|' + sid];
+    assert.deepEqual(sessionState().exs.map(x => x.id).filter(x => /hack|legext/.test(x)), ['legext_hold']);
+    assert.match(viewWork(), /Leg extension \\(activation\\) · isométrie/);
+    ui.open = 'legext_hold'; assert.match(viewFocus(), /Charge en kg, facultatif/); assert.doesNotMatch(viewFocus(), /Remplacer l'exercice/);
+    // Séance adaptée tolérée : hausse annoncée, jamais préremplie ; douleur au-dessus du seuil : même charge
+    const done = past(1, { ex: { presse: [1, 2].map(() => ({ kg: 40, reps: 12, rir: 4, done: true })) }, trendMeta: { presse: { n: 2, range: '12-12', target: '4' } },
+      knees: { phase: 1, adj: { presse: { s: 2, r: [12, 12], rir: 4 }, hack: { off: true } }, pre: { ref: 'Marche', l: 1, r: 1 }, ex: { presse: { l: 2, r: 1 } }, end: 5, post: { ref: 'Marche', l: 1, r: 1, at: 9 } } });
+    assert.deepEqual([H('presse').knee.state, H('presse').kg], ['ok', 40]); assert.match(H('presse').text, /Hausse possible : 45 kg/);
+    done.knees.ex.presse.l = 4; assert.deepEqual([H('presse').knee.state, H('presse').kg, H('presse').target.join()], ['review', 40, '12,12']);
+    done.knees.ex.presse.l = 2; done.checkin = { g: 2 };
+    assert.strictEqual(guardOf(get('presse'), sid).state, 'ok', 'check-in genoux remplacé'); assert.strictEqual(guardOf(ses.ex.find(x => x.id === 'legcurlallonge'), sid).state, 'protect', 'et gardé pour les autres');
+    delete done.checkin;
+    // Semaine allégée : séries réduites et texte gardés
+    db.fatigue[addDays(wk(), -7)] = { count: 3 }; assert.match(H('presse').text, /^Semaine allégée/); assert.strictEqual(plannedSets(wk(), get('presse')), 2); delete db.fatigue[addDays(wk(), -7)];
+    // Désactivé : programme identique, dernière charge faite, exercice resté de côté sans charge
+    db.rehab.on = false;
+    assert.strictEqual(JSON.stringify(db.program), planned);
+    assert.deepEqual([H('presse').kg, H('presse').knee, plannedSets(wk(), get('presse'))], [40, undefined, 3]);
+    assert.strictEqual(H('hack').kg, null); assert.match(kneeAfter(), /Hack squat \\(Mardi — Jambes A\\) : 3 × 8-12, RIR .*Charge à trouver/);
+    // Relevés effacés avec leur séance : retour exact au calcul d'origine
+    delete db.logs[addDays(wk(), -7) + '|' + sid]; assert.strictEqual(JSON.stringify(ses.ex.map(x => hintFor(x, sid))), plain);
+  `, ctx);
+}
 
 (async () => {
   const fake = [sha('elodie')];
