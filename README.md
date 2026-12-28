@@ -26,7 +26,7 @@ Sur les exercices suivis, une douleur au-dessus du seuil, une série arrêtée p
 
 Des phases, changées à la main, peuvent mettre un exercice de côté, réduire ses séries, changer sa fourchette, relever le RIR visé ou le passer en isométrie. Le programme enregistré n’est jamais modifié : désactiver le suivi suffit pour le retrouver. Aucun dosage n’est fourni pour ces phases : à fixer avec un professionnel de santé. L’application ne pose aucun diagnostic.
 
-Un programme guidé, facultatif, s’adresse à une tendinopathie rotulienne déjà diagnostiquée. Il remplace les exercices de quadriceps des séances jambes par ceux d’un niveau : isométrie, renforcement lent, force, puis réceptions et sauts. Exercices, séries et seuil sont choisis par l’utilisateur, rien n’est coché d’avance. Les repères affichés citent leur source. Chaque changement se confirme, et le programme enregistré reste intact.
+Un programme guidé, facultatif, s’adresse à une tendinopathie rotulienne déjà diagnostiquée. Il remplace les exercices de quadriceps des séances jambes par ceux d’un niveau : isométrie, renforcement lent, force, puis réceptions et sauts. Exercices, séries et seuil sont choisis par l’utilisateur, rien n’est coché d’avance. Les repères affichés citent leur source. Chaque changement se confirme, et le programme enregistré reste intact. Un guide de tempo plein écran, sans rien à toucher pendant la série, compte les phases du mouvement ou les secondes d’une tenue. Il n’enregistre rien.
 
 ### Crédits
 

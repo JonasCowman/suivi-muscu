@@ -345,6 +345,10 @@ const clone = o => JSON.parse(JSON.stringify(o));
   reps.placeholder='10'; next(); next(); assert.equal(calls,1);
   w.last=0;ctx.watchCommand(w,'previoustrack');assert.equal(calls,2);
   w.last=0;ctx.watchCommand(w,'previoustrack');assert.equal(calls,2);
+  // Guide de tempo ouvert : la série se valide quand même. Autre fenêtre : jamais
+  const plain=ctx.document.querySelector; log.ex.test=[];
+  for (const [cls,n] of [['hist-dialog',2],['guide',3]]) { w.last=0; ctx.document.querySelector=q=>q.startsWith('dialog[open]') && !q.includes(':not(.'+cls+')') ? {} : null; next(); assert.equal(calls,n,cls); }
+  ctx.document.querySelector=plain; calls=2;
   ui.rest={end:Date.now()+30000};next();assert.equal(calls,2);
   ctx.watchCommand(w,'pause');assert(ui.rest.pausedMs>0);
   ctx.watchResumeRest();assert(!ui.rest.pausedMs && ui.rest.end>Date.now());
@@ -2809,6 +2813,60 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
       db.daily = { [Y]: { iso: full({ post: undefined }) } }; w = box(Y); assert.match(w.html, /data-block="post"/); w.del(); assert.ok(iso(Y).post.at > 9);
       const fresh = (h, o) => { zero(one); const l = session(1, 0, { post: undefined, end: Date.now() - h * 3600e3 }), k = Object.keys(db.logs)[0]; o?.(); const w = box(k), shown = /data-block="post"/.test(w.html); w.del(); return [shown, !!db.logs[k].knees.post]; }; same([fresh(5), fresh(25), fresh(5, () => { db.rehab.plan.on = false; }), fresh(5, () => { delete db.rehab.plan; })], [[false, false], [true, true], [true, true], [true, true]], 'suivi libre : comme avant'); }
   }`, ctx);
+
+  // Guide de tempo : vrai rendu de la page, fenêtre et heure factices. Données fictives
+  vm.runInContext(['render', 'tick'].map(f => rest.match(new RegExp('function ' + f + '\\(\\) \\{[^]*?\\n\\}'))[0]).join('\n') + `
+  {
+    let now = 0, timer = null, focus = '', heard = [], dlg = null, made = 0;
+    const same = (a, b, ...m) => assert.strictEqual(JSON.stringify(a), JSON.stringify(b), ...m), click = (a, o) => on.click({ target: { closest: () => ({ dataset: { a, ...o } }) } });
+    const node = (name, o) => ({ textContent: '', hidden: true, style: {}, focus() { focus = name; }, animate: () => ({}), ...o }), cls = { toggle() {}, contains: () => false };
+    const page = { '#view': node(), '#rest': node(), '#isoDay': node(), '#err-iso': node(), '[data-a="tempo"]': node('tempo'), '[data-a="iso-guide"]': node('iso-guide'), '.set-row.cur [data-in="reps"]': node('reps', { placeholder: '10-12' }) };
+    Object.assign(globalThis, { performance: { now: () => now }, setInterval: f => { timer = f; return 7; }, clearInterval: n => { if (n === 7) timer = null; }, history: { pushState() {}, go() {} }, keepAwake() {}, keepFocus() {}, showErr() {}, startRest() {}, confirm: () => true, beep: (hz = 880) => { heard.push(hz); } });
+    Object.assign(document, { visibilityState: 'visible', querySelector: q => page[q] || null, querySelectorAll: () => [], body: { appendChild() {}, classList: cls },
+      createElement: () => { const parts = {}; made++; return dlg = { open: false, setAttribute() {}, remove() {}, querySelector: q => parts[q] ||= node(q), showModal() { this.open = true; }, close() { if (this.open) { this.open = false; this.onclose(); } } }; } });
+    const at = s => { now = s * 1000; timer?.(); return ['.g-word', '.g-left', '[role=status]'].map(q => String(dlg.querySelector(q).textContent)); }, press = q => dlg.querySelector(q).onclick(), closed = why => same([dlg.open, !!timer, awake()], [false, false, false], why);
+    // Séance du mardi au niveau voulu, page d'un exercice ouverte
+    const go = (o, open) => { db = blank(); db.profile = { prenom: 'Test', sexe: 'h', taille: 175, start: addDays(wk(), -21), trackedZones: [] }; db.program = JSON.parse(JSON.stringify(DEFAULT_PROGRAM)); db.program.sessions.find(s => s.id === 'mardi').ex.forEach(e => { e.tempo = '2/0/1/0'; });
+      if (o) db.rehab = { on: true, ref: 'Marche', max: 3, ids: ['presse', 'legext', 'hack', 'split'], phase: 0, phases: [{ n: 'A', adj: {} }], plan: { on: true, level: 1, step: 0, at: today(), stepAt: today(), sides: 'b', slots: 2, jumps: 1, delay: 2, dose: { 0: [{ id: 'chaise_hold', s: 2, sec: 20, n: 2 }], 1: [{ id: 'gobletsquat', s: 2 }], 2: [{ id: 'squat', s: 3 }], 3: [{ id: 'snapdown', s: 3 }] }, ...o } };
+      applyProgram(); Object.assign(ui, { tab: 'work', sid: 'mardi', focus: true, open, rest: null, hold: null, iso: null, pe: null, gen: null, kp: null, mute: false, err: {}, watch: null }); ac = { state: 'running' }; heard = []; now = 0; return viewFocus(); };
+    const tempo = ex => { now = 0; click('tempo', { ex }); return dlg; }, has = html => (html.match(/data-a="tempo"/g) || []).length;
+
+    // Bouton : exercice du plan au tempo lisible, séance non terminée
+    same([has(go(null, 'presse')), has(go({}, 'mollets')), has(go({}, 'gobletsquat')), has(go({ level: 2 }, 'squat')), has(go({ level: 3 }, 'snapdown'))], [0, 0, 1, 1, 0]);
+    { const st = LIBRARY.KNEE_PLAN.levels[1].steps[0], keep = st.tempo; st.tempo = 'lent'; same(has(go({}, 'gobletsquat')), 0, 'tempo illisible'); st.tempo = keep; }
+    go({}, 'gobletsquat'); { const log = logFor(wk(), 'mardi'); beginLog(log); same(has(viewFocus()), 1, 'séance commencée'); log.done = true; assert.match(viewFocus(), /Goblet squat/); same(has(viewFocus()), 0, 'séance terminée'); same(made, 0); }
+
+    // Dix répétitions en 50 s après 3 s, sons distincts, rien d'enregistré. Repos et chronomètre coupés
+    go({}, 'gobletsquat'); viewFocus(); ui.rest = { end: Date.now() + 6e4, total: 60 }; ui.hold = { ex: 'mollets', i: 0, start: Date.now(), sid: 'mardi' }; const depth = levels().length; tempo('gobletsquat'); same([ui.rest, ui.hold, dlg.open, awake(), levels().length - depth], [null, null, true, true, 1]);
+    for (const re of [/Goblet squat/, /Tempo 2\\/1\\/2\\/0 · 10-12 reps/, /Terminer la série/, /Arrêter/]) assert.match(dlg.innerHTML, re); assert.doesNotMatch(dlg.innerHTML, /name="delay"|Série suivante/);
+    const before = JSON.stringify(db); same([at(0), at(2.9)], [['Prépare-toi', '3', 'Départ dans un instant'], ['Prépare-toi', '1', 'Départ dans un instant']]); same(heard, []);
+    same([at(3), at(5), at(6), at(8)], [['Descends', '2', 'Répétition 1'], ['Tiens', '1', 'Répétition 1'], ['Monte', '2', 'Répétition 1'], ['Descends', '2', 'Répétition 2']]); same([heard.length, new Set(heard).size, heard[0] < heard[1] && heard[1] < heard[2]], [4, 3, true]);
+    same([at(52.9)[2], at(53)[2]], ['Répétition 10', 'Répétition 11']); heard = []; same([at(503)[2], heard.length], ['Répétition 101', 1], 'retour après une longue absence : un seul son');
+    press('.g-end'); closed('terminer'); same([focus, JSON.stringify(db) === before], ['reps', true]); tempo('gobletsquat'); press('.g-stop'); closed('arrêter'); same([focus, JSON.stringify(db) === before], ['tempo', true]);
+    // Sans son : coupé par l'utilisateur, ou refusé par le navigateur
+    tempo('gobletsquat'); heard = []; dlg.querySelector('[name=sound]').onchange({ target: { checked: false } }); same([at(3)[0], heard, ui.mute], ['Descends', [], true]); assert.ok(!JSON.stringify(db).includes('mute')); dlg.close(); ui.mute = false; for (const x of [null, { state: 'suspended' }]) { ac = x; tempo('gobletsquat'); same([at(3)[0], heard], ['Descends', []]); dlg.close(); }
+    // Une seule fenêtre ; série validée, page quittée, séance annulée ou terminée : fermée
+    go({}, 'gobletsquat'); tempo('gobletsquat'); const first = dlg; tempo('gobletsquat'); same([first.open, dlg.open, typeof timer], [false, true, 'function']);
+    logFor(wk(), 'mardi').ex.gobletsquat = [{ kg: 20, reps: 12 }]; toggleSet('gobletsquat', 0); same(db.logs[wk() + '|mardi'].ex.gobletsquat[0].done, true); closed('série validée');
+    for (const a of ['back', 'finish', 'cancel-session']) { showSessionEnd = () => render(); tempo('gobletsquat'); same(dlg.open, true); click(a); closed(a); Object.assign(ui, { focus: true, open: 'gobletsquat' }); logFor(wk(), 'mardi').done = false; }
+
+    // Tempo X : enchaîne seul après le délai réglé ici, de 1 à 4 s
+    go({ level: 2, step: 1 }, 'squat'); tempo('squat'); assert.match(dlg.innerHTML, /name="delay".*value="2" selected/s); assert.match(dlg.innerHTML, /durée imposée/); same([at(6), at(8)], [['Monte vite', '2', 'Répétition 1'], ['Descends', '2', 'Répétition 2']]);
+    const delay = v => dlg.querySelector('[name=delay]').onchange({ target: { value: v } }); for (const bad of ['0', '5', '2.5', '']) { delay(bad); same(db.rehab.plan.delay, 2); }
+    delay('4'); same([db.rehab.plan.delay, at(8)[0]], [4, 'Prépare-toi'], 'réglage changé : nouveau départ'); same([at(14), at(18)[2]], [['Monte vite', '4', 'Répétition 1'], 'Répétition 2']); assert.ok(migrate(JSON.parse(JSON.stringify(db)), DEFAULT_PROGRAM, today(), LIBRARY).rehab.plan.delay === 4); dlg.close();
+    // Programme arrêté pendant la séance : le guide reste, le délai ne vaut que pour lui
+    beginLog(logFor(wk(), 'mardi')); delete db.rehab.plan; assert.strictEqual(has(viewFocus()), 1); tempo('squat'); delay('3'); same([at(6)[1], 'plan' in db.rehab], ['3', false]); dlg.close();
+
+    // Compte à rebours du niveau 0 : valeurs tapées, séries une par une, rien d'enregistré
+    go({ level: 0 }); Object.assign(ui, { tab: 'dash', sid: null, focus: false }); click('iso-add'); assert.match(viewIso(), /data-a="iso-guide"[^>]*>Compte à rebours</); const n = made;
+    for (const v of [{ s: 6 }, { s: 0 }, { sec: 4 }, { sec: 121 }, { sec: undefined }]) { ui.iso = { day: today(), s: 2, sec: 20, ...v }; click('iso-guide'); assert.match(ui.err.iso, /compte à rebours/); same(made, n); }
+    ui.iso = { day: today(), s: 2, sec: 20 }; const was = JSON.stringify([db, ui.iso]); click('iso-guide'); same([made, awake(), ui.err.iso], [n + 1, true, '']); assert.match(dlg.innerHTML, /Chaise.*2 × 20 s.*g-next" hidden/s); assert.match(dlg.innerHTML, /Fermer/); assert.doesNotMatch(dlg.innerHTML, /Terminer la série|name="delay"/); const next = dlg.querySelector('.g-next'); heard = [];
+    same([at(1), next.hidden], [['Prépare-toi', '2', 'Série 1 sur 2, départ dans un instant'], true]); same([at(3), at(22.5)], [['Tiens', '20', 'Série 1 sur 2'], ['Tiens', '1', 'Série 1 sur 2']]); same([at(23), next.hidden, focus, heard.length], [['Terminé', '✓', 'Série 1 sur 2 terminée'], false, '.g-next', 2]); same([at(90)[0], heard.length], ['Terminé', 2]);
+    press('.g-next'); same([at(90), next.hidden, focus], [['Prépare-toi', '3', 'Série 2 sur 2, départ dans un instant'], true, '.g-stop']); same([at(113)[2], next.hidden], ['Série 2 sur 2 terminée', true]); press('.g-stop'); closed('fermer'); same([focus, JSON.stringify([db, ui.iso]) === was], ['iso-guide', true]);
+
+    // Carte restée ouverte après minuit : son jour est écrit
+    ui.drawn = today(); tick(); same(page['#isoDay'].textContent, ''); ui.drawn = '2026-12-27'; tick(); same(page['#isoDay'].textContent, 'Prises du 27 décembre'); assert.match(viewIso(), /id="isoDay"/);
+  }`, ctx);
 }
 
 // Rééducation genou : tolérance constatée et séries de quadriceps faites. Séances fictives
@@ -2858,6 +2916,19 @@ assert.strictEqual(d.note, cat.squat.cue + ' · Rebond contrôlé en bas', 'cons
 assert.deepStrictEqual([d.tempo, d.big, d.ranges], ['2/0/X/0', true, undefined]);
 const j = L.planEx('snapdown', LIB, { level: 3, step: 0, s: 3 });
 assert.deepStrictEqual([j.jump, j.noFail, j.tempo, j.muscles.fessiers], [true, true, undefined, 0.5]);
+
+// Guide de tempo : phases, puis calcul depuis le seul temps écoulé
+const T = L.tempoSteps('2/1/2/0', 2);
+assert.deepStrictEqual(T.map(x => [x.k, x.sec]), [['down', 2], ['hold', 1], ['up', 2]]);
+assert.deepStrictEqual([L.guideAt(T, 0).rep, L.guideAt(T, 49.9).rep, L.guideAt(T, 50).rep], [1, 10, 11], '10 répétitions = 50 s');
+assert.deepStrictEqual(L.guideAt(L.tempoSteps('2/0/X/0', 3), 2.5), { rep: 1, k: 'up', left: 3, fast: true });
+assert.deepStrictEqual(L.tempoSteps('2/1/X/0', 4), [{ k: 'down', sec: 2 }, { k: 'hold', sec: 1 }, { k: 'up', sec: 4, fast: true }]);
+assert.deepStrictEqual([0, 1.99, 2, 3, 4.99, 5].map(t => { const g = L.guideAt(T, t); return [g.rep, g.k, g.left, g.fast]; }), [[1, 'down', 2, false], [1, 'down', 1, false], [1, 'hold', 1, false], [1, 'up', 2, false], [1, 'up', 1, false], [2, 'down', 2, false]], 'changement de phase à la seconde juste');
+assert.deepStrictEqual(L.guideAt(L.tempoSteps('2/0/2/1', 2), 4.2), { rep: 1, k: 'top', left: 1, fast: false }, 'tenue en haut');
+assert.deepStrictEqual(L.guideAt(T, 3601.5), { rep: 721, k: 'down', left: 1, fast: false }, 'une heure en arrière-plan');
+for (const bad of [undefined, null, '', 'lent', '2/1/2', '2/1/2/0/1', 'X/1/2/0', '2/1/2,5/0', '-2/1/2/0', '0/0/0/0']) assert.deepStrictEqual(L.tempoSteps(bad, 2), [], 'illisible : ' + bad);
+for (const lv of KP.levels) for (const st of lv.steps) assert.strictEqual(L.tempoSteps(st.tempo, 2).length > 0, !!st.tempo, 'tempo du plan lisible : ' + st.id);
+
 const all = (lv, o) => L.planChoices(lv, LIB, { tags: [], refused: [], seen: {}, ...o }), one = (lv, id, o) => all(lv, o).find(c => c.id === id);
 assert.deepStrictEqual(one(1, 'gobletsquat', { equipment: [] }), { id: 'gobletsquat', n: 'Goblet squat', group: 'hidden', why: 'Matériel absent' });
 assert.strictEqual(one(1, 'hack', { refused: ['hack'] }).why, 'Exercice refusé');

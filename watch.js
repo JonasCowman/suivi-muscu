@@ -73,7 +73,8 @@ function watchCommand(w,action) {
     w.audio.play().catch(()=>{if (ui.watch===w) stopWatchAndRender('Lecture impossible. Réactive la montre.');});
     return;
   }
-  if (w.audio.paused || w.busy || ui.swap || ui.hold || document.querySelector('dialog[open]')) return;
+  // Guide de tempo ouvert : la série peut être validée, ce qui le ferme
+  if (w.audio.paused || w.busy || ui.swap || ui.hold || document.querySelector('dialog[open]:not(.guide)')) return;
   if (now - w.last < 1000) return;
   const log = db.logs[w.key+'|'+w.sid];
   if (!log) return;

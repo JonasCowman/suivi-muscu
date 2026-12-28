@@ -566,6 +566,7 @@ function viewFocus() {
   const ssr = two ? ssRest(info[0].e, info[1].e) : 0;
   for (const x of info) h += exHead(x, { s, log, w, f, sid, two, ssr });
   for (const x of info) h += warmTable(x, exs, log);
+  for (const { e } of info) if (e.plan && !e.jump && !log.done && tempoSteps(e.tempo, 1).length) h += `<button class="ghost swapbtn" data-a="tempo" data-ex="${e.id}" aria-haspopup="dialog">Guide de tempo</button>`;
   if (!two) h += info[0].e.unit === 's' ? `<div class="sethead t" aria-hidden="true"><span></span><span style="text-align:center">secondes</span><span></span><span></span><span></span></div>` : info[0].e.jump ? `<div class="sethead j" aria-hidden="true"><span></span><span style="text-align:center">reps</span><span></span><span></span></div>` : `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
   for (const [k, i] of order) {
     const x = info[k];
@@ -1156,10 +1157,10 @@ function viewIso() {
   if (!dose) return card(`<div style="margin-top:6px">Règle ta dose : séries, secondes et prises par jour.</div>${wideBtn('kp-open', 'Ouvrir le programme guidé ›')}`);
   const { max = db.rehab.max, pre = {}, peak = {}, takes = [] } = db.daily[t]?.iso || {}, e = planDef(dose.id, LIBRARY), n = takes.length, f = ui.iso?.day === t ? ui.iso : null;
   const num = (k, label, top) => `<label class="mut">${label}<input type="number" inputmode="numeric" min="1" max="${top}" data-iso="${k}" value="${esc(f[k] ?? '')}"></label>`;
-  let h = `<div style="margin-top:6px"><b>${esc(e.n)}</b> · ${isoDose(dose)}</div><div class="mut">${esc(e.cue)}. Repos repère : ${e.rest / 60} min.</div>
+  let h = `<div class="mut" id="isoDay"></div><div style="margin-top:6px"><b>${esc(e.n)}</b> · ${isoDose(dose)}</div><div class="mut">${esc(e.cue)}. Repos repère : ${e.rest / 60} min.</div>
     <div class="row" style="margin-top:10px"><b id="isoDone">${!n ? `Aucune prise faite sur ${dose.n}` : n > dose.n ? `${n} prises faites, ${dose.n} prévue${dose.n > 1 ? 's' : ''}` : `Prise ${n} sur ${dose.n} faite`}</b><span aria-hidden="true" style="letter-spacing:4px">${'✓'.repeat(Math.min(n, dose.n))}${'○'.repeat(Math.max(0, dose.n - n))}</span></div>`;
   if (!n) h += `<div style="margin-top:10px">Douleur avant la première prise · geste : <b>${esc(pre.ref || db.rehab.ref)}</b></div>${kneePair(pre, `data-iso="pre" data-day="${t}"`, 'douleur avant la première prise')}`;
-  if (f) h += `<fieldset id="isoForm"><legend>Nouvelle prise</legend><div class="grid2">${num('s', 'Séries', 10)}${num('sec', 'Secondes tenues', 600)}</div><div class="err" role="alert" id="err-iso"></div><div class="row" style="margin-top:10px"><button class="primary" style="flex:1" data-a="iso-save">Enregistrer la prise</button><button class="ghost" data-a="iso-cancel">Annuler</button></div></fieldset>`;
+  if (f) h += `<fieldset id="isoForm"><legend>Nouvelle prise</legend><div class="grid2">${num('s', 'Séries', 10)}${num('sec', 'Secondes tenues', 600)}</div><button class="ghost swapbtn" data-a="iso-guide" aria-haspopup="dialog">Compte à rebours</button><div class="err" role="alert" id="err-iso"></div><div class="row" style="margin-top:10px"><button class="primary" style="flex:1" data-a="iso-save">Enregistrer la prise</button><button class="ghost" data-a="iso-cancel">Annuler</button></div></fieldset>`;
   else h += n < ISO_MAX ? `<button class="${n < dose.n ? 'primary' : ''}" style="width:100%;margin-top:10px" data-a="iso-add" aria-describedby="isoDone">Noter une prise</button>` : `<div class="mut">${ISO_MAX} prises au plus par jour.</div>`;
   if (n) h += `<div style="margin-top:12px">Pic de douleur pendant les prises du jour</div>${kneePair(peak, `data-iso="peak" data-day="${t}"`, 'pic pendant les prises du jour')}${kneeSidesOf(p).some(([k]) => peak[k] > max) ? `<div class="err" role="alert">⚠ Au-dessus de ton seuil (${max}/10).</div>` : ''}${f ? '' : `<button class="ghost" style="width:100%;margin-top:8px" data-a="iso-del" data-day="${t}">Retirer la dernière prise</button>`}`;
   return card(h);
@@ -1184,9 +1185,12 @@ function isoClick(a, t) {
   ui.err.iso = '';
   // Rien n'est encore noté : le jour du toucher. S'il a changé, la question de la veille passe avant le formulaire
   if (a === 'iso-add') { ui.iso = { day: today(), s: dose.s, sec: dose.sec }; return isoShow('#isoForm'); }
-  if (a === 'iso-save') {
-    const bad = !isInt(f.s, 1, 10) ? ['s', 'Séries : un nombre entier de 1 à 10.'] : !isInt(f.sec, 1, 600) && ['sec', 'Secondes tenues : un nombre entier de 1 à 600.'];
-    if (bad) { ui.err.iso = bad[1]; showErr('iso'); return $(`[data-iso="${bad[0]}"]`)?.focus(); }
+  if (a === 'iso-save' || a === 'iso-guide') {
+    const [top, min, max, what] = a === 'iso-save' ? [10, 1, 600, ''] : [5, 5, 120, ' pour le compte à rebours'];
+    const bad = !isInt(f.s, 1, top) ? ['s', `Séries : un nombre entier de 1 à ${top}${what}.`] : !isInt(f.sec, min, max) && ['sec', `Secondes tenues : un nombre entier de ${min} à ${max}${what}.`];
+    ui.err.iso = bad ? bad[1] : ''; showErr('iso');
+    if (bad) return $(`[data-iso="${bad[0]}"]`)?.focus();
+    if (what) return openGuide(planDef(dose.id, LIBRARY), f);
     isoPut(day, { max: db.rehab.max, ...old, takes: [...takes, { at: Date.now(), id: dose.id, s: f.s, sec: f.sec }] });
   }
   if (a === 'iso-del') {
@@ -1779,6 +1783,9 @@ function tick() {
     if (e && log && log.start && !log.done) { const s = Math.floor((Date.now() - log.start) / 1000); e.textContent = `Séance en cours · ${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`; }
   }
   if (ui.hold) { const t = $('#holdT'); if (t) t.textContent = mmss(holdSec()); if (holdSec() >= 600) { stopHold(); render(); } }
+  // Carte du niveau 0 restée ouverte après minuit : elle porte encore sur le jour où elle a été dessinée
+  const iso = $('#isoDay');
+  if (iso) iso.textContent = ui.drawn === today() ? '' : 'Prises du ' + new Date(ui.drawn + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
   const big = $('#bigT'), left = ui.rest ? Math.max(0, Math.round((ui.rest.pausedMs ?? (ui.rest.end - Date.now())) / 1000)) : 0;
   if (ui.rest && restWarn(left, ui.rest.total, ui.rest.warned)) { ui.rest.warned = true; if (navigator.vibrate) navigator.vibrate(150); beep(660, [0]); sayRest('Encore 10 secondes'); }
   if (ui.rest && left === 0) { ui.rest = null; ui.restEnd = Date.now(); if (navigator.vibrate) navigator.vibrate([300, 150, 300]); beep(); sayRest('C\'est reparti'); }
@@ -1806,8 +1813,9 @@ function beep(hz = 880, at = [0, 0.35, 0.7]) {
 }
 // Écran allumé sur la page séance : écran verrouillé, le téléphone met l'appli en pause et l'alerte ne part pas
 let lock = null, lockBusy = false;
+const awake = () => (document.body.classList.contains('focus') || !!ui.guide?.open) && !!db.profile && document.visibilityState === 'visible';
 async function keepAwake() {
-  const want = document.body.classList.contains('focus') && !!db.profile && document.visibilityState === 'visible';
+  const want = awake();
   if (!('wakeLock' in navigator) || lockBusy || want === !!lock) return;
   lockBusy = true;
   try {
@@ -1816,9 +1824,61 @@ async function keepAwake() {
   } catch {} finally {
     lockBusy = false;
     // État changé pendant la demande (onglet caché puis revenu) : on rejoue
-    const now = document.body.classList.contains('focus') && !!db.profile && document.visibilityState === 'visible';
-    if (now !== want) keepAwake();
+    if (awake() !== want) keepAwake();
   }
+}
+
+// ---------- Guide de tempo ----------
+// Plein écran, sans les mains : tempo de l'exercice e, ou tenues du niveau 0 (hold = { s, sec }). N'enregistre aucune série.
+// Phase : mot affiché et son, du grave (descente) à l'aigu (montée)
+const GUIDE = { down: ['Descends', 440], hold: ['Tiens', 660], up: ['Monte', 990], top: ['Tiens en haut', 660], fast: ['Monte vite', 990] };
+function openGuide(e, hold) {
+  ui.guide?.close();
+  ui.rest = null; // comme le chrono de série : le repos en cours est coupé
+  if (stopHold()) render(); else tick();
+  const reps = '.set-row.cur [data-in="reps"]', opener = `[data-a="${hold ? 'iso-guide' : 'tempo'}"]`;
+  const dlg = document.createElement('dialog'), el = q => dlg.querySelector(q);
+  let delay = db.rehab?.plan?.delay ?? 2, set = 1, steps, start, phase;
+  dlg.className = 'guide';
+  dlg.setAttribute('aria-labelledby', 'guide-title');
+  dlg.innerHTML = `<h1 id="guide-title">${hold ? 'Compte à rebours' : 'Guide de tempo'}</h1><div class="mut">${esc(e.n)}<br>${hold ? `${hold.s} × ${hold.sec} s` : `Tempo ${esc(e.tempo)} · ${esc($(reps)?.placeholder || rangeTxt(rangeFor(week(), e)))} reps`}</div>
+    <div class="g-now"><b class="g-word"></b><b class="g-left"></b><div class="disp" role="status"></div></div><div class="bar" aria-hidden="true"><div></div></div>
+    ${hold ? '<button class="primary g-next" hidden>Série suivante</button><button class="g-stop" autofocus>Fermer</button>' : '<button class="primary g-end" autofocus>Terminer la série</button><button class="g-stop">Arrêter</button>'}
+    <label class="cfgchk"><input type="checkbox" name="sound"${ui.mute ? '' : ' checked'}>Sons</label>
+    ${/X/.test(e.tempo) ? `<label class="row"><span>Pause avant la répétition suivante</span><select name="delay">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === delay ? ' selected' : ''}>${n} s</option>`).join('')}</select></label><div class="mut">Monte aussi vite que possible : la montée n'a pas de durée imposée.</div>` : ''}`;
+  const paint = () => {
+    const sec = (performance.now() - start) / 1000, g = sec < 0 ? { rep: 0, left: Math.ceil(-sec) } : guideAt(steps, sec), done = !!hold && g.rep > 1;
+    const [word, hz] = done ? ['Terminé'] : g.rep ? GUIDE[g.fast ? 'fast' : g.k] : ['Prépare-toi'], now = done ? word : g.rep + word;
+    el('.g-word').textContent = word; el('.g-left').textContent = done ? '✓' : g.left;
+    if (now === phase) return;
+    phase = now;
+    // Lu à voix haute : départ, numéro de répétition et fin seulement
+    const head = hold ? `Série ${set} sur ${hold.s}` : `Répétition ${g.rep}`, say = done ? head + ' terminée' : g.rep ? head : hold ? head + ', départ dans un instant' : 'Départ dans un instant';
+    if (el('[role=status]').textContent !== say) el('[role=status]').textContent = say;
+    if (g.rep && !ui.mute && ac?.state === 'running') { if (done) beep(); else beep(hz, [0]); }
+    if (done) { el('.g-next').hidden = set === hold.s; if (set < hold.s) el('.g-next').focus(); return; }
+    const total = g.rep ? steps.find(x => x.k === g.k).sec : 3;
+    el('.bar>div').animate([{ transform: 'scaleX(0)' }, { transform: 'none' }], { duration: total * 1000, fill: 'both' }).currentTime = (total - g.left) * 1000;
+  };
+  const begin = () => { steps = hold ? [{ k: 'hold', sec: hold.sec }] : tempoSteps(e.tempo, delay); start = performance.now() + 3000; phase = ''; paint(); };
+  const leave = to => { dlg.close(); ($(to) || $(opener))?.focus(); };
+  el('.g-stop').onclick = () => leave(opener);
+  if (hold) el('.g-next').onclick = () => { set++; el('.g-next').hidden = true; begin(); el('.g-stop').focus(); };
+  else el('.g-end').onclick = () => leave(reps);
+  el('[name=sound]').onchange = ev => { ui.mute = !ev.target.checked; };
+  if (el('[name=delay]')) el('[name=delay]').onchange = ev => {
+    const v = +ev.target.value;
+    if (!isInt(v, 1, 4)) return;
+    delay = v; begin();
+    if (db.rehab?.plan) { db.rehab.plan.delay = v; save(); }
+  };
+  document.body.appendChild(dlg); dlg.showModal();
+  begin();
+  const timer = setInterval(paint, 100);
+  // Bouton, retour du téléphone, série validée ou page redessinée : tout passe par ici
+  dlg.onclose = () => { clearInterval(timer); dlg.remove(); keepAwake(); syncNav(); };
+  ui.guide = dlg;
+  keepAwake(); syncNav();
 }
 document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); newDay(); tick(); keepAwake(); });
 setInterval(tick, 500);
@@ -3614,6 +3674,7 @@ function render() {
   if(ui.pe?.manual) saveManualDraft(ui.pe);
   applyNext();
   ui.drawn = today();
+  ui.guide?.close(); // série validée, page quittée, séance terminée ou annulée
   if (trial) ui.tab = 'work';
   // Chronomètre de série oublié : arrêté (600 s au plus) dès qu'on quitte l'exercice
   if (ui.hold && (ui.tab !== 'work' || !ui.focus || ui.sid !== ui.hold.sid || !curPage().includes(ui.hold.ex))) stopHold();
@@ -3667,6 +3728,7 @@ function levels() {
       add(n.form, 'food-cancel'); add(n.food && !n.edit, 'food-close'); add(n.shareIn, 'share-cancel');
     }
   }
+  add(ui.guide?.open, 'guide'); // le retour ferme d'abord la fenêtre, même depuis l'accueil
   if (ui.gen) add(true, 'gen-close', ...(ui.gen.res ? ['gen-edit'] : []));
   else if (pe) {
     add(true, 'pe-close'); add(pe.sid, 'pe-sessions');
@@ -4060,6 +4122,7 @@ document.addEventListener('click', ev => {
   else if (a === 'swap-back') undoSwap();
   else if (a === 'rir' || a === 'calibrate') showRir(t.dataset.ex,+t.dataset.i,a==='calibrate');
   else if (a === 'set') toggleSet(t.dataset.ex, +t.dataset.i);
+  else if (a === 'tempo') openGuide(sessionState().exs.find(e => e.id === t.dataset.ex));
   else if (a === 'hold') { if (ui.hold && ui.hold.ex === t.dataset.ex && ui.hold.i === +t.dataset.i) { const r = stopHold(); render(); sayHold(`Chronomètre arrêté : ${r.sec} secondes`); } else startHold(t.dataset.ex, +t.dataset.i); }
   else if (a === 'finish') {
     const current = sessionState(), l = current.log;
