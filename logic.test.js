@@ -2302,6 +2302,8 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     db.rehab.on = true; db.rehab.ids = ['presse', 'legext', 'hack', 'split']; // split : séance de vendredi
     const k0 = wk() + '|' + sid, on = () => exsOf(ses, logFor(wk(), sid)), good = { pre: { ref: 'Marche', l: 1, r: 1 }, end: 5, post: { ref: 'Marche', l: 1, r: 1, at: 9 } };
     const sets = (kg, reps) => [1, 2].map(() => ({ kg, reps, rir: 5, done: true }));
+    // deepEqual laisse passer n'importe quel nombre ou texte face à null
+    const same = (a, b) => assert.strictEqual(JSON.stringify(a), JSON.stringify(b));
     // Séance du plan terminée il y a n semaines
     const level = (n, id, kg, reps, p, o) => { const k = addDays(wk(), -7 * n) + '|' + (o?.sid || sid);
       db.logs[k] = { start: n ? Date.parse(k.slice(0, 10)) + 1e8 : Date.now() - 1e6, done: true, light: false, ex: { [id]: sets(kg, reps) }, knees: { ...good, ex: { [id]: { l: 1, r: 1 } }, adj: { hack: { off: true }, [id]: { s: 2, r: [reps, reps] } }, plan: { role: 'level', ids: [id], ...p } }, ...o?.log }; return db.logs[k]; };
@@ -2312,7 +2314,7 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     for (const id of ['gobletsquat', 'legext']) {
       ui.open = id; const html = viewFocus(), e = get(id);
       assert.doesNotMatch(html, /Remplacer l'exercice|undefined/); assert.strictEqual(viewSwap(e, ses, logFor(wk(), sid), week()), '');
-      assert.deepEqual([volumeFor(e, ses, { ex: {} }), cutFor(e, ses, { ex: {} }), volumeActions(e, ses, { ex: {} }), plateauActions(e, ses, { ex: {} }, week(), trendFor(e, sid)), trendFor(e, sid).state], [null, null, '', '', 'none']);
+      same([volumeFor(e, ses, { ex: {} }), cutFor(e, ses, { ex: {} }), volumeActions(e, ses, { ex: {} }), plateauActions(e, ses, { ex: {} }, week(), trendFor(e, sid)), trendFor(e, sid).state], [null, null, '', '', 'none']);
     }
     assert.match(viewWork(), /Goblet squat/); assert.match(viewNextWeek(), /Hack squat<\\/span><span class="mut">Mis de côté/); trendSummary();
     assert.strictEqual(plannedWeekly(week(), 0, s => exsOf(s, {})).quadriceps, 2 * 4, 'volume prévu : exercices du niveau, dans les deux séances');
@@ -2325,7 +2327,7 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     assert.match(H('gobletsquat').text, /Hausse possible/, 'même étape : règle habituelle');
     plan.step = 1; const hintAfterStep = H('gobletsquat');
     assert.match(hintAfterStep.text, /même charge \\(20 kg\\), 10-12 reps/); assert.strictEqual(hintAfterStep.kg, 20);
-    assert.deepEqual([hintAfterStep.target, hintAfterStep.blockAdvice, hintAfterStep.knee.state], [null, true, 'ok']);
+    same([hintAfterStep.target, hintAfterStep.blockAdvice, hintAfterStep.knee.state], [null, true, 'ok']);
     // Règle plus prudente : son texte passe devant
     db.fatigue[addDays(wk(), -7)] = { count: 3 }; assert.match(H('gobletsquat').text, /^Semaine allégée/); db.fatigue = {};
     const l1 = db.logs[addDays(wk(), -7) + '|' + sid]; l1.knees.ex.gobletsquat.l = 9; assert.match(H('gobletsquat').text, /mêmes reps, sans hausse/); l1.knees.ex.gobletsquat.l = 1;
@@ -2337,19 +2339,23 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     // Même exercice fait la même semaine dans l'autre séance du plan : l'étape est déjà commencée
     db.logs = {}; level(1, 'gobletsquat', 20, 15, { level: 1, step: 0 }); level(0, 'gobletsquat', 22, 10, { level: 1, step: 1 }, { sid: 'vendredi' });
     assert.deepEqual([H('gobletsquat').kg, /Nouvelle étape/.test(H('gobletsquat').text)], [22, false]);
-    // Charge du programme : reprise au premier jour, puis jamais mélangée à celle du plan
-    db.logs = {}; past(2); assert.strictEqual(H('legext').text, 'Nouvelle étape : même charge (100 kg), 10-12 reps.');
+    // Charge du programme : donnée pour information à la première séance du plan, puis jamais mélangée à la sienne
+    for (const step of [0, 1]) { db.logs = {}; plan.step = step; past(1); const first = H('legext'); same([first.kg, first.target], [null, null]); assert.match(first.text, /^Charge à trouver, légère et contrôlée.*100 kg/); }
+    ui.open = 'legext'; assert.match(viewFocus(), /value="" data-in="kg"/, 'champ de charge vide');
+    past(1, { knees: { ...good, ex: {}, adj: { legext: { s: 2 } } } }); assert.strictEqual(H('legext').kg, null, 'séance du suivi libre : hors du plan aussi');
+    db.logs = {}; past(2);
     level(1, 'legext', 40, 12, { level: 1, step: 1 }); past(0, { start: Date.now() - 1e6 }); db.logs[wk() + '|vendredi'] = db.logs[k0]; delete db.logs[k0];
     assert.strictEqual(H('legext').kg, 40, 'séance hors plan plus récente et plus lourde : ignorée');
     db.logs[wk() + '|vendredi'].ex.legext[0].stop = true; assert.strictEqual(H('legext').kg, 40, 'même si elle a été arrêtée');
     plan.step = 2; assert.strictEqual(H('legext').text, 'Nouvelle étape : même charge (40 kg), 8-10 reps.'); plan.step = 1;
     // Mis de côté depuis : l'ancienne charge n'est plus une référence, sauf si c'était pour une séance de sauts
     plan.dose[1] = [{ id: 'hack', s: 2 }]; db.logs = {}; past(2); level(1, 'legext', 40, 12, { level: 1, step: 1 }); assert.match(H('hack').text, /^Charge à trouver.*100 kg/);
+    level(2, 'hack', 60, 12, { level: 1, step: 0 }); assert.strictEqual(H('hack').kg, null); assert.match(H('hack').text, /^Charge à trouver.*60 kg/);
     db.logs = {}; level(2, 'hack', 60, 12, { level: 1, step: 0 }); level(1, 'snapdown', 0, 8, { level: 3, step: 0, role: 'jump' }); assert.strictEqual(H('hack').kg, 60);
 
     // Sauts : ni charge, ni échauffement, ni étalonnage, même en semaine allégée
     Object.assign(plan, { level: 3, step: 0 }); plan.dose[3] = [{ id: 'snapdown', s: 3 }]; db.logs = {}; level(1, 'snapdown', 0, 8, { level: 3, step: 0, role: 'jump' });
-    const jumpHint = H('snapdown'); assert.deepEqual([jumpHint.kg, jumpHint.target, jumpHint.blockAdvice], [0, null, true]); assert.match(jumpHint.text, /^5 à 8 répétitions propres/); assert.doesNotMatch(jumpHint.text, /kg|lest/);
+    const jumpHint = H('snapdown'); same([jumpHint.kg, jumpHint.target, jumpHint.blockAdvice], [0, null, true]); assert.match(jumpHint.text, /^5 à 8 répétitions propres/); assert.doesNotMatch(jumpHint.text, /kg|lest/);
     ui.open = 'snapdown'; assert.doesNotMatch(viewFocus(), /Échauffement|Étalonner/);
     db.fatigue[addDays(wk(), -7)] = { count: 3 }; assert.strictEqual(H('snapdown').text, jumpHint.text); db.fatigue = {};
     assert.deepEqual(exsOf(P.sessions.find(s => s.id === 'vendredi'), {}).filter(e => e.plan).map(e => [e.id, e.level]), [['squat', 2]], 'force au créneau suivant');
@@ -2511,9 +2517,10 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
   assert.deepStrictEqual(L.planHint(next, last, at(1, 0)), { kg: 20, target: null, blockAdvice: true, text: 'Nouvelle étape : même charge (20 kg), 10-12 reps.' });
   assert.strictEqual(L.planHint(next, last, at(1, 1)), null, 'étape déjà commencée');
   assert.strictEqual(L.planHint(next, undefined, undefined), null, 'aucune charge connue');
-  for (const l of [{}, at(2, 1), at(1, 1, ['legext'])]) assert.strictEqual(L.planHint(next, last, l).kg, 20);
-  assert.strictEqual(L.planHint(next, { sets: [{ kg: 0, reps: 9 }] }, {}).text, 'Nouvelle étape : même charge (poids du corps), 10-12 reps.');
-  assert.strictEqual(L.planHint({ ...next, unit: 's', r: [45, 45] }, { sets: [{ kg: 0, reps: 40 }] }, {}).text, 'Nouvelle étape : même charge (poids du corps), 45 s.');
+  assert.strictEqual(L.planHint(next, last, at(2, 1)).kg, 20, 'même étape, autre niveau');
+  for (const l of [{}, { knees: { adj: { gobletsquat: { s: 2 } } } }, at(1, 0, ['legext'])]) assert.strictEqual(L.planHint(next, last, l), null, 'charge faite hors du plan : jamais reprise');
+  assert.strictEqual(L.planHint(next, { sets: [{ kg: 0, reps: 9 }] }, at(1, 0)).text, 'Nouvelle étape : même charge (poids du corps), 10-12 reps.');
+  assert.strictEqual(L.planHint({ ...next, unit: 's', r: [45, 45] }, { sets: [{ kg: 0, reps: 40 }] }, at(1, 0)).text, 'Nouvelle étape : même charge (poids du corps), 45 s.');
   const jumpHint = L.planHint(jump, last, {});
   assert.doesNotMatch(jumpHint.text, /kg|lest/);
   assert.deepStrictEqual(jumpHint, { kg: 0, target: null, blockAdvice: true, text: '5 à 8 répétitions propres. Arrête la série si la réception se dégrade.' });

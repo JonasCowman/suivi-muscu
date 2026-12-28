@@ -981,8 +981,8 @@ function pastTimes(logs, e, sid, curKey, today) {
     out.push({ k, key, same: s === sid, rank, start: log.start || 0, sets: sets.map(trainingSet) });
   }
   out.sort((a, b) => a.key.localeCompare(b.key) || (a.start && b.start ? a.start - b.start : a.rank - b.rank));
-  // Exercice d'un niveau : séances terminées du programme guidé, sinon la charge faite avant lui. Une séance hors du plan ne le fait jamais monter
-  const guided = e.plan ? out.filter(t => logs[t.k].knees?.plan?.ids.includes(e.id)) : [];
+  // Exercice d'un niveau : séances du programme guidé. À défaut, les autres ne servent qu'à afficher l'ancienne charge (kneePast les écarte)
+  const guided = e.plan ? out.filter(t => planIn(logs[t.k], e)) : [];
   const list = guided.length ? guided : !all && out.some(t => t.same) ? out.filter(t => t.same) : out;
   // Une séance avec une série arrêtée (stop) ne fait ni avancer ni reculer l'objectif
   const full = list.filter(t => !t.sets.some(s => s.stop)), end = list.at(-1);
@@ -1235,12 +1235,13 @@ function capHint(hint, { state }, last, n, unit) {
   return { ...hint, kg, target, text: unit === 's' ? 'Mêmes durées que la dernière fois, sans hausse.' : `Même charge (${kneeKg(kg)}), mêmes reps, sans hausse.` };
 }
 
-// Exercice du niveau déjà fait à ce niveau et à cette étape, dans la séance log
-const sameStep = (log, e) => { const p = log?.knees?.plan; return !!p && p.level === e.level && p.step === e.step && p.ids.includes(e.id); };
+// Niveau et étape de la séance log, si l'exercice e y faisait partie du programme guidé
+const planIn = (log, e) => (log?.knees?.plan?.ids.includes(e.id) ? log.knees.plan : null);
+const sameStep = (log, e) => { const p = planIn(log, e); return !!p && p.level === e.level && p.step === e.step; };
 // Objectif propre au programme guidé : sauts, et première séance d'une étape. last = dernière séance de référence, log = son journal. null : règle habituelle
 function planHint(e, last, log) {
   if (e.jump) return { kg: 0, target: null, blockAdvice: true, text: `${e.r.join(' à ')} répétitions propres. Arrête la série si la réception se dégrade.` };
-  if (!last || sameStep(log, e)) return null;
+  if (!last || !planIn(log, e) || sameStep(log, e)) return null;
   const kg = last.stopped ?? Math.max(...last.sets.map(s => s.kg || 0));
   return { kg, target: null, blockAdvice: true, text: `Nouvelle étape : même charge (${kneeKg(kg)}), ${[...new Set(e.r)].join('-')} ${e.unit === 's' ? 's' : 'reps'}.` };
 }
@@ -1255,7 +1256,7 @@ const rehabEx = (e, adj) => (!adj ? e : adj.hold ? { ...e, id: e.id + HOLD, n: e
 function kneePast(past, logs, e, sid) {
   const id = e.orig || e.id;
   if (e.rehab?.hold) return past;
-  const own = hasAdj(e.rehab) && !e.plan ? past.filter(t => hasAdj(logs[t.k].knees?.adj?.[id])) : past;
+  const own = e.plan ? past.filter(t => planIn(logs[t.k], e)) : hasAdj(e.rehab) ? past.filter(t => hasAdj(logs[t.k].knees?.adj?.[id])) : past;
   // Une séance de sauts met la force de côté ce jour-là seulement
   const here = (k, l) => (e.plan ? l.knees?.plan?.role !== 'jump' : k.endsWith('|' + sid));
   const [key, start] = Object.entries(logs).filter(([k, l]) => { const a = l.knees?.adj?.[id]; return l.done && here(k, l) && (a?.off || a?.hold); })
