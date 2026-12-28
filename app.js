@@ -17,7 +17,7 @@ if (raw) {
   // Copie de sécurité de l'ancien format (ou d'un fichier illisible) avant toute réécriture
   if ((!old || old.v !== 2) && !localStorage.getItem(KEY + '-copie')) localStorage.setItem(KEY + '-copie', raw);
   let d = null;
-  try { d = migrate(old, DEFAULT_PROGRAM, today()); } catch {}
+  try { d = migrate(old, DEFAULT_PROGRAM, today(), LIBRARY); } catch {}
   // Données présentes mais illisibles : gardées de côté, jamais écrasées par un nouveau profil ou une restauration
   if (d) db = d; else if (!localStorage.getItem(KEY + '-secours')) localStorage.setItem(KEY + '-secours', raw);
 }
@@ -68,14 +68,14 @@ function logFor(key, sid) {
 // Alerte des zones suivies sur un exercice, pour la séance en cours
 // Étiquettes de morphologie et d'antécédents du profil : consignes des variantes et variantes interdites
 const profTags = () => (db.profile && db.profile.morpho ? morphoTags(db.profile.morpho, MORPHO) : []);
-// Exercices d'une séance avec les remplacements du jour (log.swap) et les réglages du suivi des genoux (e.rehab)
-const exsOf = (s, log) => { const adj = adjFor(db.rehab, s.id, log); return sessionEx(s, log, LIBRARY, profTags()).map(e => rehabEx(e, adj[e.orig || e.id])); };
+// Exercices d'une séance du programme p avec les remplacements du jour (log.swap) et le suivi des genoux (e.rehab, e.plan)
+const exsOf = (s, log, p = P) => kneeExs(s, log, db.rehab, LIBRARY, profTags(), kneeSids(p, db.rehab));
 const guardOf = (e, sid, key = wk()) => guard(db.logs, kneeZones(db.profile.trackedZones || [], e), e, sid, key, Date.now(), plannedSets, exsOf);
 
 // Objectif de l'exercice pour la semaine key (par défaut la semaine en cours ; semaine prochaine dans l'aperçu)
 function hintFor(e, sid, key = wk()) {
   const found = pastTimes(db.logs, e, sid, key, Date.now()), kept = kneePast(found, db.logs, e, sid), all = kept.filter(t=>{
-    if (!e.big || e.noFail) return true;
+    if (!e.big || e.noFail || e.plan) return true;
     const now=progWeek(key), then=progWeek(t.key);
     if (![now,then].some(w=>mesoOf(w).adapt?.kind==='force')) return true;
     const range=db.logs[t.k].trendMeta?.[e.id]?.range || rangeFor(then,e).join('-');
@@ -108,7 +108,8 @@ function hintFor(e, sid, key = wk()) {
   // Suivi des genoux, en dernier : objectif retenu si une règle plus prudente ne le retient pas déjà. Aucune série ajoutée ni étalonnage
   if (e.rehab) {
     const knee = kneeVerdict(db.logs, db.rehab, e, sid, key, Date.now()), only = !hint.blockAdvice;
-    return { ...(only ? capHint(hint, knee, last, plannedSets(key, e), e.unit) : hint), ...(e.rehab.hold && last && { kg: Math.max(...last.sets.map(s => s.kg || 0)) }), knee, kneeOnly: only, blockAdvice: true };
+    const step = e.plan && (e.jump || (only && knee.state !== 'review')) && planHint(e, last, db.logs[last?.k]);
+    return { ...(step || (only ? capHint(hint, knee, last, plannedSets(key, e), e.unit) : hint)), ...(e.rehab.hold && last && { kg: Math.max(...last.sets.map(s => s.kg || 0)) }), knee, kneeOnly: only, blockAdvice: true };
   }
   const choice=db.logs[key+'|'+sid]?.plateau?.[e.id];
   if (choice?.action==='ease' && !hint.blockAdvice) {
@@ -236,7 +237,7 @@ function viewNextWeek() {
   if (db.pendingEdit) h += '<div class="banner info">Si tu commences en avance, les modifications prévues lundi s’appliqueront immédiatement et les objectifs seront recalculés.</div>';
   for (const s of (db.pendingEdit?.program || P).sessions) {
     const known = !db.pendingEdit && (!started || sessionDone(wk(), s.id));
-    h += `<h2>${esc(s.name)}</h2><div class="card">${known ? '' : '<div class="mut" style="padding-bottom:4px">Charges connues après ta séance de cette semaine.</div>'}${exsOf(s, {}).map(e => { if (e.rehab?.off) return `<div class="row" style="padding:5px 0"><span>${esc(e.n)}</span><span class="mut">Mis de côté</span></div>`; const rr = rangeFor(w, e); return `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${setsFor(w, e, f)} × ${rangeTxt(rr)}${e.unit === 's' ? ' s' : ` · RIR ${esc(rirFor(w, e, f))}`}</span></div>${known ? `<div class="mut">${esc(hintFor(e, s.id, from).text)}</div>` : ''}</div>`; }).join('')}</div>`;
+    h += `<h2>${esc(s.name)}</h2><div class="card">${known ? '' : '<div class="mut" style="padding-bottom:4px">Charges connues après ta séance de cette semaine.</div>'}${exsOf(s, {}, db.pendingEdit?.program).map(e => { if (e.rehab?.off) return `<div class="row" style="padding:5px 0"><span>${esc(e.n)}</span><span class="mut">Mis de côté</span></div>`; const rr = rangeFor(w, e); return `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${setsFor(w, e, f)} × ${rangeTxt(rr)}${e.unit === 's' ? ' s' : ` · RIR ${esc(rirFor(w, e, f))}`}</span></div>${known ? `<div class="mut">${esc(hintFor(e, s.id, from).text)}</div>` : ''}</div>`; }).join('')}</div>`;
   }
   return h + back;
 }
@@ -617,7 +618,7 @@ function exFoot({ e, tag }, { s, log, w, two }) {
 
 // Séries W d'un exercice de la page (superset : repérées A ou B)
 function warmTable({ e, tag, sets, hint }, exs, log) {
-  if (e.unit==='s') return '';
+  if (e.unit==='s' || e.jump) return '';
   const warm = warmupFor(exs, exs.indexOf(e),log), wDone = log.warm?.[e.id] || [], wKg = sets[0]?.kg ?? hint.kg;
   const name = `Échauffement${tag ? ` · ${tag} ${esc(e.n)}` : ''}`;
   const add = !log.done && warm.length<6 ? `<button class="ghost warm-add" data-a="warm-edit" data-ex="${e.id}" aria-label="Ajouter une série d’échauffement · ${esc(e.n)}">+ ${warm.length?'Ajouter':name}</button>` : '';
@@ -625,7 +626,7 @@ function warmTable({ e, tag, sets, hint }, exs, log) {
   if (!log.done && log.warmPlan?.[e.id]) {
     const same=Array.isArray(e.warm) && e.warm.length===warm.length && e.warm.every((x,i)=>
       x.reps===Number(warm[i].reps) && x.pct===warm[i].pct && x.rest===warm[i].rest);
-    if (e.orig) keep='<p class="mut">Remplacement temporaire · échauffement limité à cette séance.</p>';
+    if (e.orig || e.plan) keep='<p class="mut">Remplacement temporaire · échauffement limité à cette séance.</p>';
     else if (same) keep='<p class="mut" role="status">✓ Échauffement enregistré dans le programme</p>';
     else keep=`<button class="ghost warm-add" data-a="warm-save" data-ex="${e.id}">Enregistrer dans mon programme</button>`;
   }
@@ -842,7 +843,7 @@ function swapOptions(e, s, log, w) {
   return variantsFor(origId, [...s.ex, ...exsOf(s, log)].map(x => x.id), { equipment: db.profile.equipment, refused: db.profile.refused || [], tags: profTags() }, w, LIBRARY, s.ex.find(x => x.id === origId).unit);
 }
 function viewSwap(e, s, log, w) {
-  if (e.rehab?.hold) return '';
+  if (e.rehab?.hold || e.plan) return '';
   const open = ui.swap === e.id, busy = doneSets(log.ex[e.id]).length > 0;
   let h = `<button class="ghost swapbtn" data-a="swap-open" data-ex="${e.id}" aria-expanded="${open}">⇄ Remplacer l'exercice</button>`;
   if (!open) return h;
@@ -933,7 +934,7 @@ function warmLoad(e, kg, pct) {
 // Enregistrement explicite de la liste complète, sans les coches de la séance.
 function saveWarmProgram(id) {
   const {s,sid,log,exs}=sessionState(), e=exs.find(x=>x.id===id), rows=log.warmPlan?.[id];
-  if (!e || e.orig || e.unit==='s' || log.done || !rows) return;
+  if (!e || e.orig || e.plan || e.unit==='s' || log.done || !rows) return;
   const pending=db.pendingEdit;
   const find=p=>p?.sessions.find(x=>x.id===sid)?.ex.findIndex(x=>x.id===id && x.unit!=='s') ?? -1;
   const current=find(baseProgram()), future=find(pending?.program);
@@ -993,7 +994,7 @@ function editSessionWarm(id,index) {
   dlg.className='hist-dialog warm-dialog';
   dlg.setAttribute('aria-labelledby','warm-title');
   dlg.innerHTML=`<form><h1 id="warm-title">Échauffement · W${i+1}</h1>
-    <p class="mut">${esc(exs[idx].n)} · ${exs[idx].orig?'Cette séance uniquement':'Tu pourras ensuite enregistrer l’échauffement dans ton programme.'}</p>
+    <p class="mut">${esc(exs[idx].n)} · ${exs[idx].orig || exs[idx].plan?'Cette séance uniquement':'Tu pourras ensuite enregistrer l’échauffement dans ton programme.'}</p>
     <label>Répétitions<input name="reps" type="number" inputmode="numeric" min="1" max="30" ${range?'placeholder="10-12"':'required value="'+parseInt(x.reps,10)+'"'}></label>
     <label>Charge de travail (%)<input name="pct" type="number" inputmode="numeric" min="10" max="95" required value="${Math.round(x.pct*100)}"></label>
     <label>Repos (s)<input name="rest" type="number" inputmode="numeric" min="0" max="600" required value="${x.rest}"></label>
@@ -1031,7 +1032,8 @@ function toggleWarm(id, i) {
   while (arr.length <= i) arr.push(false);
   arr[i] = !arr[i];
   if (arr[i]) {
-    if (!log.start) log.start = Date.now();
+    // Hors programme guidé : l'échauffement ne fige pas le suivi, comme en V120
+    if (!log.start) { if (db.rehab?.on && db.rehab.plan?.on) beginLog(log); else log.start = Date.now(); }
     const rest=warmupFor(exs,idx,log)[i].rest;
     if (rest) startRest(rest);
     else ui.rest=null;
@@ -1044,6 +1046,14 @@ function setField(x, inp) {
   const v = inp.value;
   if (inp.dataset.in === 'rir') { const [st, why] = v.split(':'); x.stop = st === 'stop' || undefined; x.why = why; }
   x[inp.dataset.in] = v === '' || v.startsWith('stop') ? undefined : +v;
+}
+
+// Démarrage de la séance ouverte : suivi des genoux figé, nom et muscles des exercices hors programme gardés pour le calendrier et la carte
+function beginLog(log) {
+  const s = P.sessions.find(x => x.id === ui.sid);
+  kneeStart(log, db.rehab, s.id, s.ex.map(e => e.id), kneeDay(s.id, log, db.rehab, LIBRARY, kneeSids(P, db.rehab)));
+  log.start = Date.now();
+  for (const e of sessionState().exs) if (isHold(e.id) || e.plan) db.oldEx[e.id] = { n: e.n, muscles: e.muscles };
 }
 
 function toggleSet(exId, i) {
@@ -1067,11 +1077,7 @@ function toggleSet(exId, i) {
   x.done = !x.done;
   if (i === 0) rememberStart(log,sessionState().exs.find(e=>e.id===exId),ui.sid);
   if (x.done) {
-    if (!log.start) {
-      kneeStart(log, db.rehab, ui.sid, P.sessions.find(s => s.id === ui.sid).ex.map(e => e.id));
-      log.start = Date.now();
-      for (const e of sessionState().exs) if (isHold(e.id)) db.oldEx[e.id] = { n: e.n, muscles: e.muscles }; // nom et muscles gardés pour le calendrier et la carte
-    }
+    if (!log.start) beginLog(log);
     log.light = light(key);
     // Superset : pas de repos après A tant que la même série de B reste à faire
     const { pages } = sessionState(), pg = pages.find(p => p.some(e => e.id === exId)), isA = pg.length === 2 && pg[0].id === exId;
@@ -1188,7 +1194,7 @@ function editKnees(k) {
   };
   dlg.querySelector('[data-cancel]').onclick = () => dlg.close();
   // Réponse vide gardée : la carte du lendemain ne revient pas pour un relevé supprimé
-  dlg.querySelector('[data-del]').onclick = () => { if (confirm('Supprimer toutes les notes de genoux de cette séance ? Les séries sont conservées.')) put({ phase: n.phase, adj: n.adj, end: n.end, post: { at: Date.now() } }); };
+  dlg.querySelector('[data-del]').onclick = () => { if (confirm('Supprimer toutes les notes de genoux de cette séance ? Les séries sont conservées.')) put({ phase: n.phase, adj: n.adj, plan: n.plan, end: n.end, post: { at: Date.now() } }); };
   dlg.querySelector('form').onsubmit = ev => {
     ev.preventDefault();
     const out = { ...n, ex: { ...n.ex } };
@@ -3852,7 +3858,7 @@ document.addEventListener('change', ev => {
   if (i.dataset.in === 'chart') { ui.chartEx = i.value; ui.chartWk = null; render(); }
   if (i.id === 'importFile' && i.files[0]) {
     i.files[0].text().then(txt => {
-      const d = migrate(JSON.parse(txt), DEFAULT_PROGRAM, today());
+      const d = migrate(JSON.parse(txt), DEFAULT_PROGRAM, today(), LIBRARY);
       if (!d) throw new Error();
       if (Object.keys(db.logs).length && !confirm('Remplacer toutes les données de ce téléphone par celles de la sauvegarde ?')) return;
       db = d; save(); applyProgram(); delete ui.err.imp; ui.sid = null; ui.profDraft = null; render();
