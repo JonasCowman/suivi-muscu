@@ -2615,12 +2615,23 @@ function viewMuscleMap() {
   return h + `<div class="mut" style="margin-top:6px">Un muscle secondaire compte pour une demi-série (ex. triceps au développé).</div></details>`;
 }
 
+// Tendance d'un exercice dans le bilan : une alerte articulaire du bloc passe avant sa progression
+const reportState = x => x.flagged ? 'protect' : x.state;
+
+// Ligne d'exercice du bilan : sa meilleure série au début du bloc, puis la dernière. sub : séance, sous un titre qui dit déjà la tendance
+function reportRow(x, sub='') {
+  const state=reportState(x), set=s=>(loadLabel(s.kg)+' × '+s.reps).replaceAll(' ','\u00a0');
+  const from=x.start && set(x.start), to=x.now && set(x.now);
+  const text=[sub || (state==='up'?'':TREND_NAMES[state]),to && (from===to?to:from+' → '+to),x.ease && x.ease+' décharge'+(x.ease>1?'s':'')].filter(Boolean).join(' · ');
+  return `<button class="row rowbtn ssline" data-a="report-ex" data-ex="${esc(x.id)}">${trendSign(state)}<span style="flex:1">${esc(x.name)}${state==='up'?'<span class="sr"> · Progression</span>':''}
+    <span class="mut" style="display:block">${esc(text)}</span></span><span class="chev" aria-hidden="true">›</span></button>`;
+}
+
 function viewRecommendations(report) {
   if (!report.recommendations.length) return '';
-  const title=report.closed?'Pistes pour le bloc suivant':'Pistes provisoires';
-  return '<h2>'+title+'</h2><p class="mut">Selon les données de ce bloc. Aucune charge ni séance modifiée.</p>'+
-    report.recommendations.map((a,i)=>`<details class="more" ${i===0?'open':''}><summary>${esc(a.title)}${a.items.length?' · '+a.items.length:''}</summary>
-    <p>${esc(a.text)}</p>${a.items.map(x=>`<button style="width:100%;margin-bottom:6px;min-height:44px" data-a="report-ex" data-ex="${esc(x.id)}">${esc(x.name)} · ${esc(x.session)} ›</button>`).join('')}</details>`).join('');
+  const find=i=>report.exercises.find(x=>x.sid===i.sid && x.id===i.id);
+  return '<h2>À surveiller</h2>'+report.recommendations.map(a=>`<div class="card"><b>${esc(a.title)}</b><p class="mut">${esc(a.text)}</p>
+    ${a.items.map(i=>reportRow(find(i),i.session)).join('')}</div>`).join('');
 }
 
 function adaptLabel(choice,m) {
@@ -2674,34 +2685,44 @@ function changeBlock(action,t) {
 }
 
 function viewCycleReport() {
-  const r=cycleReport(db,ui.blockFrom,today()), b=r.block;
-  const weeks=programCalendar(db.shifts);
-  const gains=r.exercises.filter(x=>x.state==='up'), up=gains.length;
+  const r=cycleReport(db,ui.blockFrom,today()), b=r.block, all=r.exercises;
   const list=cycleBlocks().filter(x=>x.from<=week());
   const select=list.map(x=>`<option value="${x.from}" ${x.from===b.from?'selected':''}>S${x.from}–${x.to} · ${esc(x.name)}</option>`).join('');
   const metric=(label,v)=>'<div class="row" style="padding:6px 0"><span>'+label+'</span><b>'+v+'</b></div>';
-  const items=r.exercises.map(g=>`<details class="more"><summary>${esc(g.name)} · ${esc(g.session)}${trendBadge(g)}</summary>
-    <p>${esc(g.reason)}</p>${g.comparable>=2?metric('1RM estimé (kg)',fmt(g.first)+' → '+fmt(g.last)):''}
-    ${g.ease?'<p>Décharges ponctuelles hors progression · '+g.ease+'</p>':''}
-    ${g.flagged?'<p>Une alerte ou une protection a interrompu la comparaison.</p>':''}</details>`).join('');
-  return `<button class="ghost" data-a="report-close">‹ Progrès</button><h1>Bilan de mésocycle</h1>
-    <p>Un mésocycle est une étape de ton programme. Son bilan se met à jour après chaque séance terminée. Si une semaine allégée suit cette étape, elle fait partie du même bilan.</p>
-    <div class="pe-panel"><label>Étape à consulter<select id="cycleBlock">${select}</select></label></div>
-    <div class="card"><h2>${r.closed?'Bloc terminé':today()<P.start?'Bloc à venir':'Bilan provisoire'}</h2>
-    <p>${esc(blockDates(b,weeks))} · Semaines ${b.from} à ${b.to}</p>
-    ${metric('Séances terminées',r.sessions+' / '+r.planned)}
-    <p class="mut">Le total prévu inclut toute la semaine dès le lundi. Une séance déplacée reste dans sa semaine de programme. ${r.estimated?'Si le nombre prévu manque, on utilise le programme actuel.':''}</p>
-    <p>${up ? up+' progression'+(up>1?'s':'')+' confirmée'+(up>1?'s':'')+' · '+gains.map(x=>esc(x.name)).join(', ') : r.exercises.some(x=>x.comparable>=2)?'Aucune hausse confirmée pour le moment. Consulte les tendances ci-dessous.':'Il faut au moins deux séances comparables pour évaluer un exercice.'}</p>
-    <details class="more"><summary>Volume, fatigue et articulations</summary>
+  const count=Object.keys(TREND_NAMES).map(k=>[k,all.filter(x=>reportState(x)===k).length]).filter(([,n])=>n);
+  const up=all.filter(x=>reportState(x)==='up').length;
+  const sessions=new Map();
+  for (const x of all) sessions.set(x.sid,[...(sessions.get(x.sid) || []),x]);
+  return `<div class="report"><button class="ghost" data-a="report-close">‹ Progrès</button><h1>Bilan</h1>
+    ${list.length>1?`<div class="pe-panel" style="margin-bottom:10px"><label>Étape à consulter<select id="cycleBlock">${select}</select></label></div>`:''}
+    <div class="card"><h2 style="margin:0 0 4px">${esc(b.name)} · S${b.from} à S${b.to}</h2>
+    <div class="mut">${esc(blockDates(b,programCalendar(db.shifts)))} · ${r.closed?'terminé':today()<P.start?'à venir':'en cours'}</div>
+    ${metric('Séances',r.sessions+' / '+r.planned)}<div class="bar"><div style="width:${r.planned?Math.min(100,Math.round(r.sessions/r.planned*100)):0}%"></div></div>
+    ${all.some(x=>reportState(x)!=='none')?`<div style="margin-top:18px"><b>${up?`${up} exercice${up>1?'s':''} sur ${all.length} progresse${up>1?'nt':''}`:'Aucun exercice en progression pour le moment'}</b>
+      <div class="mut">${up?'Plus de charge ou de répétitions que la fois d’avant.':'Le détail est dans tes séances, plus bas.'}</div></div>
+      <div class="bar split" aria-hidden="true">${count.map(([k,n])=>`<div class="t-${k}" style="flex:${n}"></div>`).join('')}</div>
+      <div class="legend">${count.map(([k,n])=>`<span class="trend t-${k}">${trendSign(k)}${n} ${TREND_NAMES[k]}</span>`).join('')}</div>`
+      :'<p class="mut">Il faut au moins deux séances comparables pour évaluer un exercice.</p>'}</div>
+    ${viewRecommendations(r)}
+    ${viewAdaptation(r)}
+    ${all.length?'<h2>Tes séances</h2>':''}${[...sessions].map(([sid,exs])=>`<details class="card"><summary><span>${esc(P.sessions.find(s=>s.id===sid)?.name || exs[0].session)}</span>
+      <span class="trend t-up">${exs.filter(x=>reportState(x)==='up').length} sur ${exs.length} ${trendSign('up')}<span class="sr">en progression</span></span></summary>${exs.map(x=>reportRow(x)).join('')}</details>`).join('')}
+    <h2>En plus</h2>
+    <details class="card"><summary><span>Volume, fatigue et articulations</span></summary>
     ${metric('Séances allégées',r.light)}${metric('Séries de travail',r.sets)}${metric('Volume soulevé',fmt(r.volume)+' kg')}
     ${P.daily || r.daily?metric('Protocole validé',r.daily+' / '+r.days+' jours'):''}
     ${metric('Bilans articulaires',r.checks)}${r.checks?metric('Gênes · douleurs',r.orange+' · '+r.red):''}
     ${r.fatigue.length?'<p>Signaux de fatigue · '+r.fatigue.map(x=>'S'+x.week+' ('+x.count+')').join(' · ')+'</p>':''}
-    </details></div>
-    ${viewAdaptation(r)}
-    ${viewRecommendations(r)}
-    ${items?'<h2>Évolution par séance</h2><p class="mut">Le 1RM estime la charge que tu pourrais soulever une fois. Ses deux valeurs comparent la première et la dernière performance complète du bloc. Le volume inclut les semaines allégées. Elles sont exclues des tendances et du 1RM estimé.</p>'+items:'<p>Aucune performance en répétitions à comparer.</p>'}
-    <button class="primary" data-a="report-export">Exporter le bilan JSON</button>`;
+    </details>
+    <details class="card"><summary><span>Comment lire ce bilan ?</span></summary>
+    <p>Le bilan porte sur une étape de ton programme (un mésocycle), semaine allégée comprise. Il se met à jour après chaque séance terminée.</p>
+    <p><b>Séances</b> · Le total prévu inclut toute la semaine dès le lundi. Une séance déplacée reste dans sa semaine de programme. ${r.estimated?'Si le nombre prévu manque, on utilise le programme actuel.':''}</p>
+    <p><b>Charges</b> · Ta meilleure série au début de l’étape, puis à ta dernière séance comparable. PDC : poids du corps. Un exercice fait dans deux séances compte deux fois.</p>
+    <p><b>Pastilles</b> · Elles comparent tes dernières séances, hors semaines allégées.</p>
+    ${[['up','plus de charge ou de répétitions que la fois d’avant.'],['build','un gain à confirmer à la prochaine séance.'],['steady','pas de changement net, garde ton objectif.'],['plateau','trois séances sans hausse.'],['down','deux baisses de suite.'],['protect','gêne ou douleur signalée pendant l’étape.'],['none','pas assez de séances comparables.']]
+      .map(([k,t])=>`<div style="padding:4px 0"><span class="trend t-${k}">${trendSign(k)}${TREND_NAMES[k]}</span><span class="mut">${t}</span></div>`).join('')}
+    </details>
+    <button class="ghost" style="width:100%;min-height:44px" data-a="report-export">Exporter le bilan JSON</button></div>`;
 }
 
 function viewStats() {

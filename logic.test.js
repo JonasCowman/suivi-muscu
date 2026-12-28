@@ -143,6 +143,10 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert(r.closed);assert.strictEqual(r.sessions,3);assert.strictEqual(r.light,1);
   assert.strictEqual(r.daily,1);assert.strictEqual(r.orange,3);assert.strictEqual(r.volume,520);
   assert.strictEqual(r.exercises[0].last,16);
+  // Bilan : meilleure série de la première et de la dernière séance, semaine allégée exclue
+  assert.deepStrictEqual([r.exercises[0].start,r.exercises[0].now],[{kg:10,reps:10},{kg:12,reps:10}]);
+  assert.deepStrictEqual(L.topSet([{done:true,kg:40,reps:8},{done:true,kg:42.5,reps:8},{kg:90,reps:9}]),{kg:42.5,reps:8});
+  assert.deepStrictEqual(L.topSet([{done:true,kg:0,reps:8},{done:true,kg:0,reps:11}]),{kg:0,reps:11},'poids du corps : le plus de répétitions');
   logs['2026-01-12|test'].ex.demo[0].reps=9;
   assert.strictEqual(L.cycleReport(db,1,'2026-02-23').volume,508);
   L.setProgram(DEF);
@@ -153,6 +157,8 @@ const clone = o => JSON.parse(JSON.stringify(o));
   assert.deepStrictEqual(a.map(x=>x.items.map(y=>y.id)),[['a'],[],['b']]);
   assert.deepStrictEqual(L.blockRecommendations({...r,sessions:0,red:0}),[]);
   assert.strictEqual(L.blockRecommendations({...r,red:0,fatigue:[],exercises:[{state:'none'}]}).length,1);
+  assert.deepStrictEqual(L.blockRecommendations({...r,red:0,fatigue:[],exercises:['up','build','steady'].map(state=>({id:state,state}))}),[],
+    'rien à surveiller : ces exercices ne figurent que dans leur séance');
 }
 {
   const t={state:'plateau',rows:[{kg:25}]};
