@@ -57,7 +57,7 @@ button:not(.fin):not(:disabled):active{transform:scale(.97);filter:brightness(1.
 .swapbox [role=group]{display:flex;flex-direction:column;gap:8px}
 .pe-ses{display:flex;justify-content:space-between;align-items:center;width:100%;min-height:56px;text-align:left;font:inherit;color:var(--txt)}.pe-ex{padding:10px 12px}.pe-ss{border-left:3px solid var(--acc)}.pe-name{flex:1;display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:44px;text-align:left;background:none;border:0;padding:4px 0;color:var(--txt);font:inherit}.pe-tags{display:flex;flex-wrap:wrap}.pe-mv{min-width:44px;min-height:44px;font-size:18px}.pe-mv:disabled,.bottom button:disabled{opacity:.4;cursor:not-allowed}.pe-f{flex:1;display:flex;flex-direction:column;gap:4px;color:var(--mut);font-size:14px}.pe-f input{min-height:44px}.swapbox .pe-w{display:flex;flex-direction:row;align-items:flex-end;gap:6px}.pe-w .sr-n{min-height:44px;display:flex;align-items:center}.pe-del{min-width:44px;min-height:44px;font-size:20px}.cfgsec>button,#peRest{min-height:44px}
 .pe-note{position:fixed;left:12px;right:12px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:5}.pe-note:empty{display:none}.pe-note>*{margin:0;box-shadow:0 4px 16px #000a}.pe-note .err{background:var(--card);padding:10px 12px;border-radius:10px;border:1px solid var(--line)}
-.cfgsec{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:8px}.cfgt{font-weight:700}.cfgsec>button,#pairRest{min-height:44px}.cfgchk{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}.cfgchk input{width:24px;height:24px;accent-color:var(--acc)}
+.cfgsec{border-top:1px solid var(--line);padding-top:8px;display:flex;flex-direction:column;gap:8px}.cfgt{font-weight:700}.cfgsec>button,#pairRest{min-height:44px}.cfgchk{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}.cfgchk input{flex:none;width:24px;height:24px;accent-color:var(--acc)}
 .swapopt,.swapback{min-height:44px;text-align:left;width:100%}
 .swapopt .mut{display:block;font-size:13px}
 .swapopt.on{border-color:var(--acc);color:var(--acc)}
@@ -204,6 +204,7 @@ table.sets.ss-a{border-left:3px solid var(--acc)}table.sets.ss-b{border-left:3px
 .warnchip{display:inline-block;margin-top:8px;font-size:13px;padding:4px 9px;border-radius:7px;border:1px solid var(--acc-d);color:var(--acc);background:#2a2213}
 .timer{display:flex;align-items:center;justify-content:space-between;margin:18px 0}
 .ring{position:relative;width:180px;height:180px}
+@media(max-width:359px){.timer button{padding:10px;white-space:nowrap}.ring,.ring svg{width:150px;height:150px}}
 .ringtxt{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
 .ringtxt b{font-size:38px;font-weight:600;font-variant-numeric:tabular-nums}
 .bottom{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;padding:10px 16px calc(12px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
@@ -326,7 +327,7 @@ nav svg{width:22px;height:22px}
 .exsum .knee select,.exsum .knee textarea{background:var(--bg)}
 .knee h2{margin:16px 0 6px}
 .kneechart{display:block;width:100%;margin:6px 0}.kneechart text{fill:var(--mut);font-size:12px}.kneechart .end{fill:var(--txt);font-weight:600}.kneechart .hit{cursor:pointer}.kneechart .hit:focus{outline:none}.kneechart .hit:focus-visible{stroke:var(--txt)}
-.kneekey{display:flex;gap:18px;margin-top:8px}.kneekey span{display:flex;align-items:center;gap:6px}
+.kneekey{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:8px}.kneekey span{display:flex;align-items:center;gap:6px;white-space:nowrap}
 .kneetab{width:100%;border-collapse:collapse;margin-top:12px;font-variant-numeric:tabular-nums}.kneetab th,.kneetab td{padding:4px 2px;text-align:right;font-size:15px}.kneetab th{color:var(--mut);font-weight:500;font-size:13px}.kneetab .s,.kneetab th:nth-child(-n+2){text-align:left}.kneetab tbody{border-top:1px solid var(--line)}.kneetab button{min-width:44px;padding:4px 8px;color:var(--acc)}
 .knee a{display:flex;align-items:center;min-height:44px;color:var(--acc)}.knee ul{margin:6px 0 0;padding-left:20px}
 .knee fieldset{border:0;border-top:1px solid var(--line);margin:12px 0 0;padding:8px 0 0}.knee legend{padding:0;font-weight:600}
@@ -348,12 +349,12 @@ nav svg{width:22px;height:22px}
   <button data-tab="stats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Progrès</button>
   <button data-tab="prof"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Profil</button>
 </nav>
-<script src="ciqual.js?v=125"></script>
-<script src="logic.js?v=125"></script>
-<script src="programme-defaut.js?v=125"></script>
-<script src="catalogue.js?v=125"></script>
-<script src="body-data.js?v=125"></script>
-<script src="body.js?v=125"></script>
-<script src="app.js?v=125"></script>
+<script src="ciqual.js?v=126"></script>
+<script src="logic.js?v=126"></script>
+<script src="programme-defaut.js?v=126"></script>
+<script src="catalogue.js?v=126"></script>
+<script src="body-data.js?v=126"></script>
+<script src="body.js?v=126"></script>
+<script src="app.js?v=126"></script>
 </body>
 </html>

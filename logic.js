@@ -389,7 +389,7 @@ function cleanVolume(v) {
 function blockRecommendations(r) {
   const advice=[];
   const add=(title,text,items=[])=>advice.push({title,text,items:items.map(x=>({id:x.id,sid:x.sid,name:x.name,session:x.session}))});
-  if (!r.sessions && !r.sets) return advice;
+  if (!r.sessions && !r.sets && !r.red && !r.orange) return advice;
   const flagged=r.exercises.filter(x=>x.flagged);
   if (r.red || r.orange || flagged.length) add('Vérifier les alertes articulaires',
     'Relis les alertes du bloc avant de modifier les objectifs. Le mode protection en séance reste prioritaire.',flagged);
