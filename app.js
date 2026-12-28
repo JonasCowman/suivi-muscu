@@ -262,7 +262,7 @@ function viewDash() {
   if (key>t) h += `<div class="banner info">Semaine commencée en avance. Les séances seront conservées lundi. La semaine suivante commencera le ${esc(frDate(addDays(key,7)))}.
     ${canUndoAdvance(db,t)?'<button class="ghost" style="width:100%;min-height:44px" data-a="undo-advance">Annuler le démarrage anticipé</button>':''}</div>`;
   h += `<div class="mut" style="margin-bottom:14px">Semaine ${w} sur ${P.weeks}${shiftCount() ? ` · calendrier décalé de ${shiftCount()} sem.` : ''}</div>`;
-  h += viewKneeCard();
+  h += viewKneeCard() + viewPlanHome();
   h+='<button class="cal-shortcut" data-a="cal-open">Calendrier des séances <span>›</span></button>';
   if (!notStarted) {
     const transition=cycleBlocks().find(b=>b.to<P.weeks && w>=b.to-1 && w<=b.to+1);
@@ -1105,7 +1105,8 @@ function toggleSet(exId, i) {
 const KNEE_SIDES = { l: 'Gauche', r: 'Droit' };
 const KNEE_STATES = { review: ['high', '⚠ Charge à revoir'], missing: ['mid', '… Bilan incomplet'], ok: ['info', '✓ Séance tolérée'] };
 // Deux listes gauche / droit. « – » = pas de réponse : un curseur partirait de 0 et ferait passer un oubli pour une absence de douleur
-const kneePair = (v, attrs, what) => `<div class="grid2 knee">${Object.entries(KNEE_SIDES).map(([k, l]) => `<label class="mut">${l}<select ${attrs} data-side="${k}" aria-label="Genou ${l.toLowerCase()}, ${what}, de 0 à 10"><option value="">–</option>${[...Array(11).keys()].map(n => `<option value="${n}"${v[k] === n ? ' selected' : ''}>${n}${n === 0 ? ' · aucune' : n === 10 ? ' · maximale' : ''}</option>`).join('')}</select></label>`).join('')}</div>`;
+// Programme guidé : le genou suivi seulement, sauf pour corriger un relevé (all)
+const kneePair = (v, attrs, what, all) => `<div class="grid2 knee">${kneeSidesOf(!all && planOn()).map(([k]) => [k, KNEE_SIDES[k]]).map(([k, l]) => `<label class="mut">${l}<select ${attrs} data-side="${k}" aria-label="Genou ${l.toLowerCase()}, ${what}, de 0 à 10"><option value="">–</option>${[...Array(11).keys()].map(n => `<option value="${n}"${v[k] === n ? ' selected' : ''}>${n}${n === 0 ? ' · aucune' : n === 10 ? ' · maximale' : ''}</option>`).join('')}</select></label>`).join('')}</div>`;
 
 // Avant la séance : note du geste de référence
 function viewKneePre(s, log) {
@@ -1190,7 +1191,7 @@ function editKnees(k) {
   const log = db.logs[k], n = log?.knees;
   if (!n?.adj) return;
   const ids = Object.keys(n.adj).filter(id => n.ex?.[id] || Object.keys(log.ex).some(x => x === id || x === id + HOLD || x === log.swap?.[id])), name = id => exById(id)?.n || db.oldEx[id]?.n || id;
-  const block = (key, title, v, ref) => `<fieldset data-block="${esc(key)}"><legend>${esc(title)}</legend>${ref === undefined ? '' : `<label class="mut">Geste<input type="text" maxlength="40" name="ref" value="${esc(ref)}"></label>`}${kneePair(v, '', esc(title))}</fieldset>`;
+  const block = (key, title, v, ref) => `<fieldset data-block="${esc(key)}"><legend>${esc(title)}</legend>${ref === undefined ? '' : `<label class="mut">Geste<input type="text" maxlength="40" name="ref" value="${esc(ref)}"></label>`}${kneePair(v, '', esc(title), true)}</fieldset>`;
   const dlg = document.createElement('dialog');
   dlg.className = 'hist-dialog knee';
   dlg.setAttribute('aria-labelledby', 'knee-title');
@@ -1224,7 +1225,8 @@ function editKnees(k) {
 
 // Réglages : brouillon ui.kn, enregistré par « Activer » ou « Enregistrer »
 // Programme enregistré, ici et dans les adaptations : la séance facultative ne se règle pas par phase
-const kneeList = () => { const all = baseProgram().sessions.flatMap(s => s.ex).filter((e, i, a) => a.findIndex(x => x.id === e.id) === i), knee = all.filter(e => (e.joints || []).includes('genoux')); return knee.length ? knee : all; };
+const progExs = () => baseProgram().sessions.flatMap(s => s.ex).filter((e, i, a) => a.findIndex(x => x.id === e.id) === i);
+const kneeList = () => { const all = progExs(), knee = all.filter(e => (e.joints || []).includes('genoux')); return knee.length ? knee : all; };
 function kneeDraft() {
   return ui.kn ||= db.rehab ? structuredClone(db.rehab) : { on: false, ref: '', max: null, ids: kneeList().map(e => e.id).filter(id => ['legext', 'hack', 'presse', 'split'].includes(id)), phase: 0, phases: ['Trouver une charge tolérée', 'Réintroduire le mouvement', 'Renforcer', 'Revenir aux gestes visés'].map(n => ({ n, adj: {} })) };
 }
@@ -1256,14 +1258,15 @@ function viewKneeAdj(d) {
   }
   return h + `</div>`;
 }
-// Avant de désactiver : ce qui attend chaque exercice suivi, sans adaptation
-function kneeAfter() {
-  return baseProgram().sessions.flatMap(s => s.ex.filter(e => db.rehab.ids.includes(e.id)).map(e => {
+// Avant de désactiver : ce qui attend chaque exercice suivi, sans adaptation. exs(séance) = exercices à décrire
+function kneeAfter(exs = s => s.ex.filter(e => db.rehab.ids.includes(e.id))) {
+  return baseProgram().sessions.flatMap(s => exs(s).map(e => {
+    if (e.rehab?.off) return `• ${e.n} (${s.name}) : mis de côté par la phase du suivi libre.`;
     const key = sessionDone(wk(), s.id) ? addDays(wk(), 7) : wk(), w = progWeek(key), r = rangeFor(w, e);
     return `• ${e.n} (${s.name}) : ${plannedSets(key, e)} × ${rangeTxt(r)}${e.unit === 's' ? ' s' : `, RIR ${rirFor(w, e, prevFatigue(key))}`}. ${hintFor(e, s.id, key).text}`;
   })).join('\n');
 }
-function viewKnees() {
+function viewKneeFree() {
   const d = kneeDraft(), on = !!db.rehab?.on, zones = (db.profile.trackedZones || []).filter(z => z.tags.includes('joint:genoux'));
   let h = `<div class="card"><p style="margin-top:0">Note la douleur de chaque genou avant, pendant et le lendemain des séances. ${on ? '<b>Suivi activé.</b>' : 'Désactivé pour l\'instant.'}</p>
     <div class="mut">Ce suivi ne pose aucun diagnostic et ne remplace pas un avis médical. Douleur très intense, fièvre, genou rouge, chaud et très gonflé : consulte dans la journée. Tes notes sont des données de santé : elles restent sur ce téléphone et dans tes fichiers exportés.</div></div>`;
@@ -1335,6 +1338,314 @@ function kneeClick(a, t) {
     if (post.l === undefined && post.r === undefined) { ui.err.knee = 'Note au moins un genou, ou touche « Geste non refait ».'; return showErr('knee'); }
   }
   l.knees.post = post; ui.err.knee = ''; save(); render();
+}
+
+// ---------- Programme guidé (tendon rotulien) ----------
+// ui.kneeMode = 'free' ou 'plan', ui.kneeSign = rang du signe touché dans KNEE_CARE.
+// ui.kp = brouillon des réglages, rien n'est enregistré avant « Confirmer » : { level, to: changement de niveau, sides, ref, max, ids, ex: [{ id, s }], slots, dow, jumps, delay, tol,
+// test: { l, r, force: { n, target, got }, land }, view: aperçu ouvert }
+const planOn = () => (db.rehab?.on && db.rehab.plan?.on ? db.rehab.plan : null);
+const planNow = () => planState(db.logs, db.rehab, Date.now(), { light: light(wk()), fatigue: Math.max(prevFatigue(wk()), db.fatigue[wk()]?.count || 0), lib: LIBRARY });
+const stepId = (level, step) => LIBRARY.KNEE_PLAN.levels[level]?.steps[step]?.id || '';
+const PLAN_STATES = { ...KNEE_STATES, hold: ['info', '= Maintenir'], go: ['info', '↑ Progression possible'] };
+const PLAN_LEFT = { review: 'Il manque aussi :', missing: 'Il manque :', hold: 'Il reste :', go: 'À vérifier au test :' };
+const PLAN_ROLES = { level: 'Renforcement', jump: 'Sauts', force: 'Force' };
+const WEEK_DAYS = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi'];
+const SIGNS = 'signes d’alerte', PRO = 'À valider avec un professionnel de santé.';
+// Textes de l'Assurance Maladie (V3 § 1), à garder tels quels
+const KNEE_CARE = [
+  ['Traumatisme grave ou impossibilité de prendre appui et de marcher', 'Appeler sans tarder le 15 ou le 112.'],
+  ['Douleur très intense, fièvre associée, genou très gonflé, rouge et chaud, ou genou gonflé avec un traitement anticoagulant ou un trouble de la coagulation', 'Consulter dans la journée.'],
+  ['Aggravation progressive, genou instable, blocage, raideur, déformation, gonflement sans fièvre, ou douleur encore présente après 3 jours d’automédication', 'Consulter dans les jours qui viennent.']
+];
+const outLink = ({ t, url }) => `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(t)}</a>`;
+const bullets = list => (list.length ? `<ul>${list.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '');
+const wideBtn = (a, label, v, cls = '') => `<button class="${cls}" style="width:100%;margin-top:8px" data-a="${a}"${v === undefined ? '' : ` data-v="${v}"`}>${label}</button>`;
+// L'appli ne clôt que la semaine en cours : une ancienne séance ouverte ne peut plus être terminée
+const planLine = t => (t === 'séance à terminer' ? 'Séance non terminée. Une nouvelle séance complète suffit.' : t.replace(/^./, c => c.toUpperCase()));
+const stepText = (level, step) => { const { r, tempo, tip } = LIBRARY.KNEE_PLAN.levels[level].steps[step]; return [r && `${r.join(' à ')} répétitions`, tempo && 'tempo ' + tempo, tip && tip.toLowerCase()].filter(Boolean).join(', '); };
+const doseText = (level, step, dose = []) => dose.map(({ id, s }) => { const e = planEx(id, LIBRARY, { level, step, s }); return `${e.n} : ${s} × ${rangeTxt(e.r)}${e.unit === 's' ? ' s' : ''}`; });
+// Exercices en place, force gardée comprise au niveau 3
+const planDoses = p => bullets([...doseText(p.level, p.step, p.dose[p.level]), ...(p.level === 3 && p.force ? doseText(2, p.force.step, p.force.dose).map(t => 'Force · ' + t) : [])]);
+const planText = p => [p.level && `${p.slots} séance${p.slots > 1 ? 's' : ''} par semaine`, ...(p.dose[p.level] || []).map(x => `${planName(x.id, LIBRARY)} × ${x.s}`)].filter(Boolean).join(' · ');
+const planHist = (r, h) => ({ ...r, hist: cleanHist([...(r.hist || []), { at: today(), ...h }]) });
+// « Garder la séance actuelle » : suggestion fermée pour la journée
+const planKept = r => (r.hist || []).some(x => x.at === today() && x.what === 'maintien' && x.from === stepId(r.plan.level, r.plan.step));
+const signOf = r => (r.plan?.pause && r.hist?.at(-1)?.what === SIGNS ? r.hist.at(-1) : null);
+// Exercices de quadriceps du programme enregistré, à remplacer. Programme sans étiquettes : liste du suivi libre
+const planQuads = () => { const q = progExs().filter(e => (e.patterns || []).includes('quads')); return q.length ? q : kneeList(); };
+
+function viewKnees() {
+  const p = planOn(), mode = ui.kneeMode || (p || db.rehab?.planError ? 'plan' : 'free');
+  const tabs = `<div class="row" role="group" aria-label="Type de suivi" style="align-items:stretch;margin-bottom:10px">${[['free', 'Suivi libre'], ['plan', 'Programme guidé']].map(([v, l]) => `<button style="flex:1" class="${v === mode ? 'on-sel' : ''}" data-a="kp-mode" data-v="${v}" aria-pressed="${v === mode}">${v === mode ? '✓ ' : ''}${l}</button>`).join('')}</div>`;
+  if (mode === 'free') return tabs + (p ? '<div class="banner info">Le programme guidé est en cours. Le suivi libre et ses phases reprendront à son arrêt. Le geste et le seuil se règlent dans le programme guidé.</div>' : viewKneeFree());
+  return tabs + (ui.kp ? (ui.kp.view && viewPlanPreview(ui.kp)) || viewPlanForm(ui.kp) : p ? viewPlanLevel() : viewPlanEntry());
+}
+
+// Motifs de consultation. Signe touché : son message est mis en avant à sa place
+function planCare() {
+  return `${KNEE_CARE.map(([t, m], i) => (i === ui.kneeSign ? `<div class="banner high" role="alert" id="kneeSign" tabindex="-1"><b>⚠ ${m}</b><br>${t}</div>` : `<div style="border-top:1px solid var(--line);padding:10px 0"><div>${t}</div><b>${m}</b>${wideBtn('kp-sign', 'J\'ai un de ces signes', i)}</div>`)).join('')}
+    <div class="mut">Liste indicative. Source :</div>${outLink({ t: 'Assurance Maladie, douleurs du genou', url: 'https://www.ameli.fr/assure/sante/themes/gonalgie/que-faire-cas-faut-consulter' })}`;
+}
+const planSources = () => `<div class="mut">Repères de la vidéo et des études. ${PRO}</div>${[LIBRARY.KNEE_PLAN.source, ...LIBRARY.KNEE_PLAN.refs].map(outLink).join('')}`;
+const planBroken = () => '<div class="banner high"><b>⚠ Le programme guidé n\'a pas pu être lu.</b><br>Il est arrêté. Rien d\'autre n\'est perdu : ton programme, tes séances, tes notes et le suivi libre sont gardés.</div>';
+
+function viewPlanEntry() {
+  const broken = db.rehab?.planError;
+  return `${broken ? planBroken() + wideBtn('kp-forget', 'Continuer sans programme guidé') : ''}<div class="card" style="margin-top:10px"><p style="margin-top:0">Pour une <b>tendinopathie rotulienne déjà diagnostiquée</b>. L'endroit de la douleur ne suffit pas à en connaître la cause.</p><p>Quatre niveaux, de l'isométrie aux sauts, placés dans tes séances jambes. Tu choisis ta dose et tu confirmes chaque changement.</p><div class="mut">L'appli ne pose aucun diagnostic et n'autorise pas la reprise du sport.</div></div>
+    <h2>Quand consulter</h2><div class="card knee">${planCare()}</div><h2>Sources</h2><div class="card knee">${planSources()}</div>${wideBtn('kp-start', broken ? 'Régler à nouveau' : 'Régler le programme', undefined, 'primary')}`;
+}
+
+// ---- Réglages : une page, puis un aperçu ----
+function planDraft(to) {
+  const r = db.rehab, p = planOn(), level = to ?? p?.level, own = planQuads().map(e => e.id);
+  return { level, to: to !== undefined, sides: p?.sides, ref: r?.ref || '', max: r?.max ?? null, ids: p ? r.ids.filter(id => own.includes(id)) : [], ex: structuredClone(p?.dose[level] || []),
+    slots: p?.level ? p.slots : undefined, dow: p?.dow, jumps: p?.level === 3 ? p.jumps : undefined, delay: p?.delay ?? 2, test: { force: {} } };
+}
+// Nombres de séances genou possibles : celles du programme (3 au plus), et une de plus si withKneeSession() peut la placer
+function planSlots(d) {
+  const p = baseProgram(), own = Math.min(3, kneeOwn(p, d).length), some = level => [{ id: LIBRARY.KNEE_PLAN.levels[level].ids[0], s: 1 }];
+  const more = own && own < 3 && d.level && withKneeSession(p, { on: true, ids: d.ids, plan: { on: true, level: d.level, step: 0, slots: own + 1, jumps: 1, dose: { [d.level]: some(d.level) }, force: { step: 0, dose: some(2) } } }, LIBRARY) !== p;
+  return more ? [own, own + 1] : [own];
+}
+const planCount = d => { const list = planSlots(d); return list.length < 2 ? list[0] : list.find(n => n === d.slots); };
+// Séance ajoutée à un programme qui a des jours : jour choisi, sinon jour proposé. undefined : aucun jour à enregistrer
+const planExtra = d => { const [own, more] = planSlots(d); return !!more && planCount(d) > own; };
+const hasDays = () => baseProgram().sessions.some(s => s.dow !== undefined);
+const planDow = d => (planExtra(d) && hasDays() ? d.dow ?? bestDow(baseProgram(), { ids: d.ids, plan: { level: d.level, jumps: d.jumps || 1 } }) ?? undefined : undefined);
+
+// Exercices du niveau, groupés par planChoices(). Ceux déjà en place restent modifiables, même déconseillés depuis
+function planExList(d) {
+  const kept = (planOn()?.dose[d.level] || []).map(x => x.id), prof = db.profile, answers = Object.keys(prof.morpho || {}).length;
+  const all = planChoices(d.level, LIBRARY, { tags: profTags(), equipment: prof.equipment, refused: prof.refused || [], seen: kneeSeen(db.logs, { ...db.rehab, plan: { sides: d.sides || 'b' } }) });
+  const can = c => !['out', 'hidden'].includes(c.group) || kept.includes(c.id), count = list => { const n = {}; for (const c of list) { const w = c.why.split(' · ')[0]; n[w] = (n[w] || 0) + 1; } return Object.entries(n).map(([w, x]) => `${w.toLowerCase()} (${x})`).join(', '); };
+  const body = `<button class="ghost" style="width:100%;margin-top:8px" data-a="gen-open" data-keep="1">Ouvrir « Mon corps » et « Ma salle » ›</button>`;
+  if (!all.some(can)) return `<div class="banner mid">Aucun exercice possible à ce niveau : ${count(all)}. Garde le suivi libre, ou change ce filtre.</div>${body}`;
+  const row = c => {
+    const x = d.ex.find(y => y.id === c.id), why = [isHold(c.id) && rangeTxt(planDef(c.id, LIBRARY).r) + ' s', c.why].filter(Boolean).join(' · '), text = `<span>${esc(c.n)}${why ? `<span class="mut" style="display:block">${esc(why)}</span>` : ''}</span>`;
+    if (!can(c)) return `<div style="padding:8px 0">${text}</div>`;
+    return `<label class="cfgchk"><input type="${d.level ? 'checkbox' : 'radio'}" name="kp-ex" data-kp="ex" data-v="${c.id}"${x ? ' checked' : ''}>${text}</label>${x ? `<label class="mut" style="display:block;margin:0 0 10px 34px">Séries par ${d.level ? 'séance' : 'prise'}, de 1 à 5<input type="number" inputmode="numeric" min="1" max="5" data-kp="s" data-v="${c.id}" value="${esc(x.s ?? '')}" aria-label="Séries de ${esc(c.n)}, de 1 à 5"></label>` : ''}`;
+  };
+  let h = [['seen', 'Bien tolérés'], ['best', 'Conseillés pour toi'], ['ok', 'Possibles'], ['out', 'Déconseillés']].map(([g, l]) => {
+    const list = all.filter(c => (c.group === 'hidden' && kept.includes(c.id) ? 'out' : c.group) === g);
+    return list.length ? `<div role="group" aria-label="${l}"><b style="display:block;margin-top:12px">${l}</b>${list.map(row).join('')}</div>` : '';
+  }).join('');
+  const hid = all.filter(c => c.group === 'hidden' && !kept.includes(c.id));
+  if (hid.length) h += `<div class="mut" style="margin-top:8px">${hid.length} exercice${hid.length > 1 ? 's' : ''} masqué${hid.length > 1 ? 's' : ''} : ${count(hid)}.</div>`;
+  // Morphologie : niveaux 1 et 2 seulement (V3 § 3)
+  return h + (answers || !LIBRARY.KNEE_PLAN.levels[d.level].steps[0].tempo ? '' : `<div class="mut" style="margin-top:8px">Liste neutre : « Mon corps » n'a pas de réponse.</div>${body}`);
+}
+
+function viewPlanForm(d) {
+  const p = planOn(), K = LIBRARY.KNEE_PLAN, lv = K.levels[d.level], up = d.to && d.level > p.level;
+  const pick = (k, label, opts, cur, note = '') => `<fieldset><legend>${label}</legend>${note && `<div class="mut">${note}</div>`}<div class="seg">${opts.map(([v, l]) => `<label><input type="radio" name="kp-${k}" data-kp="${k}" data-v="${v}" value="${v}"${v === cur ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>`;
+  const num = (v, label, val) => `<label class="mut">${label}<input type="number" inputmode="decimal" min="0" step="any" data-kp="force" data-v="${v}" value="${esc(val ?? '')}"></label>`;
+  let h = `<h2>${d.to ? `Passer au niveau ${d.level} · ${lv.n}` : p ? 'Modifier les réglages' : 'Régler le programme'}</h2><div class="card knee">`;
+  if (up) {
+    h += `<fieldset><legend>Squat sur une jambe, aujourd'hui</legend><div class="mut">Note la douleur : ${Math.min(3, db.rehab.max)}/10 au plus. Test inadapté ou non fait : laisse vide.</div>${kneePair(d.test, 'data-kp="test"', 'squat sur une jambe')}</fieldset>`;
+    if (p.level === 2) h += `<fieldset><legend>Critère de force</legend><div class="mut">Test et cible à fixer avec ton professionnel. Si les deux genoux sont touchés, l'autre jambe ne sert pas de seul repère.</div><label class="mut">Test choisi<input type="text" maxlength="60" data-kp="force" data-v="n" value="${esc(d.test.force.n || '')}" placeholder="Presse sur une jambe…"></label><div class="grid2" style="margin-top:8px">${num('target', 'Cible', d.test.force.target)}${num('got', 'Résultat', d.test.force.got)}</div></fieldset>`
+      + pick('land', 'Réception évaluée avec un professionnel', [['oui', 'Oui'], ['non', 'Non']], d.test.land === undefined ? '' : d.test.land ? 'oui' : 'non');
+  }
+  if (!d.to) {
+    h += pick('sides', 'Genou suivi', [['l', 'Gauche'], ['r', 'Droit'], ['b', 'Les deux']], d.sides);
+    h += `<label style="display:block;margin-top:12px">Geste de référence, habituel et toléré<input type="text" maxlength="40" data-kp="ref" value="${esc(d.ref)}" placeholder="Marche, escalier…"></label>
+      <label style="display:block;margin-top:12px">Seuil de douleur pendant l'exercice<select data-kp="max" aria-describedby="kpMax"><option value="">À choisir</option>${[...Array(11).keys()].map(n => `<option value="${n}"${d.max === n ? ' selected' : ''}>${n} / 10</option>`).join('')}</select></label><div class="mut" id="kpMax">À fixer avec ton professionnel de santé. Geste et seuil servent aussi au suivi libre.</div>`;
+    if (!p) h += pick('level', 'Niveau de départ', [0, 1].map(n => [n, `${n} · ${K.levels[n].n}`]), d.level);
+    h += `<fieldset><legend>Exercices remplacés</legend><div class="mut">Ils laissent leur place aux exercices du niveau. Les autres exercices ne bougent pas.</div>${planQuads().map(e => `<label class="cfgchk"><input type="checkbox" data-kp="id" data-v="${e.id}"${d.ids.includes(e.id) ? ' checked' : ''}><span>${esc(e.n)}</span></label>`).join('')}<button class="ghost" style="width:100%" data-a="kp-all">Tout cocher</button></fieldset>`;
+  }
+  if (lv) {
+    h += `<fieldset><legend>Exercices du niveau ${d.level}</legend><div class="mut">${d.level ? 'Un ou deux exercices' : 'Un seul exercice'}.${d.level ? ` Étape ${lv.steps[0].id} : ${stepText(d.level, 0)}.` : ''}</div><div class="mut" style="margin-top:6px">Repère : ${lv.ref}. ${PRO}</div>${outLink(K.source)}${planExList(d)}</fieldset>`;
+    if (d.level) {
+      const [own, more] = planSlots(d), n = planCount(d);
+      h += !own ? '<div class="mut" style="margin-top:12px">Coche les exercices remplacés pour voir tes séances genou.</div>'
+        : more ? pick('slots', 'Séances genou par semaine', [[own, `${own}, comme aujourd'hui`], [more, `${more}, une séance ajoutée`]], n, 'La séance ajoutée est facultative.')
+          : `<div style="margin-top:12px">Séances genou par semaine : <b>${own}</b></div>`;
+      if (planExtra(d)) h += hasDays() ? `<label style="display:block;margin-top:12px">Jour de la séance ajoutée<select data-kp="dow"><option value="">À choisir</option>${[1, 2, 3, 4, 5, 6, 0].map(x => { const s = baseProgram().sessions.find(y => y.dow === x); return `<option value="${x}"${x === planDow(d) ? ' selected' : ''}>${WEEK_DAYS[x]}${s ? ' (déjà une séance)' : ''}</option>`; }).join('')}</select></label>` : '<div class="mut" style="margin-top:8px">Ton programme n\'a pas de jours. Laisse un jour plein entre deux séances genou, deux entre deux séances de sauts.</div>';
+      if (d.level === 3 && n) h += n === 3 ? pick('jumps', 'Séances de sauts par semaine', [[1, '1'], [2, '2']], d.jumps, 'Une séance de force est toujours gardée.') : `<div class="mut" style="margin-top:8px">${n === 2 ? 'Une séance de sauts, une séance de force.' : 'Une seule séance : des sauts, sans séance de force.'}</div>`;
+    }
+    if (d.level >= 2) h += `<label style="display:block;margin-top:12px">Montée rapide (X) : pause avant la répétition suivante<select data-kp="delay">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === d.delay ? ' selected' : ''}>${n} s</option>`).join('')}</select></label>`;
+  }
+  return h + `</div><div class="err" role="alert" id="err-knee">${esc(ui.err.knee || '')}</div>${wideBtn('kp-view', 'Voir l\'aperçu', undefined, 'primary')}${wideBtn('kp-cancel', 'Annuler', undefined, 'ghost')}`;
+}
+// Premier réglage manquant : [message, champ, exercice]. undefined : tout y est
+function planMiss(d) {
+  const bad = d.ex.find(x => !isInt(x.s, 1, 5)), n = planCount(d);
+  if (!d.to) {
+    if (!d.sides) return ['Choisis le genou suivi : gauche, droit ou les deux.', 'sides'];
+    if (!d.ref.trim()) return ['Indique un geste de référence.', 'ref'];
+    if (d.max === null) return ['Choisis le seuil de douleur.', 'max'];
+    if (d.level === undefined) return ['Choisis le niveau de départ.', 'level'];
+    if (!d.ids.length) return ['Coche au moins un exercice remplacé.', 'id'];
+  }
+  if (!d.ex.length) return ['Choisis un exercice du niveau.', 'ex'];
+  if (d.ex.length > (d.level ? 2 : 1)) return [d.level ? 'Deux exercices au plus : décoche-en un.' : 'Un seul exercice à ce niveau.', 'ex', d.ex.at(-1).id];
+  if (bad) return [`Indique les séries de « ${planName(bad.id, LIBRARY)} », de 1 à 5.`, 's', bad.id];
+  if (d.level && !n) return ['Choisis le nombre de séances genou par semaine.', 'slots'];
+  if (planExtra(d) && hasDays() && planDow(d) === undefined) return ['Choisis le jour de la séance ajoutée.', 'dow'];
+  if (d.level === 3 && n === 3 && !d.jumps) return ['Choisis le nombre de séances de sauts.', 'jumps'];
+}
+// Erreur écrite près du champ, qui reçoit le focus. La saisie reste en place
+function planErr([msg, k, v]) {
+  ui.err.knee = msg;
+  const box = $('#err-knee'), f = $(`#view [data-kp="${k}"]${v ? `[data-v="${v}"]` : ''}`), at = f?.closest(['radio', 'checkbox'].includes(f.type) ? 'fieldset' : 'label');
+  if (at) (at.querySelector('legend') || at).after(box);
+  if (box) box.textContent = msg;
+  f?.focus();
+}
+// Critères qui manquent pour monter, relus à chaque affichage et à la confirmation
+function planLack(d) {
+  const p = planOn();
+  if (!d.to || d.level < p.level) return [];
+  const st = planNow(), steps = LIBRARY.KNEE_PLAN.levels[p.level].steps, end = p.level === 2 ? 2 : steps.length - 1;
+  const step = st.next?.level === d.level ? [] : [st.state === 'review' && 'charge à revoir', !p.level && 'tenues tolérées', p.step < end && `étape ${steps[end].id} tolérée`, ...st.todo].filter(Boolean);
+  return [...new Set([...step, ...levelCheck(db.rehab, d.test, planCount(d))])];
+}
+// Résultats du test et motif, pour l'historique
+function planWhy(d, lack) {
+  const { l, r, force: { n, target, got }, land } = d.test, notes = [['gauche', l], ['droit', r]].filter(x => x[1] !== undefined).map(([k, v]) => `${k} ${v}/10`), out = [];
+  if (lack.length) out.push(`Critères manquants : ${lack.join(', ')}.`);
+  if (notes.length) out.push(`Squat sur une jambe : ${notes.join(', ')}.`);
+  if (n?.trim()) out.push(`Force : ${n.trim()}, ${got ?? '?'} pour ${target ?? '?'} visés.`);
+  if (land !== undefined) out.push(`Réception évaluée : ${land ? 'oui' : 'non'}.`);
+  if (d.tol !== undefined) out.push(`Semaine jugée tolérable : ${d.tol} séries.`);
+  return out.join(' ');
+}
+// Suivi obtenu si le brouillon est confirmé, pour l'aperçu et l'enregistrement. null : réglages refusés
+function planNext(d, why, manual) {
+  const r = db.rehab || kneeDraft(), p = planOn(), level = d.level, n = planCount(d) || 1, dose = d.ex.map(({ id, s }) => ({ id, s }));
+  const set = { slots: n, jumps: level === 3 && n === 3 ? d.jumps : 1, dow: planDow(d), delay: d.delay };
+  if (d.to) { const from = { ...r, plan: { ...p, ...set } }, out = planMove(from, { level }, { today: today(), why, manual, dose, lib: LIBRARY }); return out === from ? null : out; }
+  const plan = { level, step: 0, at: today(), stepAt: today(), ...p, on: true, sides: d.sides, ...set, dose: { ...p?.dose, [level]: dose } };
+  const out = cleanRehab(planHist({ ...r, on: true, since: r.since || today(), phaseAt: r.phaseAt || today(), ref: d.ref, max: d.max, ids: d.ids, plan }, { what: p ? 'réglages' : 'début', ...(p && { from: planText(p) }), to: planText(plan), why }), LIBRARY);
+  return out?.plan ? out : null;
+}
+
+function viewPlanPreview(d) {
+  const R = planNext(d, ''), base = baseProgram(), p = planOn();
+  if (!R) return '';
+  const sids = kneeSids(base, R), list = withKneeSession(base, R, LIBRARY).sessions.filter(s => sids.includes(s.id)), role = sid => kneeRole(R.plan, sids, sid), name = sid => list.find(s => s.id === sid).name;
+  const vol = planVolume(base, R, LIBRARY), last = quadsDone(db.logs, addDays(wk(), -7), db.oldEx, LIBRARY), lack = planLack(d), kept = planQuads().filter(e => !R.ids.includes(e.id)).map(e => e.n);
+  const near = R.plan.level ? dayGaps(list.map(s => ({ sid: s.id, dow: s.dow, jump: role(s.id) === 'jump' }))) : [], sets = n => `${n} série${n > 1 ? 's' : ''}`, line = (l, v) => `<div class="row" style="padding:6px 0"><span>${l}</span><b style="text-align:right">${v}</b></div>`;
+  let h = `<h2>Aperçu · niveau ${R.plan.level}, étape ${stepId(R.plan.level, R.plan.step)}</h2><div class="card knee">${planDoses(R.plan)}
+    <h2>Quadriceps par semaine</h2>${line('Programme enregistré', sets(vol.before))}${p ? line('Réglage actuel', sets(planVolume(base, db.rehab, LIBRARY).after)) : ''}${line('Avec ce réglage', sets(vol.after))}${R.plan.level === 3 ? line('Réceptions de saut, au plus', vol.landings) : ''}
+    ${last === null ? line('Semaine dernière, faites', 'inconnu') + '<div class="mut">Volume de référence inconnu : fixe ta dose avec ton professionnel de santé.</div>' : line('Semaine dernière, faites', sets(last))}
+    <label class="row" style="padding:6px 0"><span>Semaine que tu juges tolérable (séries), facultatif</span><input type="number" inputmode="numeric" min="0" max="99" style="width:84px;flex:none" data-kp="tol" value="${esc(d.tol ?? '')}"></label><div class="mut">Exercice sur une jambe : séries comptées par jambe. Tenues et sauts ne sont pas des séries.</div>
+    <h2>Séances genou</h2>${list.map(s => line(esc(s.name), [s.dow !== undefined && WEEK_DAYS[s.dow], R.plan.level ? PLAN_ROLES[role(s.id)] : 'Quadriceps de côté'].filter(Boolean).join(' · '))).join('')}
+    ${near.map(g => `<div class="banner mid"><b>⚠ Séances trop proches</b><br>${esc(name(g.a))} et ${esc(name(g.b))} : laisse ${g.need === 3 ? 'deux jours pleins entre deux séances de sauts' : 'un jour plein entre les deux'}.</div>`).join('')}
+    <h2>Ce qui ne change pas</h2><div>Tes autres exercices, ton programme enregistré, tes cibles de nutrition et une séance déjà commencée.${kept.length ? ` Quadriceps gardés : ${kept.map(esc).join(', ')}.` : ''}</div></div>`;
+  if (lack.length) h += `<div class="banner mid knee"><b>⚠ Critères manquants</b>${bullets(lack.map(planLine))}<div style="margin-top:6px">Ce changement n'est pas conseillé. Il sera noté comme un choix manuel.</div></div>`;
+  return h + `<div class="err" role="alert" id="err-knee">${esc(ui.err.knee || '')}</div>${lack.length ? wideBtn('kp-ok', 'Changer quand même', 'manual') : wideBtn('kp-ok', 'Confirmer', 'ok', 'primary')}${wideBtn('kp-fix', '‹ Revenir aux réglages')}${wideBtn('kp-cancel', 'Annuler', undefined, 'ghost')}`;
+}
+
+// ---- Carte du niveau ----
+// État du programme : pause, exercices absents, interruption, puis bilan. Même bloc dans le profil et sur l'accueil
+function planStatus(p) {
+  const r = db.rehab, sign = signOf(r), box = (cls, title, text) => `<div class="banner ${cls}" style="margin:10px 0 0"${sign ? ' role="status"' : ''}><b>${title}</b>${text && '<br>' + text}</div>`;
+  if (sign) return box('high', `⚠ En pause · ${esc(sign.to)}`, `${esc(sign.why)}.<br>Les exercices du niveau sont suspendus. Tes notes et ton journal restent accessibles.`);
+  if (p.pause) return box('mid', '‖ En pause', p.pause === 'orig' ? 'Tes séances suivent ton programme d\'origine.' : 'Les exercices remplacés restent de côté.');
+  if (!kneeSids(baseProgram(), r).length) return box('mid', '⚠ Aucun exercice suivi', 'Ton programme ne contient plus les exercices remplacés. Choisis-les à nouveau dans les réglages.');
+  const st = planNow(), gap = p.level && kneeBreak(db.logs, p, Date.now()), left = st.next?.level ? levelCheck(r, undefined, kneeSids(P, r).length) : st.todo;
+  return (gap ? box('mid', '↻ Reprise à réévaluer', `${gap} jours sans séance du programme. Refais le point sur tes genoux, les exercices et la dose.`) : '')
+    + (gap && st.state === 'hold' ? '' : box(...PLAN_STATES[st.state], (st.state === 'missing' && left.length ? '' : esc(st.text) + '<br>') + (left.length ? PLAN_LEFT[st.state] + bullets(left.map(planLine)) : '')));
+}
+// Accueil : seulement s'il y a quelque chose à faire ou à savoir
+function viewPlanHome() {
+  const p = planOn(), open = wideBtn('kp-open', 'Ouvrir le programme guidé ›');
+  if (db.rehab?.planError) return `<div class="card">${planBroken()}${open}</div>`;
+  if (!p) return '';
+  const st = planNow();
+  return !p.pause && ((st.state === 'hold' && !st.todo.length) || (st.next && planKept(db.rehab))) ? '' : `<div class="card knee"><div class="disp">Rééducation · étape ${stepId(p.level, p.step)}</div>${planStatus(p)}${open}</div>`;
+}
+// Une hausse de charge est aussi proposée sur un exercice du niveau (texte de capHint)
+const planRise = () => kneeSids(P, db.rehab).some(sid => exsOf(P.sessions.find(s => s.id === sid), {}).some(e => e.plan && /^Hausse possible/.test(hintFor(e, sid, sessionDone(wk(), sid) ? addDays(wk(), 7) : wk()).text)));
+
+function viewPlanLevel() {
+  const r = db.rehab, p = planOn(), levels = LIBRARY.KNEE_PLAN.levels, lv = levels[p.level], id = stepId(p.level, p.step), lost = !kneeSids(baseProgram(), r).length, live = !p.pause && !lost, next = live && planNow().next;
+  const since = d => { const n = dayDiff(d, today()); return n < 1 ? 'depuis aujourd\'hui' : `depuis ${n} jour${n > 1 ? 's' : ''}`; }, more = (title, html) => `<details class="more"><summary>${title} ›</summary>${html}</details>`;
+  let h = `<div class="card knee"><div class="disp">Niveau ${p.level} · ${lv.n}</div><div class="mut">Étape ${id} ${since(p.stepAt)}, niveau ${since(p.at)}. Rien ne change sans toi.</div>${planDoses(p)}${planStatus(p)}`;
+  if (p.pause) h += wideBtn('kp-back', 'Reprendre le programme', undefined, signOf(r) ? '' : 'primary');
+  if (live && p.level && kneeBreak(db.logs, p, Date.now())) h += wideBtn('kp-resume', 'Confirmer la reprise', undefined, 'primary');
+  if (next && planKept(r)) h += '<div class="mut" style="margin-top:8px">Suggestion fermée pour aujourd\'hui.</div>';
+  else if (next) {
+    if (next.level === undefined) h += `<div style="margin-top:10px">Étape ${stepId(p.level, next.step)} : ${stepText(p.level, next.step)}.${p.level < 3 ? ' La charge reste la même.' : ''}</div>`;
+    if (planRise()) h += '<div class="mut">Une hausse de charge est aussi possible. Change une seule chose à la fois.</div>';
+    h += (next.level === undefined ? wideBtn('kp-next', 'Confirmer', next.step, 'primary') : wideBtn('kp-level', `Faire le test du niveau ${next.level}`, next.level, 'primary')) + wideBtn('kp-keep', 'Garder la séance actuelle');
+  }
+  h += `<div class="err" role="alert" id="err-knee">${esc(ui.err.knee || '')}</div>${p.pause ? '' : wideBtn('kp-edit', 'Modifier les réglages')}</div><div class="card knee">`;
+  // Vers le haut : une étape ou un niveau à la fois
+  if (live) h += more('Changer d\'étape ou de niveau', lv.steps.map((s, n) => (n === p.step || n > p.step + 1 ? '' : wideBtn('kp-step', `Étape ${s.id} · ${stepText(p.level, n)}`, n))).join('') + levels.map((l, n) => (n === p.level || n > p.level + 1 ? '' : wideBtn('kp-level', `Niveau ${n} · ${l.n}`, n))).join(''));
+  h += more('Pause ou arrêt', (p.pause ? '' : `<div class="mut">Pendant la pause, tes séances jambes montrent :</div>${wideBtn('kp-pause', 'Le programme d\'origine', 'orig')}${wideBtn('kp-pause', 'Les autres exercices, quadriceps de côté', 'aside')}`) + wideBtn('kp-stop', 'Arrêter le programme guidé', undefined, 'ghost'));
+  h += `<details class="more"${ui.kneeSign === null || ui.kneeSign === undefined ? '' : ' open'}><summary>Quand consulter ›</summary>${planCare()}</details>` + more('Sources et repères', `<div class="mut">Repère du niveau : ${lv.ref}.</div>${planSources()}`);
+  return h + more(`Historique des décisions · ${(r.hist || []).length}`, (r.hist || []).slice().reverse().map(x => `<div style="border-top:1px solid var(--line);padding:8px 0"><b>${esc(frDate(x.at))}</b><div>${esc(x.what)}${x.from || x.to ? ' · ' + esc([x.from, x.to].filter(Boolean).join(' → ')) : ''}${x.manual ? ' · choix manuel' : ''}</div>${x.why ? `<div class="mut">${esc(x.why)}</div>` : ''}</div>`).join('') || '<div class="mut">Aucune décision.</div>') + '</div>';
+}
+
+// Champ du brouillon. Page redessinée seulement quand un choix en change le contenu
+function planInput(i) {
+  const d = ui.kp, { kp: k, v: id, side } = i.dataset, v = i.value === '' ? undefined : +i.value;
+  if (!d) return;
+  ui.err.knee = ''; const box = $('#err-knee'); if (box) box.textContent = '';
+  if (k === 'id') d.ids = i.checked ? [...new Set([...d.ids, id])] : d.ids.filter(x => x !== id);
+  else if (k === 'ex') d.ex = !d.level ? [{ id }] : i.checked ? [...d.ex, { id }] : d.ex.filter(x => x.id !== id);
+  else if (k === 's') d.ex.find(x => x.id === id).s = v;
+  else if (k === 'test') d.test[side] = v;
+  else if (k === 'force') d.test.force[id] = id === 'n' ? i.value : v;
+  else if (k === 'land') d.test.land = i.value === 'oui';
+  else if (k === 'max') d.max = v ?? null;
+  else d[k] = ['ref', 'sides'].includes(k) ? i.value : v;
+  if (k === 'level') d.ex = [];
+  if (['id', 'ex', 'level', 'sides', 'slots', 'jumps'].includes(k)) render();
+}
+// Haut de page. Bouton touché disparu : le focus va au titre
+function planShow() { render(); window.scrollTo(0, 0); if (document.activeElement === document.body) $('#view h1')?.focus({ preventScroll: true }); }
+// Enregistre un suivi modifié. Une séance déjà commencée garde ses réglages
+function planSet(rehab) {
+  db.rehab = rehab; ui.kn = ui.kp = ui.kneeSign = null; ui.err.knee = '';
+  save(); applyProgram(); planShow();
+}
+function planClick(a, t) {
+  const v = t.dataset.v, d = ui.kp, r = db.rehab, p = planOn(), go = () => { ui.err.knee = ''; planShow(); }, fail = msg => { ui.err.knee = msg; planShow(); $('#err-knee')?.scrollIntoView({ block: 'center' }); };
+  if (a === 'kp-mode') { Object.assign(ui, { kneeMode: v, kn: null, kp: null, kneeSign: null }); return go(); }
+  if (a === 'kp-open') { Object.assign(ui, { tab: 'prof', profSec: 'knees', kneeMode: 'plan', kn: null, kp: null, kneeSign: null }); return go(); }
+  if (a === 'kp-start' || a === 'kp-edit') { ui.kp = planDraft(); return go(); }
+  if (a === 'kp-level') { ui.kp = planDraft(+v); return go(); }
+  if (a === 'kp-cancel') { ui.kp = null; return go(); }
+  if (a === 'kp-fix') { d.view = false; return go(); }
+  if (a === 'kp-all') { d.ids = planQuads().map(e => e.id); return render(); }
+  if (a === 'kp-view') { const bad = planMiss(d); if (bad) return planErr(bad); d.view = true; return go(); }
+  if (a === 'kp-ok') {
+    const lack = planLack(d), down = d.to && d.level < p.level;
+    if (!!lack.length !== (v === 'manual')) return fail('Le bilan a changé. Relis l\'aperçu avant de confirmer.');
+    if (lack.length && !confirm(`Critères manquants :\n${lack.map(x => '• ' + planLine(x)).join('\n')}\n\nChanger quand même ? Ce sera noté comme un choix manuel.`)) return;
+    const next = planNext(d, planWhy(d, lack), lack.length > 0 || down);
+    if (!next) return fail('Réglages refusés. Reviens aux réglages et vérifie-les.');
+    ui.kneeMode = null; return planSet(next);
+  }
+  if (a === 'kp-next' || a === 'kp-step') {
+    // Bilan relu maintenant : une note corrigée depuis l'affichage compte
+    const n = +v, st = planNow(), ready = st.next?.step === n, lack = n > p.step && !ready ? [...new Set([...(st.state === 'review' ? ['charge à revoir'] : []), ...st.todo])] : [];
+    if (a === 'kp-next' && !ready) return fail('Le bilan a changé. Aucune étape n\'a été modifiée.');
+    if (a === 'kp-step' && !confirm(`Passer à l'étape ${stepId(p.level, n)} : ${stepText(p.level, n)} ?${p.level === 2 && n === 3 ? '\nÉtape facultative. ' + PRO : ''}${lack.length ? '\n\nCritères manquants :\n' + lack.map(x => '• ' + planLine(x)).join('\n') + '\n\nCe sera noté comme un choix manuel.' : ''}`)) return;
+    return planSet(planMove(r, { step: n }, { today: today(), why: ready ? 'Séance tolérée, objectif atteint.' : lack.length ? `Critères manquants : ${lack.join(', ')}.` : 'Retour choisi.', manual: !ready, lib: LIBRARY }));
+  }
+  if (a === 'kp-keep') return planSet(planHist(r, { what: 'maintien', from: stepId(p.level, p.step) }));
+  if (a === 'kp-resume') return planSet(planResume(r, today()));
+  if (a === 'kp-pause') return confirm(`Mettre le programme en pause ? ${v === 'orig' ? 'Tes séances reprennent les exercices d\'origine : ajuste les charges.' : 'Les exercices remplacés restent de côté.'}`) && planSet(planHist({ ...r, plan: { ...p, pause: v } }, { what: 'pause', to: v === 'orig' ? 'programme d\'origine' : 'quadriceps de côté' }));
+  if (a === 'kp-sign') {
+    const [why, to] = KNEE_CARE[+v]; ui.kneeSign = +v; render(); $('#kneeSign')?.focus();
+    return p && confirm(`${to}\n\nMettre le programme guidé en pause ? Les exercices du niveau seront suspendus. Tes notes restent accessibles.`) && planSet(planHist({ ...r, plan: { ...p, pause: 'aside' } }, { what: SIGNS, to, why }));
+  }
+  if (a === 'kp-back') {
+    if (!confirm(signOf(r) ? `${signOf(r).to}\n\nAs-tu pris l'avis d'un professionnel de santé ? Reprendre remet les exercices du niveau dans tes séances.` : 'Reprendre le programme guidé ? Les exercices du niveau reviennent dans tes séances.')) return;
+    const { pause, ...plan } = p; return planSet(planHist({ ...r, plan }, { what: 'fin de pause' }));
+  }
+  if (a === 'kp-forget') { const { planError, ...rest } = r; ui.kneeMode = null; return planSet(rest); }
+  if (a === 'kp-stop') {
+    // Retour décrit avec le suivi sans plan, puis remis en place si l'utilisateur refuse
+    const { plan, ...free } = r; let after;
+    db.rehab = free; try { after = kneeAfter(s => exsOf(s, {}, baseProgram()).filter(e => e.rehab)); } finally { db.rehab = r; }
+    if (!confirm(`Arrêter le programme guidé ? Ton programme reprend tel quel, avec le suivi libre. Séances, notes et décisions sont conservées.\n\nEnsuite :\n${after}`)) return;
+    ui.kneeMode = null; planSet(planHist(free, { what: 'arrêt', from: stepId(p.level, p.step) }));
+  }
 }
 
 // ---------- Minuteur de repos ----------
@@ -2935,7 +3246,7 @@ function viewGen() {
   const g = ui.gen;
   if (g.res) return viewGenPreview(g.res);
   const all = Object.keys(EQUIPMENT), chk = (k, v, label, on) => `<label class="chk"><span>${esc(label)}</span><input type="checkbox" data-g="${k}" value="${v}" ${on ? 'checked' : ''}></label>`;
-  let h = `<div class="gen"><h1 tabindex="-1">${db.profile ? 'Créer un programme' : 'Adapter le programme'}</h1><div class="mut">Upper/Lower : 4 séances par semaine, 24 semaines, prise de muscle, en salle.</div>`;
+  let h = `<div class="gen"><h1 tabindex="-1">${g.keep ? 'Mes réponses' : db.profile ? 'Créer un programme' : 'Adapter le programme'}</h1><div class="mut">${g.keep ? 'Elles servent à classer les exercices. Ton programme ne change pas.' : 'Upper/Lower : 4 séances par semaine, 24 semaines, prise de muscle, en salle.'}</div>`;
   h += `<h2>Mon corps</h2><div class="card"><div class="mut" style="margin-bottom:8px">Réponds à ce que tu sais. « Je ne sais pas » ne change rien au programme.</div>`;
   MORPHO.cards.forEach((c, ci) => { h += `<details><summary><span>${esc(c.name)}</span><span class="mut" data-gm="${ci}">${answered(c, g.morpho)}</span></summary>${c.q.map(q => viewQuestion(q, g.morpho[q.id])).join('')}${c.q.some(q => q.id === 'trapezes') ? viewPrio(g.morpho) : ''}${ci === MORPHO.cards.length - 1 ? '<div class="mut" style="padding:8px 0">Données de santé : elles restent sur ce téléphone et dans tes sauvegardes.</div>' : ''}</details>`; });
   const miss = all.length - g.equipment.length;
@@ -2946,8 +3257,8 @@ function viewGen() {
     if (list.length) h += `<details><summary><span>${esc(MUSCLES[m])}</span><span class="mut" data-gn="${m}">${n ? n + ' refusé' + (n > 1 ? 's' : '') : ''}</span></summary>${list.map(e => chk('ref', e.id, e.n, g.refused.includes(e.id))).join('')}</details>`;
   }
   h += `</div>`;
-  if (db.profile) h += `<label class="mut" style="display:block">Date de début<input type="date" data-gs value="${esc(g.start)}" style="min-height:44px"></label>`;
-  return h + `<div class="err" role="alert" id="err-gen">${esc(ui.err.gen || '')}</div><button class="primary" style="width:100%;margin-top:10px" data-a="gen-preview">Voir le programme</button><button class="ghost" style="width:100%;margin-top:8px" data-a="gen-close">Annuler</button></div>`;
+  if (db.profile && !g.keep) h += `<label class="mut" style="display:block">Date de début<input type="date" data-gs value="${esc(g.start)}" style="min-height:44px"></label>`;
+  return h + `<div class="err" role="alert" id="err-gen">${esc(ui.err.gen || '')}</div><button class="primary" style="width:100%;margin-top:10px" data-a="${g.keep ? 'gen-keep">Enregistrer mes réponses' : 'gen-preview">Voir le programme'}</button><button class="ghost" style="width:100%;margin-top:8px" data-a="gen-close">Annuler</button></div>`;
 }
 
 // Une question : boutons à choix unique avec « Je ne sais pas », ou cases pour les antécédents
@@ -3088,7 +3399,7 @@ const appVersion = new URL(document.currentScript.src).searchParams.get("v");
 function viewProf() {
   const nLogs = Object.values(db.logs).filter(l => l.done).length;
   const pr = db.profile, zones = pr.trackedZones || [], sec = PROF_SECS[ui.profSec];
-  if (!sec) return `<div class="row"><h1>Profil</h1><span class="pill">Version ${esc(appVersion)}</span></div><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div><div class="ptiles">${profTile('me', 'prof-sec', [pr.prenom, pr.taille + ' cm', pr.sexe === 'f' ? 'Femme' : 'Homme'].map(esc).join(' · '))}${profTile('zones', 'prof-sec', zones.length ? zones.map(z => esc(z.label)).join(', ') : 'Aucune zone')}${profTile('knees', 'prof-sec', db.rehab?.on ? `Phase ${db.rehab.phase + 1} · ${db.rehab.ids.length} exercice${db.rehab.ids.length > 1 ? 's' : ''}` : 'Facultatif, désactivé')}${profTile('prog', 'prof-sec', esc(P.name))}${profTile('cal', 'prof-sec', shiftCount() ? `Décalé de ${shiftCount()} sem.` : 'Décalage des semaines')}${profTile('nutri', 'prof-sec', 'Objectifs nutritionnels')}${profTile('save', 'prof-sec', 'Exporter et importer les données')}${profTile('reset', 'reset', 'Effacer toutes les données')}${profTile('trial', 'trial-start', 'Programme par défaut, rien n\'est enregistré')}</div>`;
+  if (!sec) return `<div class="row"><h1>Profil</h1><span class="pill">Version ${esc(appVersion)}</span></div><div class="mut" style="margin-bottom:14px">${nLogs} séance${nLogs > 1 ? 's' : ''} terminée${nLogs > 1 ? 's' : ''} · début le ${esc(frDate(P.start))}</div><div class="ptiles">${profTile('me', 'prof-sec', [pr.prenom, pr.taille + ' cm', pr.sexe === 'f' ? 'Femme' : 'Homme'].map(esc).join(' · '))}${profTile('zones', 'prof-sec', zones.length ? zones.map(z => esc(z.label)).join(', ') : 'Aucune zone')}${profTile('knees', 'prof-sec', planOn() ? `Programme guidé · étape ${stepId(planOn().level, planOn().step)}` : db.rehab?.on ? `Phase ${db.rehab.phase + 1} · ${db.rehab.ids.length} exercice${db.rehab.ids.length > 1 ? 's' : ''}` : 'Facultatif, désactivé')}${profTile('prog', 'prof-sec', esc(P.name))}${profTile('cal', 'prof-sec', shiftCount() ? `Décalé de ${shiftCount()} sem.` : 'Décalage des semaines')}${profTile('nutri', 'prof-sec', 'Objectifs nutritionnels')}${profTile('save', 'prof-sec', 'Exporter et importer les données')}${profTile('reset', 'reset', 'Effacer toutes les données')}${profTile('trial', 'trial-start', 'Programme par défaut, rien n\'est enregistré')}</div>`;
   const body = {
     me: () => `<div class="card">${profileFields(ui.profDraft || pr, 'p')}${ui.err.prof ? `<div class="err">${esc(ui.err.prof)}</div>` : ''}<button class="primary" style="width:100%;margin-top:10px" data-a="prof-save">Enregistrer le profil</button></div>`,
     zones: viewZones, knees: viewKnees, prog: viewProgramCard,
@@ -3205,7 +3516,7 @@ function keepFocus() {
     document.querySelectorAll('#view>:not(.bottom,.gen),#view>.gen>:not(.bottom)').forEach(e => e.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' }));
   lastScreen = screen;
   if (!lastFocus || document.activeElement !== document.body) return;
-  let el = moved ? null : [...document.querySelectorAll('#view [data-a],#view [data-g]')].find(e => focusId(e) === lastFocus);
+  let el = moved ? null : [...document.querySelectorAll('#view [data-a],#view [data-g],#view [data-kp]')].find(e => focusId(e) === lastFocus);
   if (moved && (el = $(ui.tab === 'work' && ui.focus ? '#view .card .disp' : '#view h1'))) el.tabIndex = -1;
   if (el) el.focus({ preventScroll: true });
 }
@@ -3225,6 +3536,7 @@ function levels() {
     add(ui.tab === 'stats' && ui.report, 'report-close');
     add(ui.tab === 'stats' && !ui.report && ui.calMove, 'cal-cancel');
     add(ui.tab === 'prof' && ui.profSec, 'prof-back');
+    add(ui.tab === 'prof' && ui.profSec === 'knees' && ui.kp, 'kp-cancel', ...(ui.kp?.view ? ['kp-fix'] : []));
     if (ui.tab === 'nutri') {
       add(n.mealView, 'nutri-back'); add(n.adding, 'add-back'); add(n.edit, 'edit-cancel'); add(n.lib, 'lib-close'); add(n.lib && n.paste, 'paste-cancel');
       add(n.recipe, 'recipe-cancel'); add(n.recipe && n.recipePick, 'ing-back');
@@ -3337,7 +3649,8 @@ document.addEventListener('click', ev => {
     return;
   }
   if (a.startsWith('knee-')) return kneeClick(a, t);
-  if (a === 'prof-sec') { ui.kn = null; delete ui.err.knee; ui.profSec = t.dataset.v; window.scrollTo(0, 0); render(); return $('#view h1').focus(); }
+  if (a.startsWith('kp-')) return planClick(a, t);
+  if (a === 'prof-sec') { ui.kn = ui.kp = ui.kneeMode = ui.kneeSign = null; delete ui.err.knee; ui.profSec = t.dataset.v; window.scrollTo(0, 0); render(); return $('#view h1').focus(); }
   if (a === 'prof-back') { ui.profSec = null; ui.profDraft = null; ui.nutri.calc = null; delete ui.err.prof; delete ui.err.calc; delete ui.err.goals; window.scrollTo(0, 0); return render(); }
   if (a === 'oiseau') { const d = db.daily[today()] || (db.daily[today()] = {}); d.oiseau = !d.oiseau; save(); render(); }
   else if (a === 'open-session' || a === 'pick') { ui.sid = t.dataset.sid; ui.open = null; ui.focus = false; ui.tab = 'work'; window.scrollTo(0, 0); render(); }
@@ -3749,7 +4062,8 @@ document.addEventListener('click', ev => {
   }
   // Base homme ou femme : le sexe d'abord (premier lancement)
   else if (a === 'gen-open' && !db.profile && !ui.setup.sexe) { ui.err.setup = 'Choisis Homme ou Femme avant d\'adapter le programme : la base n\'est pas la même.'; render(); }
-  else if (a === 'gen-open') { delete ui.err.setup; openGen(!!t.dataset.cycle); delete ui.err.gen; showGen(); }
+  else if (a === 'gen-open') { delete ui.err.setup; openGen(!!t.dataset.cycle); ui.gen.keep = !!t.dataset.keep; delete ui.err.gen; showGen(); }
+  else if (a === 'gen-keep') { const { equipment, refused, morpho } = ui.gen; Object.assign(db.profile, { equipment, refused, morpho }); ui.gen = null; save(); render(); window.scrollTo(0, 0); }
   else if (a === 'gen-close') { ui.gen = null; render(); window.scrollTo(0, 0); }
   else if (a === 'gen-edit') { ui.gen.res = null; showGen(); }
   else if (a === 'gen-preview') {
@@ -3806,6 +4120,7 @@ document.addEventListener('input', ev => {
     save();
   } else if (i.dataset.knee && i.tagName === 'TEXTAREA') kneeSet(i);
   else if (['ref', 'name', 's', 'a', 'b', 'sec'].includes(i.dataset.kn)) kneeInput(i);
+  else if (['ref', 's', 'force', 'tol'].includes(i.dataset.kp)) planInput(i);
   else if ('lq' in i.dataset) { ui.nutri.lq = i.value; $('#lres').innerHTML = libList(); }
   else if ('rn' in i.dataset || 'rw' in i.dataset || 'rp' in i.dataset) {
     const r = ui.nutri.recipe, v = i.value.trim();
@@ -3838,6 +4153,8 @@ document.addEventListener('change', ev => {
   if (ui.pe && i.dataset.pe) return peInput(i);
   if (i.dataset.knee && i.tagName === 'SELECT') return kneeSet(i);
   if (i.dataset.kn) return kneeInput(i);
+  // Champs tapés : déjà lus par « input »
+  if (i.dataset.kp) return ['ref', 's', 'force', 'tol'].includes(i.dataset.kp) || planInput(i);
   if (i.dataset.kf) { ui[i.dataset.kf] = i.value; return render(); }
   if ('gs' in i.dataset) ui.gen.start = i.value;
   if (i.dataset.g) {
