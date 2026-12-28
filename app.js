@@ -898,10 +898,10 @@ function doSwap(always) {
     // Programme invalide : il serait illisible au prochain lancement, rien n'est enregistré
     if (validateProgram(p).length) return alert('Remplacement impossible : le programme obtenu ne serait pas valide.');
     db.oldEx = { ...db.oldEx, ...oldExFrom(db.logs, P, p) };
-    const same = !planStale();
+    const same = !planStale() && db.rehab?.ids.includes(origId);
     db.program = p;
     kneeSwap(db.rehab, log, s.id, origId, c.id, p.sessions.some(x => x.ex.some(y => y.id === origId)));
-    if (same && planOn()) planOn().quads = quadParts(p, db.rehab.ids); // le suivi a déjà changé d'exercice : rien à revoir
+    if (same && planOn()) planOn().quads = quadParts(p, db.rehab.ids); // exercice suivi : le suivi a déjà changé d'exercice, rien à revoir
     setSwap(log, origId, null);
   } else {
     setSwap(log, origId, c.id);
@@ -1484,7 +1484,8 @@ function planDiff(a, b) {
 const planHist = (r, h) => ({ ...r, hist: cleanHist([...(r.hist || []), { at: today(), ...h }]) });
 // « Garder la séance actuelle » : suggestion fermée pour la journée
 const planKept = r => (r.hist || []).some(x => x.at === today() && x.what === 'maintien' && x.from === stepId(r.plan.level, r.plan.step));
-const signOf = r => (r.plan?.pause && r.hist?.at(-1)?.what === SIGNS ? r.hist.at(-1) : null);
+// Pause pour signe d'alerte : dernière pause ou reprise de l'historique, même si d'autres décisions suivent
+const signOf = r => { const h = r.plan?.pause && r.hist?.findLast(x => ['pause', 'fin de pause', SIGNS].includes(x.what)); return h?.what === SIGNS ? h : null; };
 // Exercices de quadriceps du programme enregistré, à remplacer. Aucun reconnu : liste du suivi libre
 const planQuads = () => { const ids = quadsOf(baseProgram()).map(e => e.id); return ids.length ? progExs().filter(e => ids.includes(e.id)) : kneeList(); };
 

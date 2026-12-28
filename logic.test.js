@@ -3391,6 +3391,11 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     // Pause et reprise le jour même de la séance : elle ne compte plus comme nouvelle séance
     first({}, null); tap('kp-sign', 2); tap('kp-back'); nextDay('2027-01-06', [1, 1]); at('2027-01-13T10:00:00'); same([planNow().state, planNow().next, !!hint('mardi', 'gobletsquat').rise], ['missing', null, false]);
     session('2027-01-13', 'vendredi', { kg: { gobletsquat: 18, legext: 25 } }); nextDay('2027-01-14', [1, 1]); same(planNow().next, { step: 1 }, 'séance faite après la reprise');`;
+  // Pause pour signe d'alerte, programme changé, réglages confirmés : la consigne et la question restent jusqu'à la reprise
+  CASES['1 signe d\'alerte et réglages confirmés'] = `first(); tap('kp-sign', 0); assert.match(card(), /le 15 ou le 112/); const p = JSON.parse(JSON.stringify(db.program)), m = p.sessions.find(s => s.id === 'mardi'); m.ex = m.ex.filter(e => e.id !== 'hack'); installEdit(db, p, wk()); applyProgram(); edit(() => put('slots', 2)); same([last().what, plan().pause], ['réglages', 'aside']);
+    assert.match(card(), /le 15 ou le 112/); assert.match(home(), /le 15 ou le 112/); asked = []; tap('kp-back'); assert.match(asked[0], /As-tu pris l'avis d'un professionnel de santé/); assert.doesNotMatch(card(), /le 15 ou le 112.*En pause|En pause/);
+    // Pause simple après la reprise : l'ancien signe ne revient pas
+    tap('kp-pause', 'orig'); asked = []; tap('kp-back'); assert.doesNotMatch(asked[0], /As-tu pris l'avis/);`;
   CASES['1 niveau 0'] = `start(); at('2027-01-04T18:00:00'); guided(0, [['spanish_hold', 3, 45, 1]]); for (let d = 4; d < 12; d++) db.daily['2027-01-' + String(d).padStart(2, '0')] = { iso: { max: 4, pre: { ref: 'Marche', l: 1, r: 1 }, peak: { l: 1, r: 1 }, takes: [{ at: Date.parse('2027-01-' + String(d).padStart(2, '0') + 'T08:00:00'), id: 'spanish_hold', s: 3, sec: 45 }], post: { ref: 'Marche', l: 1, r: 1, at: 9 } } };
     at('2027-01-12T08:00:00'); same(planNow().next, { level: 1 }); tap('kp-pause', 'orig'); session('2027-01-12', 'mardi', { peak: [9, 9] }); nextDay('2027-01-13', [8, 8]); tap('kp-back'); same([planNow().state, planNow().next], ['review', null]); assert.match(planNow().text, /9\\/10/); tap('kp-level', 1); assert.ok(planLack(ui.kp).includes('charge à revoir'));`;
 
@@ -3448,6 +3453,10 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     db = back(d => { d.rehab.plan.quads = 5; }); applyProgram(); assert.ok(stale(), 'empreinte illisible');
     // « Remplacer → Toujours » : le suivi passe au nouvel exercice
     start(); at('2027-01-04T18:00:00'); guided(1, G, 2); tap('kp-pause', 'orig'); Object.assign(ui, { tab: 'work', sid: 'mardi', open: 'hack', swap: 'hack', swapPick: 'fentes', focus: true }); doSwap(true); ui.focus = false; assert.ok(db.rehab.ids.includes('fentes')); assert.ok(!stale());`;
+
+  // « Remplacer → Toujours » : un quadriceps qui prend la place d'un exercice non suivi reste à confirmer
+  CASES['5 quadriceps non suivi ajouté par « Remplacer »'] = `first(); at('2027-01-12T10:00:00'); assert.strictEqual(planNow().next.step, 1); Object.assign(ui, { tab: 'work', sid: 'vendredi', open: 'hipthrust', swap: 'hipthrust', swapPick: 'fentesbulgares', focus: true }); doSwap(true); ui.focus = false;
+    assert.ok(db.program.sessions.find(s => s.id === 'vendredi').ex.some(e => e.id === 'fentesbulgares')); assert.match(card(), /Réglages à revoir/); assert.ok(off('vendredi').includes('fentesbulgares')); assert.strictEqual(planNow().next, null);`;
 
   // 6. Hausse par les réglages : mêmes critères qu'une montée
   CASES['6 hausse sans critères'] = `first({ peak: { legext: [9, 9] } }, [6, 6]); asked = []; const lack = edit(() => { type('s', 5, 'gobletsquat'); type('s', 5, 'legext'); put('slots', 3); put('max', 9); }); assert.ok(lack.includes('charge à revoir') && lack.some(t => /une seule hausse à la fois/.test(t) && /séries/.test(t) && /séances/.test(t) && /seuil/.test(t)), lack.join());
