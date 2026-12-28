@@ -2400,6 +2400,14 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     // Tolérée à cette étape : fin du plafond. Terminée plus lourd mais douloureuse aussi : il reste
     db.logs = {}; active(); one(3, 22, 1, 0)(); sore(2, 18, { why: 'pain' }); one(1, 18, 1, 0)(); same([H('hack').kg, H('hack').knee.state], [18, 'ok']); assert.match(H('hack').text, /^Hausse possible : 23 kg.*même charge \\(18 kg\\)/);
     one(1, 20, 1, 0)(); assert.strictEqual(H('hack').kg, 20, 'plafond levé'); db.logs[addDays(wk(), -7) + '|' + sid].knees.ex.hack.l = 9; assert.strictEqual(H('hack').kg, 18, 'pas encore tolérée');
+    // Terminée sans noter chaque genou suivi : note vide = inconnue, le plafond reste. Séance notée et tolérée ensuite : il tombe
+    db.logs = {}; active(); one(4, 22, 1, 0)(); sore(3, 18, { why: 'pain' }); one(2, 22, 1, 0)(); const mute = db.logs[addDays(wk(), -14) + '|' + sid].knees;
+    for (const [ex, kg] of [[{}, 18], [{ hack: { l: 1 } }, 18], [{ hack: { l: 1, r: 1 } }, 22]]) { mute.ex = ex; assert.strictEqual(H('hack').kg, kg, JSON.stringify(ex)); }
+    mute.ex = { hack: { l: 1 } }; plan.sides = 'l'; assert.strictEqual(H('hack').kg, 22, 'genou non suivi'); plan.sides = 'b';
+    mute.ex = {}; one(1, 22, 1, 0)(); assert.strictEqual(H('hack').kg, 22, 'séance suivante notée');
+    // Même sans aucune séance notée à cette étape : douleur d'une autre étape comprise
+    db.logs = {}; active(); one(3, 18, 1, 1, 'pain')(); one(2, 22, 1, 0)(); assert.strictEqual(H('hack').kg, 22); db.logs[addDays(wk(), -14) + '|' + sid].knees.ex = {}; assert.strictEqual(H('hack').kg, 18);
+    db.logs = {}; sore(6, 18, { why: 'pain', log: { done: true } }); one(1, 22, 1, 0)(); db.logs[addDays(wk(), -7) + '|' + sid].knees.ex = {}; assert.strictEqual(H('hack').kg, 22, 'douleur avant une interruption');
     // Semaine allégée en cours, reprise progressive, zone en protection : même plafond
     db.logs = {}; active(); one(2, 22, 1, 0)(); sore(1, 18, { why: 'pain' }); db.fatigue[addDays(wk(), -7)] = { count: 3 }; assert.strictEqual(H('hack').kg, 18, 'semaine allégée'); assert.doesNotMatch(H('hack').text, /22/); db.fatigue = {};
     const mesos = P.mesos, m0 = mesoOf(week()); P.mesos = [{ ...m0, to: week() - 1 }, { ...m0, from: week(), adapt: { kind: 'ease' } }]; assert.strictEqual(H('hack').kg, 18, 'reprise progressive'); assert.doesNotMatch(H('hack').text, /22/); assert.match(H('hack').text, /18 kg/); P.mesos = mesos;

@@ -1283,10 +1283,11 @@ function planPast(past, logs, e, sid, rehab, curKey, now) {
   });
   if (aside) return [];
   // Exercice douloureux (arrêt ou pic) à n'importe quelle étape, séance terminée ou non : jamais plus lourd que cette charge (stopped),
-  // jusqu'à une séance terminée sans ce signal à l'étape de référence. Séries inégales : la charge de la série arrêtée
-  const kg = a => a.map(s => s.kg || 0), hurts = l => planIn(l, e) && kneePain(l, e.id, kneeSidesOf(rehab?.plan), rehab).why.length;
-  const kept = withoutStops(list), from = kept.findLast(t => !hurts(logs[t.k])) || list[0], all = kneeBefore(logs, sid, curKey, now, true);
-  const cap = Math.min(...all.slice(all.indexOf(logs[from.k])).filter(hurts).flatMap(l => {
+  // jusqu'à une séance terminée à l'étape de référence, notée de chaque côté suivi et sans ce signal. Séries inégales : la charge de la série arrêtée
+  const kg = a => a.map(s => s.kg || 0), read = l => kneePain(l, e.id, kneeSidesOf(rehab?.plan), rehab), hurts = l => planIn(l, e) && read(l).why.length;
+  const kept = withoutStops(list), from = kept.findLast(t => { const { why, miss } = read(logs[t.k]); return !why.length && !miss.length; });
+  const all = kneeBefore(logs, sid, curKey, now, true).filter(l => !(calendarDate(l) < since));
+  const cap = Math.min(...all.slice(from ? all.indexOf(logs[from.k]) : 0).filter(hurts).flatMap(l => {
     const sets = doneSets(l.ex[e.id]), pain = sets.filter(s => s.stop && s.why === 'pain');
     return pain.length ? kg(pain) : sets.length ? Math.max(...kg(sets)) : [];
   }));
