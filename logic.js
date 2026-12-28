@@ -1380,6 +1380,34 @@ function swapEx(orig, c, tags = []) {
   return x;
 }
 
+// ---------- Rééducation du genou : exercices par niveau (KNEE_PLAN de catalogue.js, hors CATALOGUE) ----------
+const planDef = (id, lib) => lib.CATALOGUE.find(e => e.id === id) || lib.KNEE_PLAN.ex.find(e => e.id === id);
+
+// Format d'un programme, sans consigne de morphologie : elle n'impose ni hauteur de cale ni profondeur
+function planEx(id, lib, { level, step, s }) {
+  const c = planDef(id, lib);
+  if (!c) return null;
+  const lv = lib.KNEE_PLAN.levels[level], st = lv.steps[step] || {}, r = st.r || c.r;
+  const x = toProgramEx(c, s, [{ poly: r, iso: r }]);
+  delete x.ranges;
+  return { ...x, r: [...r], note: [x.note, st.tip].filter(Boolean).join(' · '), ...(st.tempo && { tempo: st.tempo }), ...(isHold(id) && { unit: 's' }), ...(c.jump && { jump: true }),
+    plan: true, rehab: { s, r: [...r], ...(lv.rir !== undefined && { rir: lv.rir }) } };
+}
+
+// Exercices d'un niveau dans l'ordre de présentation. seen = { id : 'ok' ou 'bad' }, tolérance constatée
+function planChoices(level, lib, { tags = [], equipment, refused = [], seen = {} }) {
+  const K = lib.KNEE_PLAN, order = ['seen', 'best', 'ok', 'out', 'hidden'];
+  return K.levels[level].ids.map(id => {
+    const c = planDef(id, lib), off = editorStatus(c, { equipment, refused }, []), bad = c.incompatibleWith.filter(t => tags.includes(t));
+    const fav = tags.filter(t => K.favor[t]?.includes(id)), names = l => l.map(t => lib.MORPHO.labels[t]).join(', ');
+    const [group, why] = off ? ['hidden', off === 'Exercice exclu' ? 'Exercice refusé' : off]
+      : bad.length ? ['out', names(bad)] : seen[id] === 'bad' ? ['out', 'Mal toléré à la dernière séance']
+      : seen[id] === 'ok' ? ['seen', 'Bien toléré jusqu\'ici'] : fav.length ? ['best', names(fav)] : ['ok', ''];
+    const pro = level === 2 && id === 'legext' && 'Si retenue avec ton professionnel de santé';
+    return { id, n: c.n, group, why: [why, pro].filter(Boolean).join(' · '), fav: group === 'best' ? fav.length : 0 };
+  }).sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group) || b.fav - a.fav).map(({ fav, ...x }) => x);
+}
+
 // Exercices d'une séance avec les remplacements du jour : log.swap = { id d'origine : id de la variante }. orig = id d'origine
 function sessionEx(s, log, lib, tags = []) {
   const sw = (log && log.swap) || {};
@@ -2271,4 +2299,4 @@ function migrate(d, defaultProgram, today) {
   return { v: 2, ...(rehab && { rehab }), ...(earlyEdit && {earlyEdit}), ...(isDate(d.earlyStart) && d.earlyStart<=today && {earlyStart:d.earlyStart}), logs, daily: isObj(d.daily) ? d.daily : {}, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { cleanRehab, cleanKnees, adjFor, kneeStart, kneePending, kneeZones, kneeVerdict, capHint, rehabEx, isHold, hasAdj, kneePast, adjOk, kneeSwap, kneeRows, kneeGap, cutOffer, volumeOffer, addedSetTarget, cleanVolume, practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, calendarInitials, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { cleanRehab, cleanKnees, adjFor, kneeStart, kneePending, kneeZones, kneeVerdict, capHint, rehabEx, isHold, hasAdj, kneePast, adjOk, kneeSwap, kneeRows, kneeGap, cutOffer, volumeOffer, addedSetTarget, cleanVolume, practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, calendarInitials, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, planEx, planChoices, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, isRir, navyBodyFat, getProgram: () => P };

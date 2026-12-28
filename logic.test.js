@@ -2293,6 +2293,41 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
   `, ctx);
 }
 
+// Rééducation genou : liste à part du catalogue, choix des exercices et format programme
+{
+const KP = LIB.KNEE_PLAN, best = (lv, o) => L.planChoices(lv, LIB, { tags: [], refused: [], seen: {}, ...o }).filter(c => c.group === 'best').map(c => c.id);
+assert.deepStrictEqual(best(1), [], 'sans réponse : liste neutre');
+assert.deepStrictEqual(best(1, { tags: ['femurs_longs'] }), ['gobletcale', 'legext', 'presse', 'hack']);
+assert.deepStrictEqual(best(2, { tags: ['ant_lombaire'] }), ['hack', 'presse', 'legext']);
+assert.strictEqual(L.planChoices(2, LIB, { tags: ['femurs_longs'], refused: [], seen: {} }).find(c => c.id === 'squat').group, 'out');
+assert.strictEqual(L.planChoices(1, LIB, { tags: [], refused: ['hack'], seen: {} }).find(c => c.id === 'hack').group, 'hidden');
+assert.strictEqual(L.planChoices(1, LIB, { tags: [], refused: [], seen: { fentes: 'ok' } })[0].id, 'fentes', 'tolérance connue en premier');
+const g = L.planEx('gobletsquat', LIB, { level: 1, step: 1, s: 2 });
+assert.deepStrictEqual([g.s, g.r, g.tempo, g.rehab], [2, [10, 12], '2/1/2/0', { s: 2, r: [10, 12] }]);
+assert.strictEqual(L.planEx('squat', LIB, { level: 2, step: 0, s: 3 }).rehab.rir, 2);
+for (const lv of KP.levels) for (const id of lv.ids) assert.ok(L.planEx(id, LIB, { level: KP.levels.indexOf(lv), step: 0, s: 2 }).n, id);
+
+assert.ok(Object.keys(KP.ex).length && KP.ex.every(e => !cat[e.id]), 'rien de nouveau dans CATALOGUE');
+assert.strictEqual(L.planEx('inconnu', LIB, { level: 0, step: 0, s: 2 }), null);
+const h = L.planEx('chaise_hold', LIB, { level: 0, step: 0, s: 3 });
+assert.deepStrictEqual([h.unit, h.r, h.iso, h.plan, 'rir' in h.rehab], ['s', [10, 60], true, true, false]);
+const d = L.planEx('squat', LIB, { level: 2, step: 3, s: 3 });
+assert.strictEqual(d.note, cat.squat.cue + ' · Rebond contrôlé en bas', 'consigne simple, sans morphologie');
+assert.deepStrictEqual([d.tempo, d.big, d.ranges], ['2/0/X/0', true, undefined]);
+const j = L.planEx('snapdown', LIB, { level: 3, step: 0, s: 3 });
+assert.deepStrictEqual([j.jump, j.noFail, j.tempo, j.muscles.fessiers], [true, true, undefined, 0.5]);
+const all = (lv, o) => L.planChoices(lv, LIB, { tags: [], refused: [], seen: {}, ...o }), one = (lv, id, o) => all(lv, o).find(c => c.id === id);
+assert.deepStrictEqual(one(1, 'gobletsquat', { equipment: [] }), { id: 'gobletsquat', n: 'Goblet squat', group: 'hidden', why: 'Matériel absent' });
+assert.strictEqual(one(1, 'hack', { refused: ['hack'] }).why, 'Exercice refusé');
+assert.deepStrictEqual([one(1, 'fentes', { seen: { fentes: 'bad' } }).group, one(1, 'fentes', { seen: { fentes: 'bad' } }).why], ['out', 'Mal toléré à la dernière séance']);
+assert.strictEqual(one(2, 'squat', { tags: ['femurs_longs'] }).why, LIB.MORPHO.labels.femurs_longs);
+assert.strictEqual(one(1, 'presse', { seen: { presse: 'ok' } }).why, 'Bien toléré jusqu\'ici');
+assert.strictEqual(one(2, 'legext').why, 'Si retenue avec ton professionnel de santé');
+assert.deepStrictEqual(best(1, { tags: ['ant_lombaire', 'femurs_longs'] }), ['legext', 'presse', 'hack', 'gobletcale'], 'favorisés par deux réponses d\'abord');
+assert.deepStrictEqual(all(1, { refused: ['hack'], seen: { solext: 'ok', fentes: 'bad' }, tags: ['ant_lombaire'] }).map(c => c.group), ['seen', 'best', 'best', 'ok', 'ok', 'ok', 'out', 'hidden']);
+assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags: ['femurs_longs'] })), []);
+}
+
 (async () => {
   const fake = [sha('elodie')];
   assert.strictEqual(await L.nameOk('Élodie', fake), true);
