@@ -2320,7 +2320,7 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     assert.strictEqual(plannedWeekly(week(), 0, s => exsOf(s, {})).quadriceps, 2 * 4, 'volume prévu : exercices du niveau, dans les deux séances');
     // Échauffement du niveau : jamais écrit dans le programme
     logFor(wk(), sid).warmPlan = { legext: [{ reps: '10', pct: 0.5, rest: 60 }] }; ui.open = 'legext';
-    assert.doesNotMatch(viewFocus(), /Enregistrer dans mon programme/); saveWarmProgram('legext'); delete db.logs[k0];
+    assert.doesNotMatch(viewFocus(), /Enregistrer dans mon programme|Remplacement temporaire/); assert.match(viewFocus(), /Exercice du programme guidé · échauffement limité à cette séance\\./); saveWarmProgram('legext'); delete db.logs[k0];
 
     // Première séance d'une étape : charge gardée, même si l'ancien haut de fourchette est atteint et la séance tolérée
     level(1, 'gobletsquat', 20, 15, { level: 1, step: 0 });
@@ -2352,11 +2352,43 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     plan.dose[1] = [{ id: 'hack', s: 2 }]; db.logs = {}; past(2); level(1, 'legext', 40, 12, { level: 1, step: 1 }); assert.match(H('hack').text, /^Charge à trouver.*100 kg/);
     level(2, 'hack', 60, 12, { level: 1, step: 0 }); assert.strictEqual(H('hack').kg, null); assert.match(H('hack').text, /^Charge à trouver.*60 kg/);
     db.logs = {}; level(2, 'hack', 60, 12, { level: 1, step: 0 }); level(1, 'snapdown', 0, 8, { level: 3, step: 0, role: 'jump' }); assert.strictEqual(H('hack').kg, 60);
+    level(1, 'squat', 80, 5, { level: 2, step: 0, role: 'force' }); assert.strictEqual(H('hack').kg, 60, 'séance de force : non plus');
+    // Exercice du niveau absent du programme : une séance suivie où rien n'est posé (niveau 0, pause) l'a mis de côté aussi
+    const rest = n => { const l = level(n, 'mollets', 50, 12, {}); delete l.knees.plan; l.knees.adj = { hack: { off: true } }; };
+    plan.dose[1] = [{ id: 'gobletsquat', s: 2 }]; db.logs = {}; level(2, 'gobletsquat', 20, 15, { level: 1, step: 0 }); assert.strictEqual(H('gobletsquat').kg, 20);
+    rest(1); assert.strictEqual(H('gobletsquat').kg, null); assert.match(H('gobletsquat').text, /^Charge à trouver.*20 kg/);
+
+    // Retour en arrière : charge de la dernière séance faite à cette étape, jamais celle de l'étape plus lourde
+    plan.dose[1] = [{ id: 'hack', s: 2 }]; plan.step = 0; ui.open = 'hack';
+    const back = (kg, ...list) => { db.logs = {}; list.forEach(f => f()); const x = H('hack'); same([x.kg, x.target, x.blockAdvice], [kg, null, true]); return x.text; };
+    const one = (n, kg, l, step, why) => () => { const x = level(n, 'hack', kg, l === 1 ? 15 : 5, { level: l, step }); if (why) Object.assign(x.ex.hack[1], { stop: true, why }); };
+    assert.strictEqual(back(40, one(3, 40, 1, 0), one(1, 100, 2, 1)), 'Retour à cette étape : 40 kg, 12-15 reps, comme la dernière fois.');
+    assert.match(viewFocus(), /value="40" data-in="kg"/);
+    assert.match(back(40, one(3, 40, 1, 0), one(1, 60, 1, 2)), /^Retour à cette étape : 40 kg/, '1c vers 1a');
+    assert.match(back(null, one(1, 100, 2, 1)), /^Charge à trouver, légère et contrôlée.*100 kg/, 'étape jamais faite');
+    assert.match(back(40, one(3, 40, 1, 0), () => rest(2), one(1, 100, 2, 1)), /^Retour/, 'mis de côté, puis refait depuis');
+    assert.match(back(45, one(4, 50, 1, 0), one(3, 45, 1, 0, 'pain'), one(1, 100, 2, 1)), /^Retour à cette étape : 45 kg/, 'série arrêtée à cette étape : pas plus que sa charge');
+    assert.match(back(45, one(3, 45, 1, 0, 'pain'), one(1, 100, 2, 1)), /^Retour à cette étape : 45 kg/);
+    assert.match(back(40, one(3, 40, 1, 0), one(1, 100, 2, 1, 'cramp')), /^Retour à cette étape : 40 kg/, 'arrêt à une étape plus lourde : charge non reprise');
+    db.logs = {}; one(3, 40, 1, 0)(); one(1, 100, 2, 1, 'pain')(); same([H('hack').kg, H('hack').knee.state], [40, 'review']); assert.match(H('hack').text, /^Même charge \\(40 kg\\)/);
+    db.logs = {}; one(3, 40, 1, 0)(); one(2, 100, 2, 1)(); one(1, 42.5, 1, 0)(); assert.deepEqual([H('hack').kg, /Retour/.test(H('hack').text)], [42.5, false], 'étape reprise : règle habituelle');
+    // Vers l'avant : charge de la dernière séance, même après un aller-retour
+    Object.assign(plan, { level: 2, step: 1 }); plan.dose[2] = [{ id: 'hack', s: 2 }];
+    assert.strictEqual(back(40, one(1, 40, 1, 0)), 'Nouvelle étape : même charge (40 kg), 3-6 reps.');
+    assert.strictEqual(back(50, one(3, 100, 2, 0), one(1, 50, 1, 2)), 'Nouvelle étape : même charge (50 kg), 3-6 reps.');
 
     // Sauts : ni charge, ni échauffement, ni étalonnage, même en semaine allégée
     Object.assign(plan, { level: 3, step: 0 }); plan.dose[3] = [{ id: 'snapdown', s: 3 }]; db.logs = {}; level(1, 'snapdown', 0, 8, { level: 3, step: 0, role: 'jump' });
     const jumpHint = H('snapdown'); same([jumpHint.kg, jumpHint.target, jumpHint.blockAdvice], [0, null, true]); assert.match(jumpHint.text, /^5 à 8 répétitions propres/); assert.doesNotMatch(jumpHint.text, /kg|lest/);
-    ui.open = 'snapdown'; assert.doesNotMatch(viewFocus(), /Échauffement|Étalonner/);
+    ui.open = 'snapdown'; const jumpPage = viewFocus(); assert.doesNotMatch(jumpPage, /Échauffement|Étalonner|RIR|data-in="kg"|data-a="rir"|e1RM|Volume total/);
+    assert.match(jumpPage, /class="sethead j".*reps/); assert.match(jumpPage, /class="set-row j cur"/); assert.match(jumpPage, /Arrêt · douleur/); assert.match(jumpPage, /aria-label="Reps, série 1"/);
+    const nextJump = viewNextWeek().match(/Snap down.*?<\\/div>/)[0]; assert.match(nextJump, /3 × 5-8/); assert.doesNotMatch(nextJump, /RIR/);
+    // Répétitions seules : série acceptée, charge 0. Sans répétition : message. Arrêt : motif gardé
+    const field = (name, value) => ({ dataset: { in: name }, value, placeholder: '5-8' }), tap = (i, ...f) => { document.querySelectorAll = () => f; toggleSet('snapdown', i); document.querySelectorAll = () => []; return db.logs[k0].ex.snapdown[i]; };
+    assert.ok(!tap(0, field('reps', ''), field('rir', '')).done); assert.strictEqual(ui.err.snapdown, 'Saisis les reps avant de valider.');
+    same(tap(0, field('reps', '6'), field('rir', '')), { reps: 6, kg: 0, done: true }); assert.strictEqual(ui.err.snapdown, undefined);
+    same(tap(1, field('reps', '3'), field('rir', 'stop:pain')), { reps: 3, stop: true, why: 'pain', kg: 0, done: true });
+    assert.match(db.logs[k0].decisions.snapdown.goal, /5–8 rép\\. 5 à 8 répétitions propres/); assert.doesNotMatch(JSON.stringify(db.logs[k0].decisions), /RIR/); delete db.logs[k0];
     db.fatigue[addDays(wk(), -7)] = { count: 3 }; assert.strictEqual(H('snapdown').text, jumpHint.text); db.fatigue = {};
     assert.deepEqual(exsOf(P.sessions.find(s => s.id === 'vendredi'), {}).filter(e => e.plan).map(e => [e.id, e.level]), [['squat', 2]], 'force au créneau suivant');
 
@@ -2522,7 +2554,9 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
   assert.deepStrictEqual(L.planHint(next, last, at(1, 0)), { kg: 20, target: null, blockAdvice: true, text: 'Nouvelle étape : même charge (20 kg), 10-12 reps.' });
   assert.strictEqual(L.planHint(next, last, at(1, 1)), null, 'étape déjà commencée');
   assert.strictEqual(L.planHint(next, undefined, undefined), null, 'aucune charge connue');
-  assert.strictEqual(L.planHint(next, last, at(2, 1)).kg, 20, 'même étape, autre niveau');
+  assert.strictEqual(L.planHint({ ...next, level: 2, step: 0, r: [3, 6] }, last, at(1, 2)).text, 'Nouvelle étape : même charge (20 kg), 3-6 reps.', 'niveau suivant');
+  for (const l of [at(2, 0), at(1, 2)]) assert.strictEqual(L.planHint(next, last, l), null, 'retour en arrière : jamais la charge plus lourde');
+  assert.strictEqual(L.planHint(next, { ...last, back: true }, at(1, 1)).text, 'Retour à cette étape : 20 kg, 10-12 reps, comme la dernière fois.');
   for (const l of [{}, { knees: { adj: { gobletsquat: { s: 2 } } } }, at(1, 0, ['legext'])]) assert.strictEqual(L.planHint(next, last, l), null, 'charge faite hors du plan : jamais reprise');
   assert.strictEqual(L.planHint(next, { sets: [{ kg: 0, reps: 9 }] }, at(1, 0)).text, 'Nouvelle étape : même charge (poids du corps), 10-12 reps.');
   assert.strictEqual(L.planHint({ ...next, unit: 's', r: [45, 45] }, { sets: [{ kg: 0, reps: 40 }] }, at(1, 0)).text, 'Nouvelle étape : même charge (poids du corps), 45 s.');

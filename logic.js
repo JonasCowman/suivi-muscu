@@ -984,7 +984,10 @@ function pastTimes(logs, e, sid, curKey, today) {
   // Exercice d'un niveau : séances du programme guidé. À défaut, les autres ne servent qu'à afficher l'ancienne charge (kneePast les écarte)
   const guided = e.plan ? out.filter(t => planIn(logs[t.k], e)) : [];
   const list = guided.length ? guided : !all && out.some(t => t.same) ? out.filter(t => t.same) : out;
-  // Une séance avec une série arrêtée (stop) ne fait ni avancer ni reculer l'objectif
+  return e.plan ? list : withoutStops(list); // exercice d'un niveau : arrêts traités étape par étape (planPast)
+}
+// Une séance avec une série arrêtée (stop) ne fait ni avancer ni reculer l'objectif
+function withoutStops(list) {
   const full = list.filter(t => !t.sets.some(s => s.stop)), end = list.at(-1);
   // Arrêt à la dernière séance : sa charge est gardée, pour ne rien proposer de plus lourd ensuite (choix de l'utilisateur, 27/12/2026)
   if (full.length && end.sets.some(s => s.stop)) full.push({ ...full.pop(), stopped: Math.max(...end.sets.map(s => s.kg || 0)) });
@@ -1237,13 +1240,30 @@ function capHint(hint, { state }, last, n, unit) {
 
 // Niveau et étape de la séance log, si l'exercice e y faisait partie du programme guidé
 const planIn = (log, e) => (log?.knees?.plan?.ids.includes(e.id) ? log.knees.plan : null);
-const sameStep = (log, e) => { const p = planIn(log, e); return !!p && p.level === e.level && p.step === e.step; };
-// Objectif propre au programme guidé : sauts, et première séance d'une étape. last = dernière séance de référence, log = son journal. null : règle habituelle
+// Écart entre l'étape p et celle de l'exercice e : négatif = étape plus légère (niveau d'abord), 0 = la même
+const stepGap = (p, e) => (p.level - e.level) * 10 + p.step - e.step;
+// Objectif propre au programme guidé : sauts, première séance d'une étape, retour à une étape plus légère (last.back).
+// last = dernière séance de référence, log = son journal. null : règle habituelle
 function planHint(e, last, log) {
   if (e.jump) return { kg: 0, target: null, blockAdvice: true, text: `${e.r.join(' à ')} répétitions propres. Arrête la série si la réception se dégrade.` };
-  if (!last || !planIn(log, e) || sameStep(log, e)) return null;
-  const kg = last.stopped ?? Math.max(...last.sets.map(s => s.kg || 0));
-  return { kg, target: null, blockAdvice: true, text: `Nouvelle étape : même charge (${kneeKg(kg)}), ${[...new Set(e.r)].join('-')} ${e.unit === 's' ? 's' : 'reps'}.` };
+  const p = last && planIn(log, e);
+  if (!p || !(last.back || stepGap(p, e) < 0)) return null;
+  const kg = last.stopped ?? Math.max(...last.sets.map(s => s.kg || 0)), goal = `${[...new Set(e.r)].join('-')} ${e.unit === 's' ? 's' : 'reps'}`;
+  return { kg, target: null, blockAdvice: true, text: last.back ? `Retour à cette étape : ${kneeKg(kg)}, ${goal}, comme la dernière fois.` : `Nouvelle étape : même charge (${kneeKg(kg)}), ${goal}.` };
+}
+// Séances de référence d'un exercice du niveau, parmi celles du programme guidé. past = pastTimes()
+// Même étape : celles de l'étape. Étape plus lourde : la dernière étape faite. Étape plus légère : celles de cette étape (back), sinon aucune
+function planPast(past, logs, e) {
+  const own = past.filter(t => planIn(logs[t.k], e)), last = own.at(-1);
+  if (!last) return [];
+  // Mis de côté depuis : exercice suivi non choisi au niveau 1 ou 2, ou séance suivie où rien n'est posé (niveau 0, pause). Ni les sauts ni la force du niveau 3
+  const aside = Object.entries(logs).some(([k, l]) => {
+    const { adj, plan } = l.knees || {}, key = k.split('|')[0];
+    return l.done && adj && (plan ? plan.role === 'level' && adj[e.id]?.off : true) && (key > last.key || (key === last.key && (l.start || 0) >= last.start));
+  });
+  if (aside) return [];
+  const gap = t => stepGap(planIn(logs[t.k], e), e), from = Math.min(gap(last), 0);
+  return withoutStops(own.filter(t => gap(t) === from)).map(t => (gap(last) > 0 ? { ...t, back: true } : t));
 }
 
 // Pose le réglage du jour sur un exercice du programme, sans toucher au programme. e.rehab présent = exercice suivi
@@ -1256,13 +1276,11 @@ const rehabEx = (e, adj) => (!adj ? e : adj.hold ? { ...e, id: e.id + HOLD, n: e
 function kneePast(past, logs, e, sid) {
   const id = e.orig || e.id;
   if (e.rehab?.hold) return past;
-  const own = e.plan ? past.filter(t => planIn(logs[t.k], e)) : hasAdj(e.rehab) ? past.filter(t => hasAdj(logs[t.k].knees?.adj?.[id])) : past;
-  // Une séance de sauts met la force de côté ce jour-là seulement
-  const here = (k, l) => (e.plan ? l.knees?.plan?.role !== 'jump' : k.endsWith('|' + sid));
-  const [key, start] = Object.entries(logs).filter(([k, l]) => { const a = l.knees?.adj?.[id]; return l.done && here(k, l) && (a?.off || a?.hold); })
+  if (e.plan) return planPast(past, logs, e);
+  const own = hasAdj(e.rehab) ? past.filter(t => hasAdj(logs[t.k].knees?.adj?.[id])) : past;
+  const [key, start] = Object.entries(logs).filter(([k, l]) => { const a = l.knees?.adj?.[id]; return l.done && k.endsWith('|' + sid) && (a?.off || a?.hold); })
     .map(([k, l]) => [k.split('|')[0], l.start || 0]).sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]).at(-1) || [''];
-  const kept = own.filter(t => t.key > key || (t.key === key && t.start > start)), same = e.plan ? kept.filter(t => sameStep(logs[t.k], e)) : kept;
-  return same.at(-1) === kept.at(-1) ? same : kept; // étape commencée : les reps d'une autre étape ne comptent plus dans l'objectif
+  return own.filter(t => t.key > key || (t.key === key && t.start > start));
 }
 
 // Relevés des séances suivies, du plus ancien au plus récent. Une mesure absente reste absente

@@ -237,7 +237,7 @@ function viewNextWeek() {
   if (db.pendingEdit) h += '<div class="banner info">Si tu commences en avance, les modifications prévues lundi s’appliqueront immédiatement et les objectifs seront recalculés.</div>';
   for (const s of (db.pendingEdit?.program || P).sessions) {
     const known = !db.pendingEdit && (!started || sessionDone(wk(), s.id));
-    h += `<h2>${esc(s.name)}</h2><div class="card">${known ? '' : '<div class="mut" style="padding-bottom:4px">Charges connues après ta séance de cette semaine.</div>'}${exsOf(s, {}, db.pendingEdit?.program).map(e => { if (e.rehab?.off) return `<div class="row" style="padding:5px 0"><span>${esc(e.n)}</span><span class="mut">Mis de côté</span></div>`; const rr = rangeFor(w, e); return `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${setsFor(w, e, f)} × ${rangeTxt(rr)}${e.unit === 's' ? ' s' : ` · RIR ${esc(rirFor(w, e, f))}`}</span></div>${known ? `<div class="mut">${esc(hintFor(e, s.id, from).text)}</div>` : ''}</div>`; }).join('')}</div>`;
+    h += `<h2>${esc(s.name)}</h2><div class="card">${known ? '' : '<div class="mut" style="padding-bottom:4px">Charges connues après ta séance de cette semaine.</div>'}${exsOf(s, {}, db.pendingEdit?.program).map(e => { if (e.rehab?.off) return `<div class="row" style="padding:5px 0"><span>${esc(e.n)}</span><span class="mut">Mis de côté</span></div>`; const rr = rangeFor(w, e); return `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${setsFor(w, e, f)} × ${rangeTxt(rr)}${e.unit === 's' ? ' s' : e.jump ? '' : ` · RIR ${esc(rirFor(w, e, f))}`}</span></div>${known ? `<div class="mut">${esc(hintFor(e, s.id, from).text)}</div>` : ''}</div>`; }).join('')}</div>`;
   }
   return h + back;
 }
@@ -382,7 +382,7 @@ function rememberStart(log, e, sid) {
   const hint = hintFor(e,sid), alert = guardOf(e,sid);
   log.decisions ||= {};
   const key = wk(), w = progWeek(key), n = plannedSets(key,e);
-  const goal = `${n} × ${rangeFor(w,e).join('–')} rép. · RIR ${rirFor(w,e,prevFatigue(key))} à la dernière série. ${hint.text}`;
+  const goal = `${n} × ${rangeFor(w,e).join('–')} rép.${e.jump ? '' : ` · RIR ${rirFor(w,e,prevFatigue(key))} à la dernière série.`} ${hint.text}`;
   const entry = log.decisions[e.id] ||= { goal, session:P.sessions.find(s=>s.id===sid)?.name };
   if (alert.state !== 'ok') entry.warning = (alert.state === 'watch' ? 'Surveillance' : 'Protection')+' · '+alert.labels.join(', ');
   else if (hint.knee?.state === 'review') entry.warning = 'Charge à revoir · '+hint.knee.text;
@@ -555,7 +555,7 @@ function viewFocus() {
   const ssr = two ? ssRest(info[0].e, info[1].e) : 0;
   for (const x of info) h += exHead(x, { s, log, w, f, sid, two, ssr });
   for (const x of info) h += warmTable(x, exs, log);
-  if (!two) h += info[0].e.unit === 's' ? `<div class="sethead t" aria-hidden="true"><span></span><span style="text-align:center">secondes</span><span></span><span></span><span></span></div>` : `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
+  if (!two) h += info[0].e.unit === 's' ? `<div class="sethead t" aria-hidden="true"><span></span><span style="text-align:center">secondes</span><span></span><span></span><span></span></div>` : info[0].e.jump ? `<div class="sethead j" aria-hidden="true"><span></span><span style="text-align:center">reps</span><span></span><span></span></div>` : `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
   for (const [k, i] of order) {
     const x = info[k];
     if (i === 1 && !log.done) h += `<div role="status" data-advice="${esc(x.e.id)}">${seriesAdvice(x.e, x.sets, x.hint)}</div>`;
@@ -570,7 +570,7 @@ function viewFocus() {
   h += `<div id="holdsr" class="sr" aria-live="polite"></div>`;
   for (const x of info) {
     const st = setStats(x.sets.slice(0, x.n), x.e.unit);
-    h += `${ui.err[x.e.id] ? `<div class="err">${x.tag ? x.tag + ' · ' : ''}${esc(ui.err[x.e.id])}</div>` : ''}${x.e.unit === 's' ? '' : `<div class="exsum">${x.tag ? `<span class="ssb ssb-${x.tag.toLowerCase()}" aria-hidden="true">${x.tag}</span> ` : ''}Volume total : <b>${fmt(st.volume)} kg</b> · e1RM max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`}`;
+    h += `${ui.err[x.e.id] ? `<div class="err">${x.tag ? x.tag + ' · ' : ''}${esc(ui.err[x.e.id])}</div>` : ''}${x.e.unit === 's' || x.e.jump ? '' : `<div class="exsum">${x.tag ? `<span class="ssb ssb-${x.tag.toLowerCase()}" aria-hidden="true">${x.tag}</span> ` : ''}Volume total : <b>${fmt(st.volume)} kg</b> · e1RM max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`}`;
   }
   for (const x of info) h += exFoot(x, { s, log, w, two });
   // Muscles de la page : le plus fort coefficient de chaque muscle
@@ -594,7 +594,7 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, two, ssr }) {
   const al = guardOf(e, sid), names = esc(al.labels.join(', '));
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
-  h += `<div><span class="tag c">${n} x ${rangeTxt(r)}${sec ? ' s' : ''}</span>${sec ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))} · dernière série</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
+  h += `<div><span class="tag c">${n} x ${rangeTxt(r)}${sec ? ' s' : ''}</span>${sec || e.jump ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))} · dernière série</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
   if (hint.knee && !log.done) h += `<div class="banner ${KNEE_STATES[hint.knee.state][0]}" style="margin:10px 0 0"><b>${KNEE_STATES[hint.knee.state][1]}</b><br>${esc(hint.knee.text)}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   if (hint.noRir && !hint.blockAdvice && !log.done && !isRir((log.ex[e.id] || [])[n - 1]?.rir)) h += `<div class="banner mid" style="margin:10px 0 0"><b>⚠ Hausse de charge en attente</b><br>Tu as atteint le haut de la fourchette, mais le RIR de la dernière série n’a pas été noté. Refais l’objectif et note-le aujourd’hui : la hausse sera proposée si l’effort est dans la cible.</div>`;
@@ -626,7 +626,7 @@ function warmTable({ e, tag, sets, hint }, exs, log) {
   if (!log.done && log.warmPlan?.[e.id]) {
     const same=Array.isArray(e.warm) && e.warm.length===warm.length && e.warm.every((x,i)=>
       x.reps===Number(warm[i].reps) && x.pct===warm[i].pct && x.rest===warm[i].rest);
-    if (e.orig || e.plan) keep='<p class="mut">Remplacement temporaire · échauffement limité à cette séance.</p>';
+    if (e.orig || e.plan) keep=`<p class="mut">${e.plan?'Exercice du programme guidé':'Remplacement temporaire'} · échauffement limité à cette séance.</p>`;
     else if (same) keep='<p class="mut" role="status">✓ Échauffement enregistré dans le programme</p>';
     else keep=`<button class="ghost warm-add" data-a="warm-save" data-ex="${e.id}">Enregistrer dans mon programme</button>`;
   }
@@ -817,14 +817,15 @@ function showRir(id,i,startTest=false) {
 
 function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
   const x = sets[i] || {}, sec = e.unit === 's', who = two ? `, ${esc(e.n)}` : '';
-  let h = `<div class="set-row${sec ? ' t' : ''}${isCur ? ' cur' : ''}${two ? ' ss-' + tag.toLowerCase() : ''}">`;
+  let h = `<div class="set-row${sec ? ' t' : e.jump ? ' j' : ''}${isCur ? ' cur' : ''}${two ? ' ss-' + tag.toLowerCase() : ''}">`;
   if (two) h += `<div class="sr-cap" aria-hidden="true"><span class="ssb ssb-${tag.toLowerCase()}">${tag}</span> S${i + 1} · ${esc(e.n)} · ${sec ? 'secondes' : 'kg × reps · RIR'}</div>`;
   h += `<div class="sr-top"><span class="sr-n">${two ? tag + (i + 1) : 'S' + (i + 1)}</span>`;
   const ph = hint.target ? hint.target[i] : rangeTxt(r);
-  if (sec) {
+  // Durée, ou saut (e.jump) : ni charge ni RIR
+  if (sec || e.jump) {
     const on = !!ui.hold && ui.hold.ex === e.id && ui.hold.i === i;
-    h += `<input type="number" inputmode="numeric" min="0" max="600" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Durée tenue en secondes, série ${i + 1}${who}">`;
-    h += `<button class="hold ${on ? 'on' : ''}" data-a="hold" data-ex="${e.id}" data-i="${i}" ${x.done ? 'disabled' : ''} aria-label="${on ? 'Arrêter' : 'Démarrer'} le chronomètre, série ${i + 1}${who}">${on ? '■' : '▶'}</button>`;
+    h += `<input type="number" inputmode="numeric" min="0" max="600" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="${sec ? 'Durée tenue en secondes' : 'Reps'}, série ${i + 1}${who}">`;
+    if (sec) h += `<button class="hold ${on ? 'on' : ''}" data-a="hold" data-ex="${e.id}" data-i="${i}" ${x.done ? 'disabled' : ''} aria-label="${on ? 'Arrêter' : 'Démarrer'} le chronomètre, série ${i + 1}${who}">${on ? '■' : '▶'}</button>`;
     h += `<select data-in="rir" data-ex="${e.id}" data-i="${i}" aria-label="Série arrêtée exprès, série ${i + 1}${who}"><option value=""${x.stop ? '' : ' selected'}>–</option>${e.rehab ? Object.entries(STOP_WHY).map(([v, l]) => `<option value="stop:${v}"${x.stop && x.why === v ? ' selected' : ''}>Arrêt · ${l.toLowerCase()}</option>`).join('') : `<option value="stop"${x.stop ? ' selected' : ''}>Arrêt</option>`}</select>`;
     h += `<button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}${who}">${x.done ? '✓' : ''}</button></div>`;
     if (e.rehab?.hold) h += `<label class="row mut" style="margin-top:6px"><span>Charge en kg, facultatif</span><input type="number" inputmode="decimal" step="0.5" min="0" style="width:96px" value="${esc(x.kg || sets.slice(0, i).reverse().find(p => p?.kg)?.kg || (x.done ? '' : hint.kg) || '')}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, facultatif, série ${i + 1}${who}"></label>`;
@@ -1050,6 +1051,7 @@ function setField(x, inp) {
 // Démarrage de la séance ouverte : suivi des genoux figé, nom et muscles des exercices hors programme gardés pour le calendrier et la carte
 function beginLog(log) {
   const s = P.sessions.find(x => x.id === ui.sid);
+  // Avant log.start : une séance commencée sans réglages figés est lue comme non suivie
   kneeStart(log, db.rehab, s.id, s.ex.map(e => e.id), kneeDay(s.id, log, db.rehab, LIBRARY, kneeSids(P, db.rehab)));
   log.start = Date.now();
   for (const e of sessionState().exs) if (isHold(e.id) || e.plan) db.oldEx[e.id] = { n: e.n, muscles: e.muscles };
@@ -1058,7 +1060,7 @@ function beginLog(log) {
 function toggleSet(exId, i) {
   const key = wk(), log = logFor(key, ui.sid);
   if (ui.hold && ui.hold.ex === exId && ui.hold.i === i) stopHold();
-  const sets = log.ex[exId] || (log.ex[exId] = []), sec = (sessionState().exs.find(e => e.id === exId) || {}).unit === 's';
+  const sets = log.ex[exId] || (log.ex[exId] = []), { unit, jump } = sessionState().exs.find(e => e.id === exId) || {}, sec = unit === 's';
   const row = document.querySelectorAll(`[data-ex="${exId}"][data-i="${i}"]`);
   const x = setAt(sets, i);
   if (x.done && x.calibration) {
@@ -1069,8 +1071,8 @@ function toggleSet(exId, i) {
   // Reps vides : l'objectif affiché (placeholder entier) est pris comme reps faites
   const repsIn = [...row].find(inp => inp.dataset.in === 'reps');
   if (!x.done && x.reps == null && repsIn && /^\d+$/.test(repsIn.placeholder)) x.reps = +repsIn.placeholder;
-  if (sec) x.kg = x.kg > 0 && isHold(exId) ? x.kg : 0;
-  if (!x.done && !(x.kg >= 0 && x.reps > 0)) { ui.err[exId] = sec ? 'Saisis la durée tenue avant de valider.' : 'Saisis la charge et les reps avant de valider.'; return render(); }
+  if (sec || jump) x.kg = x.kg > 0 && isHold(exId) ? x.kg : 0;
+  if (!x.done && !(x.kg >= 0 && x.reps > 0)) { ui.err[exId] = sec ? 'Saisis la durée tenue avant de valider.' : jump ? 'Saisis les reps avant de valider.' : 'Saisis la charge et les reps avant de valider.'; return render(); }
   if (sec && x.reps > 600) { ui.err[exId] = 'Durée de 600 s au plus.'; return render(); }
   delete ui.err[exId];
   x.done = !x.done;
