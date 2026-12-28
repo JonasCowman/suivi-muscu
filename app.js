@@ -74,7 +74,7 @@ const guardOf = (e, sid, key = wk()) => guard(db.logs, kneeZones(db.profile.trac
 
 // Objectif de l'exercice pour la semaine key (par défaut la semaine en cours ; semaine prochaine dans l'aperçu)
 function hintFor(e, sid, key = wk()) {
-  const found = pastTimes(db.logs, e, sid, key, Date.now()), kept = kneePast(found, db.logs, e, sid), all = kept.filter(t=>{
+  const found = pastTimes(db.logs, e, sid, key, Date.now()), kept = kneePast(found, db.logs, e, sid, db.rehab?.plan, Date.now()), all = kept.filter(t=>{
     if (!e.big || e.noFail || e.plan) return true;
     const now=progWeek(key), then=progWeek(t.key);
     if (![now,then].some(w=>mesoOf(w).adapt?.kind==='force')) return true;

@@ -552,7 +552,7 @@ L.setProgram(DEF);
   assert.deepStrictEqual(suggest({rir: 0}), { reduction: true });
   assert.deepStrictEqual(suggest({rir: 0}, '2-3'), { reduction: true });
   assert.strictEqual(suggest({rir: 0}, '1-2'), null);
-  for (const change of [{rir: 1}, {rir: 3}, {rir: undefined}, {stop: true}, {done: false}, {kg: 0}, {reps: 0}])
+  for (const change of [{rir: 1}, {rir: 3}, {rir: null}, {stop: true}, {done: false}, {kg: 0}, {reps: 0}])
     assert.strictEqual(suggest(change), null);
   assert.strictEqual(suggest({}, '?'), null);
   assert.strictEqual(suggest({}, '2', {unit: 's'}), null);
@@ -2354,8 +2354,10 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     db.logs = {}; level(2, 'hack', 60, 12, { level: 1, step: 0 }); level(1, 'snapdown', 0, 8, { level: 3, step: 0, role: 'jump' }); assert.strictEqual(H('hack').kg, 60);
     level(1, 'squat', 80, 5, { level: 2, step: 0, role: 'force' }); assert.strictEqual(H('hack').kg, 60, 'séance de force : non plus');
     // Exercice du niveau absent du programme : une séance suivie où rien n'est posé (niveau 0, pause) l'a mis de côté aussi
+    // Autre séance du programme la semaine dernière : pas d'interruption
+    const recent = () => level(1, 'snapdown', 0, 8, { level: 3, step: 0, role: 'jump' }, { sid: 'vendredi' });
     const rest = n => { const l = level(n, 'mollets', 50, 12, {}); delete l.knees.plan; l.knees.adj = { hack: { off: true } }; };
-    plan.dose[1] = [{ id: 'gobletsquat', s: 2 }]; db.logs = {}; level(2, 'gobletsquat', 20, 15, { level: 1, step: 0 }); assert.strictEqual(H('gobletsquat').kg, 20);
+    plan.dose[1] = [{ id: 'gobletsquat', s: 2 }]; db.logs = {}; level(2, 'gobletsquat', 20, 15, { level: 1, step: 0 }); recent(); assert.strictEqual(H('gobletsquat').kg, 20);
     rest(1); assert.strictEqual(H('gobletsquat').kg, null); assert.match(H('gobletsquat').text, /^Charge à trouver.*20 kg/);
 
     // Retour en arrière : charge de la dernière séance faite à cette étape, jamais celle de l'étape plus lourde
@@ -2373,9 +2375,13 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     db.logs = {}; one(3, 40, 1, 0)(); one(1, 100, 2, 1, 'pain')(); same([H('hack').kg, H('hack').knee.state], [40, 'review']); assert.match(H('hack').text, /^Même charge \\(40 kg\\)/);
     db.logs = {}; one(3, 40, 1, 0)(); one(2, 100, 2, 1)(); one(1, 42.5, 1, 0)(); assert.deepEqual([H('hack').kg, /Retour/.test(H('hack').text)], [42.5, false], 'étape reprise : règle habituelle');
     // Absent des séances de niveau 1 ou 2 faites depuis : charge vide, même si l'étape est la même. Exercice hors du programme
-    Object.assign(plan, { level: 2, step: 0 }); plan.dose[2] = [{ id: 'squat', s: 2 }]; db.logs = {}; level(4, 'squat', 100, 5, { level: 2, step: 0 }); assert.strictEqual(H('squat').kg, 100);
+    Object.assign(plan, { level: 2, step: 0 }); plan.dose[2] = [{ id: 'squat', s: 2 }]; db.logs = {}; level(4, 'squat', 100, 5, { level: 2, step: 0 }); recent(); assert.strictEqual(H('squat').kg, 100);
     for (const n of [3, 2, 1]) level(n, 'gobletsquat', 20, 12, { level: 1, step: 0 });
     same([H('squat').kg, H('squat').target], [null, null]); assert.match(H('squat').text, /^Charge à trouver, légère et contrôlée.*100 kg/);
+    // Interruption de 14 jours, puis reprise confirmée : charge vide jusqu'à la première séance, l'ancienne en information
+    db.logs = {}; level(3, 'squat', 100, 5, { level: 2, step: 0 }); same([H('squat').kg, H('squat').target], [null, null]); assert.match(H('squat').text, /^Charge à trouver, légère et contrôlée.*100 kg/);
+    recent(); assert.strictEqual(H('squat').kg, 100); plan.resumeAt = today(); assert.strictEqual(H('squat').kg, null, 'charge antérieure à la reprise');
+    level(0, 'squat', 60, 5, { level: 2, step: 0 }, { sid: 'vendredi' }); assert.strictEqual(H('squat').kg, 60, 'séance de reprise : nouvelle référence'); delete plan.resumeAt;
     // Vers l'avant : charge de la dernière séance, même après un aller-retour
     Object.assign(plan, { level: 2, step: 1 }); plan.dose[2] = [{ id: 'hack', s: 2 }];
     assert.strictEqual(back(40, one(1, 40, 1, 0)), 'Nouvelle étape : même charge (40 kg), 3-6 reps.');
@@ -2569,6 +2575,137 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
   assert.deepStrictEqual(jumpHint, { kg: 0, target: null, blockAdvice: true, text: '5 à 8 répétitions propres. Arrête la série si la réception se dégrade.' });
 
   assert.strictEqual(JSON.stringify(db.program), before, 'programme intact');
+}
+
+// Rééducation genou : bilan en quatre états, passages et interruption. Séances et notes fictives
+{
+  const start = '2027-01-04', on = d => L.addDays(start, d), noon = d => Date.parse(on(d) + 'T12:00:00');
+  const plan = { on: true, level: 1, step: 0, at: start, stepAt: start, sides: 'b', slots: 2, jumps: 1, delay: 2, dose: { 1: [{ id: 'gobletsquat', s: 2 }, { id: 'legext', s: 2 }] } };
+  const R = ({ max = 3, hist, ...p } = {}) => kneeRehab({ max, ...(hist && { hist }), plan: { ...plan, ...p } });
+  // Séance du programme terminée le jour d, tolérée et au but. post: null = lendemain non noté, stop = motif d'arrêt de la 2e série du 1er exercice
+  const ses = (d, { p, r = [12, 15], peak = { l: 1, r: 1 }, pre = {}, post = {}, reps = {}, rir = 3, stop, ok, sport, target = '3', s = 2 } = {}) => {
+    const its = { level: 1, step: 0, role: 'level', ids: ['gobletsquat', 'legext'], ...p }, of = f => Object.fromEntries(its.ids.map((id, i) => [id, f(id, i)]));
+    return [L.mondayOf(on(d)) + '|s' + d, { done: true, date: on(d), start: noon(d), trendMeta: of(() => ({ n: 2, range: r.join('-'), target })),
+      ex: of((id, i) => Array.from({ length: s }, (_, n) => ({ kg: 20, reps: reps[id] ?? r[1], rir, done: true, ...(!i && n && stop !== undefined && { stop: true, ...(stop && { why: stop }) }) }))),
+      knees: { adj: of(() => ({ s: 2, r })), plan: its, pre: { ref: 'Marche', l: 1, r: 1, ...pre }, ex: of(() => ({ ...peak, ...(ok !== undefined && { ok }) })), end: 5, ...(post && { post: { ref: 'Marche', l: 1, r: 1, at: 9, ...post } }), ...(sport && { sport }) } }];
+  };
+  const state = (list, rehab, d = 7, o) => L.planState(Object.fromEntries(list), rehab, noon(d), { fatigue: 0, light: false, lib: LIB, ...o });
+  const S = ({ days, light, fatigue, stopAfterSuccess, plan: p, ...o }) => state([ses(0, o), ...(stopAfterSuccess ? [ses(3, { stop: stopAfterSuccess })] : [])], R(p), days, { ...(light && { light }), ...(fatigue && { fatigue }) });
+
+  assert.strictEqual(S({ peak: { l: 5 } }).state, 'review', 'pic gauche au-dessus du seuil, droite absente');
+  assert.match(S({ peak: { l: 5 } }).text, /gauche/i); assert.ok(S({ peak: { l: 5 } }).todo.some(t => /droit/i.test(t)));
+  assert.strictEqual(S({ post: null }).state, 'missing'); assert.strictEqual(S({ peak: { l: 0, r: 0 } }).state, 'go', 'zéro est une réponse');
+  assert.strictEqual(S({ reps: { legext: 13 } }).state, 'hold', 'un seul exercice au but');
+  assert.strictEqual(S({ days: 6 }).state, 'hold'); assert.strictEqual(S({ light: true }).state, 'hold');
+  assert.deepStrictEqual(S({}).next, { step: 1 });
+  assert.strictEqual(S({ stopAfterSuccess: 'pain' }).state, 'review', 'ancienne réussite inutilisable');
+
+  // Charge à revoir : exercice et côté nommés, séance entière pour le lendemain, orientation vers le professionnel
+  const END = /Suspends les hausses et revois la dernière modification, l'amplitude ou la dose avec ton professionnel de santé\.$/;
+  assert.match(S({ peak: { l: 1, r: 4 } }).text, /^Goblet squat : genou droit à 4\/10 pendant l'exercice, seuil 3/);
+  const worse = S({ post: { l: 2 } }); assert.strictEqual(worse.state, 'review'); assert.match(worse.text, /^Genou gauche de 1 à 2\/10 .*dans son ensemble/); assert.deepStrictEqual([worse.todo, worse.next], [[], null]);
+  assert.match(S({ stop: 'pain' }).text, /série arrêtée pour douleur/);
+  for (const o of [{ peak: { l: 5 } }, { post: { r: 9 } }, { stop: 'pain' }]) assert.match(S(o).text, END);
+  assert.strictEqual(S({ peak: { l: 3, r: 3 } }).state, 'go', 'au seuil : toléré');
+  assert.strictEqual(S({ peak: { l: 3, r: 3 }, plan: { max: 2 } }).state, 'review', 'seuil personnel');
+  // Pic noté sans série faite : le signal reste, la note de l'autre genou n'est pas demandée
+  const skipped = ses(0); skipped[1].ex.legext = []; assert.strictEqual(state([skipped], R()).state, 'hold'); assert.ok(state([skipped], R()).todo.some(t => /Leg extension/.test(t)));
+  delete skipped[1].knees.ex.legext; assert.strictEqual(state([skipped], R()).state, 'hold', 'exercice non fait : aucun pic à demander');
+  skipped[1].knees.ex.legext = { l: 7 }; assert.deepStrictEqual([state([skipped], R()).state, state([skipped], R()).todo], ['review', []]);
+
+  // Bilan incomplet : seulement ce qui manque
+  assert.deepStrictEqual(S({ post: { r: undefined } }).todo, ['genou droit le lendemain']);
+  for (const [o, re] of [[{ pre: { l: undefined } }, /genou gauche avant/], [{ post: { ref: 'Escalier' } }, /geste différent/], [{ post: { l: undefined, r: undefined } }, /geste non refait/], [{ peak: { l: 1 } }, /Goblet squat : pic du genou droit/], [{ stop: '' }, /motif de l'arrêt/]]) {
+    const x = S(o); assert.strictEqual(x.state, 'missing', String(re)); assert.match(x.text, re); assert.strictEqual(x.next, null);
+  }
+  // Aucune séance à cette étape depuis le changement
+  for (const [list, p] of [[[], {}], [[ses(0)], { step: 1 }], [[ses(0)], { stepAt: on(1) }], [[ses(0, { p: { role: 'force' } })], {}]]) { const x = state(list, R(p)); assert.strictEqual(x.state, 'missing'); assert.match(x.text, /première séance à cette étape/i); }
+  const open = ses(3, { peak: { l: 9, r: 9 } }); open[1].done = false; assert.strictEqual(state([ses(0), open], R()).state, 'go', 'séance non terminée : pas encore jugée');
+  assert.strictEqual(state([ses(0, { post: null }), ses(3)], R()).state, 'go', 'ancien bilan incomplet : ne bloque plus');
+  assert.strictEqual(state([ses(0, { peak: { l: 9, r: 9 } }), ses(3)], R()).state, 'go', 'séance révisée puis tolérée');
+
+  // Maintenir : chaque critère restant nommé
+  for (const [o, re] of [[{ reps: { legext: 13 } }, /Leg extension.*haut de la fourchette/], [{ s: 1 }, /toutes les séries/], [{ stop: 'cramp' }, /sans arrêt/], [{ stop: 'other' }, /sans arrêt/], [{ rir: 2 }, /RIR/], [{ rir: null }, /RIR/], [{ light: true }, /semaine allégée/], [{ fatigue: 2 }, /fatigue/], [{ days: 6 }, /7 jours/]]) {
+    const x = S(o); assert.strictEqual(x.state, 'hold', String(re)); assert.ok(x.todo.some(t => re.test(t)), x.todo.join()); assert.strictEqual(x.next, null);
+  }
+  assert.strictEqual(S({ reps: { legext: 13 } }).todo.length, 1, 'l\'exercice au but n\'est pas cité');
+  assert.strictEqual(S({ fatigue: 1 }).state, 'go');
+  const noTarget = ses(0); delete noTarget[1].trendMeta; assert.strictEqual(state([noTarget], R()).state, 'hold', 'RIR visé inconnu');
+  assert.strictEqual(S({ days: 13 }).state, 'go'); const away = S({ days: 14 }); assert.strictEqual(away.state, 'hold'); assert.match(away.text, /^Reprise à réévaluer/);
+
+  // Un seul genou suivi : l'autre ne compte ni pour bloquer ni pour manquer
+  const left = { sides: 'l' };
+  assert.strictEqual(S({ plan: left, peak: { l: 1 }, pre: { r: undefined }, post: { r: undefined } }).state, 'go');
+  assert.strictEqual(S({ plan: left, peak: { l: 1, r: 9 }, post: { r: 9 } }).state, 'go'); assert.strictEqual(S({ plan: { sides: 'r' }, peak: { l: 1, r: 9 } }).state, 'review');
+  assert.strictEqual(L.levelCheck(R(left), { l: 2 }, 2).length, 0); assert.strictEqual(L.levelCheck(R(left), { r: 2 }, 2).length, 1);
+  const verdict = o => L.kneeVerdict(Object.fromEntries([ses(0, { peak: { l: 1 }, pre: { r: undefined }, post: { r: undefined } })]), R(o), { id: 'legext', rehab: {} }, 'x', on(7), noon(7)).state;
+  assert.deepStrictEqual([left, {}, { ...left, on: false }].map(verdict), ['ok', 'missing', 'missing'], 'suivi libre : les deux genoux');
+
+  // Étapes et niveaux suivants. 2d facultative, 3c dernière étape
+  const step = (level, n, o = {}, d = 7, at = start) => state([ses(0, { p: { level, step: n, ids: ['hack'] }, r: [3, 6], ...o })], R({ level, step: n, at }), d);
+  assert.deepStrictEqual([[1, 1], [1, 2], [2, 0], [2, 1], [2, 2], [2, 3]].map(x => step(...x).next), [{ step: 2 }, { level: 2 }, { step: 1 }, { step: 2 }, { level: 3 }, { level: 3 }]);
+  const young = step(1, 2, {}, 7, on(1)); assert.deepStrictEqual([young.state, young.next], ['hold', null]); assert.ok(young.todo.some(t => /niveau/.test(t)));
+  assert.strictEqual(step(1, 0, {}, 7, on(1)).state, 'go', 'délai du niveau : seulement pour en changer');
+  const zero = state([], R({ level: 0 })); assert.deepStrictEqual([zero.state, zero.next], ['missing', null]);
+
+  // Sauts : réceptions propres au lieu du RIR, autre sport renseigné, force maintenue tolérée
+  const jump = (n, o) => ses(0, { p: { level: 3, step: n, role: 'jump', ids: ['snapdown'] }, r: [5, 8], rir: null, ok: true, sport: 'no', ...o }), J = (o, more = [], n = 0) => state([jump(n, o), ...more], R({ level: 3, step: n }));
+  assert.deepStrictEqual([J().state, J().next, J({ sport: 'old' }).state], ['go', { step: 1 }, 'go']);
+  const top = J({}, [], 2); assert.deepStrictEqual([top.state, top.next], ['go', null]); assert.match(top.text, /Dernière étape du programme tolérée/); assert.doesNotMatch(top.text, /guéri|sport|compétition/i);
+  assert.strictEqual(J({ sport: 'recent' }).state, 'missing'); assert.strictEqual(J({ sport: undefined }).state, 'missing'); assert.match(J({ sport: undefined }).text, /sport/);
+  assert.strictEqual(J({ ok: undefined }).state, 'missing'); assert.match(J({ ok: undefined }).text, /réceptions/i);
+  const rough = J({ ok: false }); assert.strictEqual(rough.state, 'hold'); assert.ok(rough.todo.some(t => /réceptions propres/i.test(t)));
+  const force = (d, o) => ses(d, { p: { level: 2, step: 2, role: 'force', ids: ['squat'] }, r: [3, 6], ...o });
+  const bad = J({}, [force(2, { peak: { l: 6, r: 1 } })]); assert.strictEqual(bad.state, 'review'); assert.match(bad.text, /force.*genou gauche à 6/i); assert.match(bad.text, END);
+  assert.strictEqual(J({}, [force(2, { peak: { l: 6, r: 1 } }), force(4)]).state, 'go', 'dernière séance de force seulement'); assert.strictEqual(J({}, [force(2, { post: null })]).state, 'go');
+  assert.strictEqual(J({}, [force(-7, { peak: { l: 6, r: 1 } })]).state, 'go', 'force d\'un passage précédent au niveau 3');
+  const first = state([force(2, { peak: { l: 6, r: 1 } })], R({ level: 3, step: 0 })); assert.strictEqual(first.state, 'review'); assert.ok(first.todo.some(t => /première séance/.test(t)));
+
+  // Test avant un niveau supérieur
+  assert.ok(L.levelCheck(R({ max: 5 }), { l: 4, r: 1 }, 2).length, 'seuil 5, test à 4 : refusé');
+  assert.ok(L.levelCheck(R({ max: 2 }), { l: 3, r: 0 }, 2).length, 'seuil 2, test à 3 : refusé');
+  assert.ok(L.levelCheck(R({ level: 2, step: 2 }), { l: 2, r: 2 }, 2).some(t => /force/i.test(t)));
+  assert.deepStrictEqual(L.levelCheck(R(), { l: 3, r: 0 }, 1), []);
+  for (const v of [undefined, null, '']) assert.deepStrictEqual(L.levelCheck(R(), { l: 1, r: v }, 2), ['test du genou droit'], 'note absente, jamais 0');
+  assert.strictEqual(L.levelCheck(R(), undefined, 2).length, 2);
+  const full = { l: 2, r: 2, force: { n: 'Presse sur une jambe', target: 60, got: 60 }, land: true }, two = (o, slots = 2, n = 2) => L.levelCheck(R({ level: 2, step: n }), { ...full, ...o }, slots);
+  assert.deepStrictEqual([two({}), two({}, 3, 3)], [[], []]);
+  for (const [x, re] of [[two({}, 2, 1), /2c/], [two({ force: { ...full.force, got: 59 } }), /force/], [two({ force: { ...full.force, target: null } }), /force/], [two({ force: { ...full.force, n: ' ' } }), /force/], [two({ force: { n: 'x', target: 0, got: 0 } }), /force/], [two({ land: undefined }), /réception/], [two({}, 1), /séances/]]) { assert.strictEqual(x.length, 1, x.join()); assert.match(x[0], re); }
+
+  // Passages : une seule chose change, l'ancien réglage n'est jamais modifié
+  const m = L.planMove(R({ step: 0 }), { step: 1 }, { today: '2027-01-12', why: 'critères réunis' });
+  assert.deepStrictEqual([m.plan.step, m.plan.stepAt, m.plan.dose, m.hist.length], [1, '2027-01-12', R({}).plan.dose, 1], 'seules les répétitions changent');
+  assert.deepStrictEqual(m, { ...R({ step: 1, stepAt: '2027-01-12' }), hist: [{ at: '2027-01-12', what: 'étape', from: '1a', to: '1b', why: 'critères réunis' }] });
+  const go = (p, to, o) => { const was = R(p), copy = clone(was), out = L.planMove(was, to, { today: '2027-01-12', why: 'x', ...o }); assert.deepStrictEqual(was, copy, 'jamais modifié sur place'); return out; };
+  const D2 = [{ id: 'hack', s: 3 }], D3 = [{ id: 'snapdown', s: 3 }], up = go({ step: 2 }, { level: 2 }, { dose: D2 });
+  assert.deepStrictEqual([up.plan.level, up.plan.step, up.plan.at, up.plan.stepAt, up.plan.dose, 'force' in up.plan], [2, 0, '2027-01-12', '2027-01-12', { ...plan.dose, 2: D2 }, false]);
+  assert.deepStrictEqual(up.hist, [{ at: '2027-01-12', what: 'niveau', from: '1c', to: '2a', why: 'x' }]);
+  const at2 = { level: 2, step: 2, dose: { ...plan.dose, 2: D2 } }, at3 = go(at2, { level: 3 }, { dose: D3, manual: true });
+  assert.deepStrictEqual([at3.plan.force, at3.plan.dose[2], at3.plan.dose[3], at3.hist[0].manual], [{ step: 2, dose: D2 }, D2, D3, true], 'force gardée au niveau 3');
+  const down = go({ ...at3.plan }, { level: 1, step: 1 }); assert.deepStrictEqual([down.plan.level, down.plan.step, down.plan.force, down.plan.dose[1]], [1, 1, { step: 2, dose: D2 }, plan.dose[1]], 'redescendre garde la force et la dose connue');
+  assert.ok(!('force' in go(at2, { level: 1 }).plan), 'redescendre du niveau 2 : aucune force à garder');
+  assert.ok(!('manual' in go({}, { step: 1 }, { manual: false }).hist[0]));
+  const same = R({ step: 1 }); for (const to of [null, {}, { step: 1 }, { step: 3 }, { step: -1 }, { step: 0.5 }, { level: 4 }, { level: 1, step: 1 }, { level: 0, step: 1 }]) assert.strictEqual(L.planMove(same, to, { today: '2027-01-12', why: 'x' }), same, JSON.stringify(to));
+  assert.strictEqual(L.planMove(same, { level: 2 }, { today: '2027-01-12', why: 'x', dose: [{ id: 'hack', s: 0 }] }), same, 'dose illisible : rien ne change');
+  const long = go({ hist: Array.from({ length: 200 }, (_, i) => ({ at: start, what: 'n' + i })) }, { step: 1 }).hist; assert.deepStrictEqual([long.length, long[0].what, long.at(-1).what], [200, 'n1', 'étape']);
+  // Noms d'étapes écrits dans l'historique : ceux du catalogue, toutes les étapes atteignables
+  LIB.KNEE_PLAN.levels.forEach((lv, level) => { lv.steps.forEach((st, n) => { const x = go(level === 1 ? { level: 2 } : {}, { level, step: n }); if (level !== 1 || n) assert.strictEqual(x.hist?.[0].to, st.id); }); assert.strictEqual(L.planMove(same, { level, step: lv.steps.length }, { today: start, why: 'x' }), same); });
+
+  // Interruption : 14 jours sans séance du programme
+  const logsAt = d => Object.fromEntries([ses(-d)]), now = noon(0);
+  assert.strictEqual(L.kneeBreak(logsAt(14), plan, now), 14); assert.strictEqual(L.kneeBreak(logsAt(13), plan, now), 0);
+  assert.strictEqual(L.kneeBreak({}, plan, noon(20)), 20, 'aucune séance : depuis le début du plan'); assert.strictEqual(L.kneeBreak({}, plan, noon(13)), 0);
+  assert.strictEqual(L.kneeBreak({ ...logsAt(20), ...Object.fromEntries([ses(-3, { p: { level: 2, step: 2, role: 'force', ids: ['squat'] } })]) }, plan, now), 0, 'toute séance du programme compte');
+  const free = ses(-3); delete free[1].knees.plan; assert.strictEqual(L.kneeBreak({ ...logsAt(20), ...Object.fromEntries([free]) }, plan, now), 20, 'séance hors programme');
+  assert.deepStrictEqual([13, 14].map(d => L.kneeBreak(logsAt(20), { ...plan, resumeAt: start }, noon(d))), [0, 14], 'compté depuis la reprise'); assert.strictEqual(L.kneeBreak(logsAt(14), { ...plan, resumeAt: on(-30) }, now), 14);
+  const old = R(), back = L.planResume(old, on(20)); assert.deepStrictEqual(old, R());
+  assert.deepStrictEqual(back, { ...R({ stepAt: on(20), resumeAt: on(20) }), hist: [{ at: on(20), what: 'reprise' }] });
+  const again = state([ses(0)], back, 20); assert.strictEqual(again.state, 'missing'); assert.match(again.text, /première séance/i);
+  assert.deepStrictEqual(L.cleanRehab(clone(back), LIB), back, 'reprise gardée'); assert.strictEqual(L.cleanPlan({ ...plan, resumeAt: 'hier' }, LIB), null);
+
+  // Relevés : réponses des sauts gardées, valeur inconnue retirée
+  const knees = jump(0)[1].knees; assert.deepStrictEqual(L.cleanKnees(clone(knees)), knees); assert.strictEqual(L.cleanKnees({ ...knees, ex: { snapdown: { ok: false } } }).ex.snapdown.ok, false);
+  for (const v of ['oui', true, null]) assert.ok(!('sport' in L.cleanKnees({ ...knees, sport: v }))); for (const v of ['oui', 1, null]) assert.ok(!('ok' in L.cleanKnees({ ...knees, ex: { snapdown: { l: 1, ok: v } } }).ex.snapdown));
 }
 
 (async () => {
