@@ -1254,16 +1254,15 @@ function planHint(e, last, log) {
 // Séances de référence d'un exercice du niveau, parmi celles du programme guidé. past = pastTimes()
 // Même étape : celles de l'étape. Étape plus lourde : la dernière étape faite. Étape plus légère : celles de cette étape (back), sinon aucune
 function planPast(past, logs, e) {
-  const own = past.filter(t => planIn(logs[t.k], e)), last = own.at(-1);
+  const own = past.filter(t => planIn(logs[t.k], e)), gap = t => stepGap(planIn(logs[t.k], e), e), now = own.length ? gap(own.at(-1)) : 0;
+  const list = own.filter(t => gap(t) === Math.min(now, 0)), last = list.at(-1);
   if (!last) return [];
-  // Mis de côté depuis : exercice suivi non choisi au niveau 1 ou 2, ou séance suivie où rien n'est posé (niveau 0, pause). Ni les sauts ni la force du niveau 3
+  // Mis de côté depuis cette référence : absent d'une séance de niveau 1 ou 2, ou séance suivie où rien n'est posé (niveau 0, pause). Ni les sauts ni la force du niveau 3
   const aside = Object.entries(logs).some(([k, l]) => {
     const { adj, plan } = l.knees || {}, key = k.split('|')[0];
-    return l.done && adj && (plan ? plan.role === 'level' && adj[e.id]?.off : true) && (key > last.key || (key === last.key && (l.start || 0) >= last.start));
+    return l.done && adj && (plan ? plan.role === 'level' && !plan.ids.includes(e.id) : true) && (key > last.key || (key === last.key && (l.start || 0) >= last.start));
   });
-  if (aside) return [];
-  const gap = t => stepGap(planIn(logs[t.k], e), e), from = Math.min(gap(last), 0);
-  return withoutStops(own.filter(t => gap(t) === from)).map(t => (gap(last) > 0 ? { ...t, back: true } : t));
+  return aside ? [] : withoutStops(list).map(t => (now > 0 ? { ...t, back: true } : t));
 }
 
 // Pose le réglage du jour sur un exercice du programme, sans toucher au programme. e.rehab présent = exercice suivi

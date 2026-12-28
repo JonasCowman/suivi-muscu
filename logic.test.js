@@ -2366,12 +2366,16 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     assert.match(viewFocus(), /value="40" data-in="kg"/);
     assert.match(back(40, one(3, 40, 1, 0), one(1, 60, 1, 2)), /^Retour à cette étape : 40 kg/, '1c vers 1a');
     assert.match(back(null, one(1, 100, 2, 1)), /^Charge à trouver, légère et contrôlée.*100 kg/, 'étape jamais faite');
-    assert.match(back(40, one(3, 40, 1, 0), () => rest(2), one(1, 100, 2, 1)), /^Retour/, 'mis de côté, puis refait depuis');
+    for (const gone of [() => rest(2), () => level(2, 'legext', 30, 12, { level: 1, step: 0 })]) assert.match(back(null, one(3, 40, 1, 0), gone, one(1, 100, 2, 1)), /^Charge à trouver/, 'absent depuis la charge connue : la règle la plus prudente');
     assert.match(back(45, one(4, 50, 1, 0), one(3, 45, 1, 0, 'pain'), one(1, 100, 2, 1)), /^Retour à cette étape : 45 kg/, 'série arrêtée à cette étape : pas plus que sa charge');
     assert.match(back(45, one(3, 45, 1, 0, 'pain'), one(1, 100, 2, 1)), /^Retour à cette étape : 45 kg/);
     assert.match(back(40, one(3, 40, 1, 0), one(1, 100, 2, 1, 'cramp')), /^Retour à cette étape : 40 kg/, 'arrêt à une étape plus lourde : charge non reprise');
     db.logs = {}; one(3, 40, 1, 0)(); one(1, 100, 2, 1, 'pain')(); same([H('hack').kg, H('hack').knee.state], [40, 'review']); assert.match(H('hack').text, /^Même charge \\(40 kg\\)/);
     db.logs = {}; one(3, 40, 1, 0)(); one(2, 100, 2, 1)(); one(1, 42.5, 1, 0)(); assert.deepEqual([H('hack').kg, /Retour/.test(H('hack').text)], [42.5, false], 'étape reprise : règle habituelle');
+    // Absent des séances de niveau 1 ou 2 faites depuis : charge vide, même si l'étape est la même. Exercice hors du programme
+    Object.assign(plan, { level: 2, step: 0 }); plan.dose[2] = [{ id: 'squat', s: 2 }]; db.logs = {}; level(4, 'squat', 100, 5, { level: 2, step: 0 }); assert.strictEqual(H('squat').kg, 100);
+    for (const n of [3, 2, 1]) level(n, 'gobletsquat', 20, 12, { level: 1, step: 0 });
+    same([H('squat').kg, H('squat').target], [null, null]); assert.match(H('squat').text, /^Charge à trouver, légère et contrôlée.*100 kg/);
     // Vers l'avant : charge de la dernière séance, même après un aller-retour
     Object.assign(plan, { level: 2, step: 1 }); plan.dose[2] = [{ id: 'hack', s: 2 }];
     assert.strictEqual(back(40, one(1, 40, 1, 0)), 'Nouvelle étape : même charge (40 kg), 3-6 reps.');
