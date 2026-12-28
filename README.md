@@ -26,7 +26,13 @@ Sur les exercices suivis, une douleur au-dessus du seuil, une série arrêtée p
 
 Des phases, changées à la main, peuvent mettre un exercice de côté, réduire ses séries, changer sa fourchette, relever le RIR visé ou le passer en isométrie. Le programme enregistré n’est jamais modifié : désactiver le suivi suffit pour le retrouver. Aucun dosage n’est fourni pour ces phases : à fixer avec un professionnel de santé. L’application ne pose aucun diagnostic.
 
-Un programme guidé, facultatif, s’adresse à une tendinopathie rotulienne déjà diagnostiquée. Il remplace les exercices de quadriceps des séances jambes par ceux d’un niveau : isométrie, renforcement lent, force, puis réceptions et sauts. Exercices, séries et seuil sont choisis par l’utilisateur, rien n’est coché d’avance. Les repères affichés citent leur source. Chaque changement se confirme, et le programme enregistré reste intact. Un guide de tempo plein écran, sans rien à toucher pendant la série, compte les phases du mouvement ou les secondes d’une tenue. Il n’enregistre rien.
+Un programme guidé, facultatif, s’adresse à une tendinopathie rotulienne déjà diagnostiquée. Il remplace les exercices de quadriceps des séances jambes par ceux d’un niveau : isométrie, renforcement lent, force, puis réceptions et sauts. Exercices, séries et seuil sont choisis par l’utilisateur, rien n’est coché d’avance. Les repères affichés citent leur source. À valider avec un professionnel de santé.
+
+- Chaque étape, chaque niveau et chaque hausse d’un réglage se confirme. Un signal de douleur, une note manquante, la fatigue ou un délai trop court retient la suite. Changer quand même reste possible, noté comme un choix manuel.
+- Après une pause ou 14 jours sans séance, les délais repartent de zéro et les charges sont à retrouver. Les sauts attendent la confirmation de la reprise.
+- Le programme enregistré reste intact. S’il change de séances jambes ou d’exercices de quadriceps, ceux-ci sont mis de côté jusqu’à la confirmation des réglages.
+- Les décisions restent visibles dans Progrès › Genoux, même après l’arrêt.
+- Un guide de tempo plein écran, sans rien à toucher pendant la série, compte les phases du mouvement ou les secondes d’une tenue. Il n’enregistre rien.
 
 ### Crédits
 

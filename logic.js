@@ -1087,7 +1087,8 @@ function protectKg(kg, inc) {
 // adj est figé au démarrage : ses clés sont les exercices suivis ce jour-là. l = gauche, r = droit ; note absente = inconnue, jamais 0
 // Niveau 0 du programme guidé : dose { id, s, sec, n } = séries, secondes tenues, prises par jour. Une journée = db.daily[jour].iso = { max, pre: { ref, l, r }, peak: { l, r }, takes: [{ at, id, s, sec }], post: { ref, l, r, at } }
 // max = seuil figé à la première prise. log.knees.iso = séance commencée à ce niveau : exercices de côté, aucune note demandée
-// db.rehab.plan = programme guidé : { on, level, step, at, stepAt, sides, slots, jumps, dow, delay, dose: { niveau: [{ id, s }] }, force: { step, dose }, pause: 'aside' | 'orig', resumeAt: reprise après une interruption, free: suivi libre actif avant le programme } ; phases ignorées tant qu'il est actif
+// log.knees.own = séance au-delà des créneaux du programme guidé : exercices suivis faits comme prévu, notes demandées
+// db.rehab.plan = programme guidé : { on, level, step, at, stepAt, sides, slots, jumps, dow, delay, dose: { niveau: [{ id, s }] }, force: { step, dose }, pause: 'aside' | 'orig', resumeAt: dernière reprise, newAt: heure de la dernière reprise après une pause ou de la dernière hausse d'un réglage (une séance commencée avant ne justifie plus rien), quads: quadParts() du programme aux derniers réglages confirmés, free: suivi libre actif avant le programme } ; phases ignorées tant qu'il est actif
 // db.rehab.hist = décisions [{ at, what, from, to, why, manual }] ; planError = plan illisible, écarté
 // log.knees.plan = { level, step, role, ids, max } : niveau, étape, exercices réellement posés et seuil de douleur ce jour-là, figés avec adj
 const isScore = v => isInt(v, 0, 10);
@@ -1113,7 +1114,7 @@ const cleanAdjs = (v, ok) => Object.fromEntries(Object.entries(isObj(v) ? v : {}
 // Programme guidé. null au moindre défaut : aucun plan plutôt qu'un niveau ou une dose devinés. Sans lib : forme seule
 function cleanPlan(v, lib) {
   if (!isObj(v)) return null;
-  const { level, step, at, stepAt, sides, slots, jumps, dow, delay = 2, dose, force, pause, resumeAt, free } = v, levels = lib?.KNEE_PLAN.levels;
+  const { level, step, at, stepAt, sides, slots, jumps, dow, delay = 2, dose, force, pause, resumeAt, newAt, quads, free } = v, levels = lib?.KNEE_PLAN.levels;
   const okStep = (l, n) => isInt(n, 0, 9) && (!levels || n < levels[l].steps.length);
   const okDose = (l, a) => Array.isArray(a) && isInt(a.length, 1, +l ? 3 : 1) && new Set(a.map(x => x?.id)).size === a.length
     && a.every(x => isObj(x) && isId(x.id) && isInt(x.s, 1, 10) && (+l || [[x.sec, 5, 120], [x.n, 1, 5]].every(([v, min, max]) => v === undefined || isInt(v, min, max))) && (!levels || levels[l].ids.includes(x.id)));
@@ -1124,7 +1125,9 @@ function cleanPlan(v, lib) {
   // Niveau 0 sans secondes ni prises (version précédente) : dose à régler, le reste du plan est gardé
   const doses = Object.entries(dose).map(([l, a]) => [l, +l ? list(a) : a.filter(x => x.sec && x.n).map(({ id, s, sec, n }) => ({ id, s, sec, n }))]).filter(([, a]) => a.length);
   return { on: v.on === true, level, step, at, stepAt, sides, slots, jumps, ...(dow !== undefined && { dow }), delay, dose: Object.fromEntries(doses),
-    ...(force && { force: { step: force.step, dose: list(force.dose) } }), ...(pause && { pause }), ...(resumeAt && { resumeAt }), ...(free !== undefined && { free }) };
+    ...(force && { force: { step: force.step, dose: list(force.dose) } }), ...(pause && { pause }), ...(resumeAt && { resumeAt }), ...(isTime(newAt) && { newAt }),
+    // Liste illisible : vide, donc réglages à revoir
+    ...(quads !== undefined && { quads: Array.isArray(quads) && quads.every(isText) ? [...quads] : [] }), ...(free !== undefined && { free }) };
 }
 // Décisions du programme guidé, les 200 dernières. Limites au-dessus du plus long cas réel : montée au niveau 3, deux exercices, tous les critères manquants
 const cleanHist = v => (Array.isArray(v) ? v : []).filter(h => isObj(h) && isDate(h.at) && isText(h.what)).slice(-200)
@@ -1164,8 +1167,9 @@ function cleanKnees(v) {
   const out = {}, { pre, post } = cleanMoves(v);
   if (isObj(v.adj)) Object.assign(out, isInt(v.phase, 0, 11) ? { phase: v.phase } : {}, { adj: cleanAdjs(v.adj, isId) });
   const p = v.plan;
-  if (out.adj && isObj(p) && isInt(p.level, 0, 3) && isInt(p.step, 0, 9) && ['level', 'jump', 'force'].includes(p.role) && Array.isArray(p.ids) && p.ids.length <= 3 && p.ids.every(isId)) out.plan = { level: p.level, step: p.step, role: p.role, ids: [...p.ids], ...(isScore(p.max) && { max: p.max }) };
+  if (out.adj && isObj(p) && isInt(p.level, 1, 3) && isInt(p.step, 0, 9) && ['level', 'jump', 'force'].includes(p.role) && Array.isArray(p.ids) && p.ids.length <= 3 && p.ids.every(isId)) out.plan = { level: p.level, step: p.step, role: p.role, ids: [...p.ids], ...(isScore(p.max) && { max: p.max }) };
   if (out.adj && v.iso === true) out.iso = true;
+  if (out.adj && v.own === true) out.own = true;
   if (pre) out.pre = pre;
   const ex = {};
   for (const [id, x] of Object.entries(isObj(v.ex) ? v.ex : {})) {
@@ -1185,6 +1189,24 @@ function adjFor(rehab, sid, log) {
   if (log?.knees?.adj) return log.knees.adj;
   if (!rehab?.on || log?.start || log?.done) return {};
   return Object.fromEntries(rehab.ids.map(id => [id, rehab.phases[rehab.phase].adj[sid + '|' + id] || {}]));
+}
+// Exercices de quadriceps d'un programme. Programme sans étiquettes : ceux qui chargent les genoux
+function quadsOf(program) {
+  const all = program.sessions.filter(s => s.id !== KNEE_SID).flatMap(s => s.ex), tagged = all.filter(e => (e.patterns || []).includes('quads'));
+  return tagged.length ? tagged : all.filter(e => (e.joints || []).includes('genoux'));
+}
+// Séances genou et exercices de quadriceps, avec leur jour : « séance|exercice|jour ». Ni l'ordre dans la séance, ni les séries, ni les autres exercices
+function quadParts(program, ids) {
+  const all = [...quadsOf(program).map(e => e.id), ...ids];
+  return undated(program).sessions.filter(s => s.id !== KNEE_SID).flatMap(s => s.ex.map(e => e.id).filter(id => all.includes(id)).sort().map(id => [s.id, id, s.dow ?? ''].join('|')));
+}
+// Suivi à appliquer au programme donné. gap = interruption à confirmer : sauts retirés (kneeDay). Programme différent de celui des réglages confirmés (stale) :
+// tous les quadriceps de côté, aucune séance ajoutée, comme une pause. Pause « programme d'origine » : ils sont faits et suivis. Jamais enregistré
+function rehabFor(rehab, program, gap) {
+  const p = rehab?.on && rehab.plan;
+  if (!p?.on) return rehab;
+  if (!p.quads || quadParts(program, rehab.ids).join() === p.quads.join()) return gap ? { ...rehab, plan: { ...p, gap } } : rehab;
+  return { ...rehab, ids: [...new Set([...rehab.ids, ...quadsOf(program).map(e => e.id)])], plan: { ...p, stale: true, slots: 7, pause: p.pause || 'aside' } };
 }
 // Séances du programme qui ont un exercice suivi
 const kneeOwn = (program, rehab) => program.sessions.filter(s => s.id !== KNEE_SID && s.ex.some(e => rehab.ids.includes(e.id)));
@@ -1225,9 +1247,9 @@ function bestDow(program, rehab) {
   return [1, 2, 3, 4, 5, 6, 7].map(n => (last + n) % 7).filter(d => !used.includes(d) && !dayGaps([...list, slot(KNEE_SID, d)]).some(g => g.a === KNEE_SID || g.b === KNEE_SID))
     .sort((a, b) => far(b) - far(a))[0] ?? null;
 }
-// Séance trop proche de la précédente, en heures réelles : 48 h, et 72 h entre deux séances de sauts (jump). open : clé de la séance ouverte, ignorée. null : rien à signaler
+// Séance trop proche de la dernière du programme, ou d'une autre où un exercice suivi a été fait, en heures réelles : 48 h, et 72 h entre deux séances de sauts (jump). open : clé de la séance ouverte, ignorée. null : rien à signaler
 function kneeSoon(logs, now, jump, open) {
-  const since = role => (now - Math.max(...Object.entries(logs).filter(([k, l]) => k !== open && l.start <= now && l.knees?.plan && (!role || l.knees.plan.role === role)).map(([, l]) => l.start))) / 3600e3;
+  const since = role => (now - Math.max(...Object.entries(logs).filter(([k, l]) => k !== open && l.start <= now && (l.knees?.plan || Object.keys(l.knees?.adj || {}).some(id => kneeSets(l, id).length)) && (!role || l.knees.plan?.role === role)).map(([, l]) => l.start))) / 3600e3;
   const [near] = [{ what: 'genou', h: since(), need: 48 }, ...(jump ? [{ what: 'de sauts', h: since('jump'), need: 72 }] : [])].filter(x => x.h < x.need).sort((a, b) => b.need - b.h - (a.need - a.h));
   return near ? `Dernière séance ${near.what} il y a ${Math.floor(near.h)} h. Laisse au moins ${near.need} h.` : null;
 }
@@ -1249,23 +1271,24 @@ function kneeRole(plan, sids, sid) {
   const i = sids.indexOf(sid);
   return i < 0 ? null : plan.level < 3 ? 'level' : i < (sids.length > 2 ? plan.jumps : 1) ? 'jump' : 'force';
 }
-// Réglages du jour : figés si la séance a commencé, sinon ceux du programme guidé, sinon ceux de la phase. plan présent = exercices du niveau à poser, iso = niveau 0
+// Réglages du jour : figés si la séance a commencé, sinon ceux du programme guidé, sinon ceux de la phase. plan présent = exercices du niveau à poser, iso = niveau 0, own = séance au-delà des créneaux
 function kneeDay(sid, log, rehab, lib, sids) {
   const p = rehab?.on && rehab.plan;
   if (!p?.on || log?.start || log?.done || log?.knees?.adj) return { adj: adjFor(rehab, sid, log), plan: log?.knees?.adj && log.knees.plan, iso: log?.knees?.iso };
-  const role = kneeRole(p, sids, sid);
-  if (!role) return { adj: {} };
-  const adj = Object.fromEntries(rehab.ids.map(id => [id, p.pause === 'orig' ? {} : { off: true }]));
+  const role = kneeRole(p, sids, sid), all = a => Object.fromEntries(rehab.ids.map(id => [id, a]));
+  // Séance au-delà des créneaux : suivie sans adaptation, sauf en pause « quadriceps de côté »
+  if (!role && p.pause !== 'aside') return { adj: all({}), own: true };
+  const adj = all(p.pause === 'orig' ? {} : { off: true });
   const { level, step, dose } = role === 'force' ? { level: 2, ...p.force } : { level: p.level, step: p.step, dose: p.dose[p.level] };
   // Programme d'origine pendant la pause : les exercices suivis sont faits, leurs notes sont demandées
-  if (p.pause || !level || !dose) return { adj, ...(!level && p.pause !== 'orig' && { iso: true }) };
+  if (p.pause || !level || !dose || (p.gap && role === 'jump')) return { adj, ...(!level && p.pause !== 'orig' && { iso: true }) };
   const exs = dose.map(d => planEx(d.id, lib, { level, step, s: d.s })).filter(Boolean);
   return { adj: { ...adj, ...Object.fromEntries(exs.map(e => [e.id, e.rehab])) }, plan: { level, step, role, ids: exs.map(e => e.id) } };
 }
 // Au démarrage d'une séance. ids = exercices de la séance au programme, day = kneeDay()
-function kneeStart(log, rehab, sid, ids, { adj, plan, iso } = { adj: adjFor(rehab, sid, log) }) {
+function kneeStart(log, rehab, sid, ids, { adj, plan, iso, own } = { adj: adjFor(rehab, sid, log) }) {
   const mine = [...ids, ...(plan?.ids || [])].filter(id => adj[id]);
-  if (mine.length) log.knees = { ...log.knees, phase: rehab.phase, adj: structuredClone(Object.fromEntries(mine.map(id => [id, adj[id]]))), ...(plan && { plan: { max: rehab.max, ...plan } }), ...(iso && { iso }) };
+  if (mine.length) log.knees = { ...log.knees, phase: rehab.phase, adj: structuredClone(Object.fromEntries(mine.map(id => [id, adj[id]]))), ...(plan && { plan: { max: rehab.max, ...plan } }), ...(iso && { iso }), ...(own && { own }) };
 }
 // Séance qui attend le relevé du lendemain : la dernière séance suivie, terminée depuis 20 h ou plus. null : aucune. Niveau 0 : voir isoPending()
 function kneePending(logs, now) {
@@ -1314,11 +1337,11 @@ function kneeMorrow({ knees: { pre = {}, post = {}, end } }, sides, now, what = 
     ask: sides.some(([k]) => pre[k] === undefined || (same && !(post.at && post.l === undefined && post.r === undefined) && post[k] === undefined && now - end >= KNEE_WAIT)) };
 }
 
-// Séances suivies faites avant la séance en cours, de la plus ancienne à la plus récente, sans celles du niveau 0 (aucune note). open : avec celles du programme guidé commencées et pas terminées
+// Séances suivies faites avant la séance en cours, de la plus ancienne à la plus récente, sans celles du niveau 0 (aucune note). open : avec celles commencées et pas terminées
 function kneeBefore(logs, sid, curKey, now, open) {
   const at = (logs[curKey + '|' + sid] || {}).start || now;
   return Object.entries(logs).map(([k, l]) => ({ l, key: k.split('|')[0], s: k.split('|')[1] }))
-    .filter(x => (x.l.done || (open && x.l.start && x.l.knees?.plan)) && x.l.knees?.adj && !x.l.knees.iso && (x.key === curKey ? x.s !== sid && x.l.start < at : x.key < curKey))
+    .filter(x => (x.l.done || (open && x.l.start)) && x.l.knees?.adj && !x.l.knees.iso && (x.key === curKey ? x.s !== sid && x.l.start < at : x.key < curKey))
     .sort((a, b) => a.key.localeCompare(b.key) || a.l.start - b.l.start).map(x => x.l);
 }
 
@@ -1338,6 +1361,13 @@ function kneeVerdict(logs, rehab, e, sid, curKey, now, daily) {
   if (!mine) return { state: 'missing', text: 'Premier relevé sur cet exercice. Hausse différée.' };
   if (miss.length || unfinished) return { state: 'missing', text: missText(miss, unfinished) + ' Hausse différée.' };
   return { state: 'ok', text: 'Seuil respecté, pas d\'aggravation le lendemain.' };
+}
+
+// Un seul bilan à l'écran : celui du programme (st = planState()) remplace le verdict d'un exercice quand il est plus prudent.
+// st.stay = séance tolérée mais aucune hausse : fatigue ou reprise à confirmer
+function strictest(knee, st) {
+  const rank = ({ state, stay }) => ({ review: 0, missing: 1, hold: stay ? 2 : 3 })[state] ?? 3;
+  return st && rank(st) < rank(knee) ? { state: st.state, text: st.text } : knee;
 }
 
 const kneeKg = v => (v ? String(Math.round(v * 100) / 100).replace('.', ',') + ' kg' : 'poids du corps');
@@ -1374,26 +1404,32 @@ function planPast(past, logs, e, sid, rehab, curKey, now, daily) {
   // Mis de côté depuis cette référence : absent d'une séance de niveau 1 ou 2, ou séance suivie où rien n'est posé (niveau 0, pause). Ni les sauts ni la force du niveau 3
   const aside = Object.entries(logs).some(([k, l]) => {
     const { adj, plan: p } = l.knees || {}, key = k.split('|')[0];
-    return l.done && adj && (p ? p.role === 'level' && !p.ids.includes(e.id) : true) && (key > last.key || (key === last.key && (l.start || 0) >= last.start));
+    return l.done && adj && (p ? p.role === 'level' && !p.ids.includes(e.id) : !l.knees.own) && (key > last.key || (key === last.key && (l.start || 0) >= last.start));
   });
   // Prises du niveau 0 depuis cette référence : mis de côté aussi, même sans séance jambes
   const day = isoDays(daily).at(-1);
   if (aside || (day && !afterTakes(calendarDate(logs[last.k]) || last.key, last.start, day, daily))) return [];
-  // Exercice douloureux (arrêt ou pic) à n'importe quelle étape, séance terminée ou non : jamais plus lourd que cette charge (stopped),
-  // jusqu'à une séance terminée à l'étape de référence, notée de chaque côté suivi et sans ce signal. Séries inégales : la charge de la série arrêtée
-  const kg = a => a.map(s => s.kg || 0), read = l => kneePain(l, e.id, kneeSidesOf(rehab?.plan), rehab), hurts = l => planIn(l, e) && read(l).why.length;
-  const kept = withoutStops(list), from = kept.findLast(t => { const { why, miss } = read(logs[t.k]); return !why.length && !miss.length; });
-  const all = kneeBefore(logs, sid, curKey, now, true).filter(l => !(calendarDate(l) < since));
-  const cap = Math.min(...all.slice(from ? all.indexOf(logs[from.k]) : 0).filter(hurts).flatMap(l => {
+  return capPain(withoutStops(list), logs, e, sid, rehab, curKey).map(t => ({ ...t, ...(lead > 0 && { back: true }) }));
+}
+// Exercice douloureux (arrêt ou pic) dans n'importe quelle séance suivie, terminée ou non : jamais plus lourd que cette charge (stopped),
+// jusqu'à une séance de list terminée, notée de chaque côté suivi et sans ce signal. Séries inégales : la charge de la série arrêtée
+function capPain(list, logs, e, sid, rehab, curKey) {
+  const id = e.orig || e.id, kg = a => a.map(s => s.kg || 0), read = l => kneePain(l, id, kneeSidesOf(rehab?.plan), rehab);
+  const from = list.findLast(t => { const l = logs[t.k], x = l.knees?.adj?.[id] && read(l); return x && !x.why.length && !x.miss.length; });
+  // Autres séances jusqu'à maintenant, même commencées après celle en cours
+  const all = kneeLogs(logs).filter(l => l.k !== curKey + '|' + sid && l.k.slice(0, 10) <= curKey);
+  const cap = Math.min(...all.slice(from ? all.findIndex(l => l.k === from.k) : 0).filter(l => l.knees.adj[id] && read(l).why.length).flatMap(l => {
     const sets = doneSets(l.ex[e.id]), pain = sets.filter(s => s.stop && s.why === 'pain');
     return pain.length ? kg(pain) : sets.length ? Math.max(...kg(sets)) : [];
   }));
-  return kept.map(t => ({ ...t, ...(lead > 0 && { back: true }), ...(cap < (t.stopped ?? Math.max(...kg(t.sets))) && { stopped: cap }) }));
+  return list.map(t => (cap < (t.stopped ?? Math.max(...kg(t.sets))) ? { ...t, stopped: cap } : t));
 }
 
-// Séances terminées du programme guidé, de la plus ancienne à la plus récente. open : avec celles commencées et pas terminées
-const planLogs = (logs, open) => Object.entries(logs).filter(([, l]) => (l.done || (open && l.start)) && l.knees?.plan).map(([k, l]) => ({ ...l, k, date: calendarDate(l) || k.slice(0, 10) }))
+// Séances suivies, terminées ou commencées, de la plus ancienne à la plus récente, sans celles du niveau 0 (aucune note)
+const kneeLogs = logs => Object.entries(logs).filter(([, l]) => (l.done || l.start) && l.knees?.adj && !l.knees.iso).map(([k, l]) => ({ ...l, k, date: calendarDate(l) || k.slice(0, 10) }))
   .sort((a, b) => a.date.localeCompare(b.date) || (a.start || 0) - (b.start || 0));
+// Séances terminées du programme guidé
+const planLogs = logs => kneeLogs(logs).filter(l => l.done && l.knees.plan);
 // Séance commencée un jour précédent et laissée sans la terminer, avec au moins une série faite
 const planOpen = (l, now) => calendarDate(l) < sessionStartDay({ start: now }) && Object.values(l.ex).some(a => doneSets(a).length);
 // Début de la période en cours : premier jour fait après la dernière interruption (aujourd'hui si elle dure encore), ou reprise confirmée
@@ -1414,9 +1450,15 @@ function kneeBreak(logs, plan, now, daily) {
   const last = done.at(-1) || plan.at, n = dayDiff(plan.resumeAt > last ? plan.resumeAt : last, today);
   return n >= KNEE_BREAK ? n : 0;
 }
-// Signaux et données absentes d'une séance du programme guidé, exercices cités
+// Niveau 3 : jours de la dernière interruption tant que la reprise n'est pas confirmée, même si une séance de force a été faite depuis. 0 : rien à confirmer
+function jumpBreak(logs, plan, now) {
+  const days = [plan.at, ...planLogs(logs).map(l => l.date), ...(plan.resumeAt ? [plan.resumeAt] : []), sessionStartDay({ start: now })].sort();
+  const i = days.findLastIndex((d, i) => i && dayDiff(days[i - 1], d) >= KNEE_BREAK);
+  return i > 0 && days[i] >= plan.at && !(plan.resumeAt >= days[i]) ? dayDiff(days[i - 1], days[i]) : 0;
+}
+// Signaux et données absentes d'une séance suivie, exercices cités. Hors du programme : tous les exercices suivis
 function planRead(log, rehab, lib, now) {
-  const { plan: { ids, role }, ex, sport } = log.knees, sides = kneeSidesOf(rehab.plan), jump = role === 'jump';
+  const { plan: { ids, role } = { ids: Object.keys(log.knees.adj) }, ex, sport } = log.knees, sides = kneeSidesOf(rehab.plan), jump = role === 'jump';
   const read = [...ids.map(id => {
     const name = planName(id, lib) + ' : ', { why, miss, ask } = kneePain(log, id, sides, rehab, name), land = jump && ex?.[id]?.ok === undefined;
     // Exercice non fait : rien à noter, l'objectif manqué suffit
@@ -1425,15 +1467,26 @@ function planRead(log, rehab, lib, now) {
   const impact = !jump ? [] : !sport ? ['réponse sur un autre sport avec impacts'] : sport === 'recent' ? ['séance de sauts sans autre sport avec impacts la veille ou le jour même'] : [];
   return { why: read.flatMap(x => x.why), miss: [...read.flatMap(x => x.miss), ...impact], ask: read.some(x => x.ask) || (jump && !sport) };
 }
+// Séances à lire pour juger, la référence all[i] d'abord. Sans référence (i = -1) : la dernière séance du programme terminée, quelle que soit son étape, hors force du niveau 3.
+// Puis tout ce qui a été suivi depuis, même hors du programme (pause, au-delà des créneaux), jamais avant son début
+function readFrom(all, i, rehab) {
+  const start = rehab.hist?.findLast(h => h.what === 'début')?.at || rehab.plan.at;
+  return all.slice(Math.max(0, i < 0 ? all.findLastIndex(l => l.done && l.knees.plan && l.knees.plan.role !== 'force') : i)).filter(l => l.knees.plan || l.date >= start);
+}
+// Leurs signaux (why), données absentes des séances terminées (miss), première séance à compléter (ask). jump : niveau 3
+function readAll(list, rehab, lib, now, jump) {
+  const read = list.map(l => ({ l, ...planRead(l, rehab, lib, now) })), done = read.filter(x => x.l.done), name = ({ knees: { plan: p } }) => (!p ? 'hors programme, ' : jump && p.role === 'force' ? 'séance de force, ' : '');
+  return { why: [...new Set(read.flatMap(({ l, why }) => why.map(t => name(l) + t)))], miss: [...new Set(done.flatMap(({ l, miss }) => miss.map(t => name(l) + t)))], ask: done.find(x => x.ask)?.l.k };
+}
 const reviewText = why => why.join(' · ').replace(/^./, c => c.toUpperCase()) + '. Suspends les hausses et revois la dernière modification, l\'amplitude ou la dose avec ton professionnel de santé.';
 // Journée de prises au format d'une séance, pour les contrôles et les écrans communs. end : toujours assez ancien, la journée jugée est passée
 const isoLog = ({ max, pre, peak = {}, takes, post }) => { const { id } = takes.at(-1); return { ex: {}, knees: { adj: { [id]: {} }, plan: { max }, pre, ex: { [id]: peak }, post, end: 0 } }; };
 // Pic, puis lendemain d'une journée de prises. ask : note à compléter, sauf un lendemain sans aucune réponse, que la carte du jour demande déjà
 const isoRead = (iso, rehab) => { const log = isoLog(iso), sides = kneeSidesOf(rehab.plan); return [kneePain(log, iso.takes.at(-1).id, sides, rehab), kneeMorrow(log, sides, iso.post && KNEE_WAIT, 'journée')]; };
-// Signaux de la dernière journée de prises, tant qu'aucune séance du programme n'a été terminée depuis. since : début de la période jugée
-function isoWhy(logs, rehab, daily, now, since = '') {
+// Signaux de la dernière journée de prises, tant qu'aucune séance du programme n'a été terminée depuis
+function isoWhy(logs, rehab, daily, now) {
   const day = isoDays(daily, sessionStartDay({ start: now })).at(-1);
-  return !day || day < since || planLogs(logs).some(l => afterTakes(l.date, l.start, day, daily)) ? [] : isoRead(daily[day].iso, rehab).flatMap(x => x.why).map(t => 'isométrie, ' + t);
+  return !day || planLogs(logs).some(l => afterTakes(l.date, l.start, day, daily)) ? [] : isoRead(daily[day].iso, rehab).flatMap(x => x.why).map(t => 'isométrie, ' + t);
 }
 // Journée qui attend le relevé du lendemain : la dernière avec une prise avant aujourd'hui, même en retard. null : aucune
 function isoPending(daily, today) {
@@ -1441,13 +1494,15 @@ function isoPending(daily, today) {
   return day && !daily[day].iso.post ? day : null;
 }
 // Bilan du niveau 0, même forme que planState(). Jugé sur la dernière journée de prises avant aujourd'hui ; un pic du jour au-dessus du seuil compte tout de suite.
-// ask = journée jugée s'il y manque une note à compléter (isoRead)
-function isoState(daily, rehab, today) {
-  const { plan } = rehab, want = plan.dose[0]?.[0], days = isoDays(daily, today).filter(d => d >= plan.at), pause = kneeBreak({}, plan, Date.parse(today + 'T12:00'), daily);
-  const from = [plan.at, (pause ? plan.resumeAt : breakEnd(days, plan, today)) || ''].sort().at(-1), day = days.findLast(d => d < today && d >= from);
-  const read = day ? isoRead(daily[day].iso, rehab) : [], why = [...read.flatMap(x => x.why), ...(days.includes(today) ? isoRead(daily[today].iso, rehab)[0].why.map(t => 'aujourd\'hui, ' + t) : [])];
-  const miss = [...(want ? [] : ['dose : séries, secondes et prises par jour']), ...(day ? read.flatMap(x => x.miss) : ['première journée de prises'])];
-  const say = (state, text, todo = [], next = null) => ({ state, text, todo, next, ...(read.some(x => x.ask) && { ask: day }) });
+// ask = journée jugée s'il y manque une note à compléter (isoRead), sinon séance. Séances suivies depuis cette journée (pause) lues aussi, comme dans planState()
+function isoState(daily, rehab, today, logs = {}, lib, now) {
+  const { plan } = rehab, all = kneeLogs(logs), want = plan.dose[0]?.[0], days = isoDays(daily, today).filter(d => d >= plan.at), pause = kneeBreak({}, plan, Date.parse(today + 'T12:00'), daily);
+  const from = [plan.at, (pause ? plan.resumeAt : breakEnd(days, plan, today)) || ''].sort().at(-1), day = days.findLast(d => d < today && d >= from && !(daily[d].iso.takes.at(-1).at < plan.newAt));
+  const more = readAll(day ? readFrom(all, 0, rehab).filter(l => l.date >= day) : readFrom(all, -1, rehab), rehab, lib, now);
+  // Aucune journée depuis la reprise : les signaux de la dernière restent, comme dans planState()
+  const old = day || days.findLast(d => d < today), read = old ? isoRead(daily[old].iso, rehab) : [], why = [...read.flatMap(x => x.why), ...more.why, ...(days.includes(today) ? isoRead(daily[today].iso, rehab)[0].why.map(t => 'aujourd\'hui, ' + t) : [])];
+  const miss = [...(want ? [] : ['dose : séries, secondes et prises par jour']), ...(day ? [...new Set([...read.flatMap(x => x.miss), ...more.miss])] : ['première journée de prises'])];
+  const ask = day && (read.some(x => x.ask) ? day : more.ask), say = (state, text, todo = [], next = null) => ({ state, text, todo, next, ...(ask && { ask }) });
   if (why.length) return say('review', reviewText(why), day && miss);
   if (miss.length) return say('missing', missText(miss), miss);
   const { takes } = daily[day].iso, todo = [];
@@ -1459,24 +1514,22 @@ function isoState(daily, rehab, today) {
   return todo.length ? say('hold', 'Tenues tolérées. Garde les réglages actuels.', todo) : say('go', 'Tenues tolérées, objectif atteint. Niveau suivant possible après le test.', [], { level: 1 });
 }
 // Bilan de l'étape en cours, premier état vrai : 'review' à revoir, 'missing' incomplet, 'hold' maintenir, 'go' hausse possible.
-// Jugé sur la dernière séance terminée à cette étape depuis la dernière interruption, et sur celles commencées ensuite sans être terminées. todo = ce qui manque, next = { step } ou { level },
-// open = séance laissée sans la terminer, ask = clé de la séance jugée s'il y manque une réponse que l'on peut donner maintenant. daily = db.daily, pour le niveau 0
+// Jugé sur la dernière séance terminée à cette étape depuis la dernière reprise (ref), et sur toutes les séances suivies commencées ensuite. Tant qu'il n'y en a pas,
+// les signaux de la dernière séance du programme restent. todo = ce qui manque, next = { step } ou { level }, stay = voir strictest(),
+// open = séance laissée sans la terminer, ask = clé de la séance où une réponse manque et peut être donnée maintenant. daily = db.daily, pour le niveau 0
 function planState(logs, rehab, now, { light, fatigue, lib, daily }) {
-  if (!rehab.plan.level) return isoState(daily, rehab, sessionStartDay({ start: now }));
-  const { level, step, at, stepAt } = rehab.plan, levels = lib.KNEE_PLAN.levels, jump = level === 3;
-  let unfinished, ask;
-  const say = (state, text, todo = [], next = null) => ({ state, text, todo, next, ...(unfinished && { open: true }), ...(ask && { ask }) });
+  if (!rehab.plan.level) return isoState(daily, rehab, sessionStartDay({ start: now }), logs, lib, now);
+  const { level, step, at, stepAt, newAt } = rehab.plan, levels = lib.KNEE_PLAN.levels, jump = level === 3;
   // Interruption en cours : dates du plan, « Reprise à réévaluer » plus bas. Interruption passée : tout repart du retour
-  const pause = kneeBreak(logs, rehab.plan, now, daily), since = pause ? '' : planSince(logs, rehab.plan, now, daily);
-  const all = planLogs(logs, true), last = list => { const i = list.findLastIndex(l => l.done); return { ref: list[i], open: list.slice(i + 1) }; };
-  const { ref: found, open } = last(all.filter(({ date, knees: { plan: p } }) => date >= stepAt && p.role === (jump ? 'jump' : 'level') && p.level === level && p.step === step)), ref = found?.date >= since ? found : null;
-  // Niveau 3 : la force maintenue doit rester tolérée
-  const force = last(all.filter(l => jump && l.date >= at && l.knees.plan.role === 'force')), left = l => planOpen(l, now);
-  const { why, miss, ask: due } = ref ? planRead(ref, rehab, lib, now) : { why: [], miss: open.some(left) ? [] : ['première séance à cette étape'] };
-  for (const l of open) why.push(...planRead(l, rehab, lib).why);
-  for (const l of [force.ref, ...force.open]) if (l) why.push(...planRead(l, rehab, lib).why.map(t => 'Séance de force, ' + t));
-  why.push(...isoWhy(logs, rehab, daily, now, since));
-  unfinished = [...open, ...force.open].some(left); ask = due && ref.k;
+  const pause = kneeBreak(logs, rehab.plan, now, daily), since = pause ? '' : planSince(logs, rehab.plan, now, daily), left = l => !l.done && planOpen(l, now);
+  const all = kneeLogs(logs), here = ({ date, start, knees: { plan: p } }) => p && date >= stepAt && !(start < newAt) && p.role === (jump ? 'jump' : 'level') && p.level === level && p.step === step;
+  const i = all.findLastIndex(l => l.done && here(l) && l.date >= since), ref = all[i];
+  // Niveau 3 : la force maintenue doit rester tolérée, jugée sur sa dernière séance
+  const isForce = l => jump && l.knees.plan?.role === 'force', force = all.filter(l => isForce(l) && l.date >= at), n = force.findLastIndex(l => l.done);
+  const begun = all.slice(i + 1).filter(l => !l.done && here(l)), list = [...new Set([...readFrom(all, i, rehab).filter((l, j) => !j || !isForce(l)), ...begun, ...force.slice(Math.max(0, n))])], { why, miss: lack, ask } = readAll(list, rehab, lib, now, jump);
+  const miss = ref ? lack : begun.some(left) ? [] : ['première séance à cette étape'], unfinished = list.some(left);
+  const say = (state, text, todo = [], next = null) => ({ state, text, todo, next, ...(unfinished && { open: true }), ...(ref && ask && { ask }), ...((pause || fatigue >= 2) && { stay: true }) });
+  why.push(...isoWhy(logs, rehab, daily, now));
   if (why.length) return say('review', reviewText(why), miss);
   if (miss.length || unfinished) return say('missing', missText(miss, unfinished), miss);
   const todo = ref.knees.plan.ids.flatMap(id => {
@@ -1484,14 +1537,16 @@ function planState(logs, rehab, now, { light, fatigue, lib, daily }) {
     const clean = jump ? ref.knees.ex?.[id]?.ok !== false : effortOf(sets, ref.trendMeta?.[id]?.target) === 'up';
     return [sets.some(x => x.stop) ? name + 'séries sans arrêt' : !full && name + 'toutes les séries au haut de la fourchette', !clean && name + (jump ? 'réceptions propres sur toutes les séries' : 'RIR visé à la dernière série')].filter(Boolean);
   });
-  const end = step >= (level === 2 ? 2 : levels[level].steps.length - 1), dose = rehab.plan.dose[level]; // 2d facultative
-  if (dose && (dose.length !== ref.knees.plan.ids.length || dose.some(x => ref.knees.adj[x.id]?.s !== x.s))) todo.push('première séance avec ces réglages');
+  const end = step >= (level === 2 ? 2 : levels[level].steps.length - 1); // 2d facultative
+  const changed = (dose, l) => dose && l && (dose.length !== l.knees.plan.ids.length || dose.some(x => l.knees.adj[x.id]?.s !== x.s));
+  if (changed(rehab.plan.dose[level], ref)) todo.push('première séance avec ces réglages');
+  if (changed(rehab.plan.force?.dose, force[n])) todo.push('première séance de force avec ces réglages');
   if (light) todo.push('fin de la semaine allégée');
   if (fatigue >= 2) todo.push('fatigue en baisse');
   const wait = (from, where) => (dayDiff(from > since ? from : since, sessionStartDay({ start: now })) >= 7 ? [] : ['7 jours ' + (since > from ? 'depuis la reprise' : where)]);
   todo.push(...new Set([...wait(stepAt, 'à cette étape'), ...(end && !jump ? wait(at, 'à ce niveau') : [])]));
   if (pause) return say('hold', `Reprise à réévaluer : ${pause} jours sans séance du programme. Refais le point sur tes genoux, les exercices et la dose.`, ['reprise à confirmer', ...todo]);
-  if (todo.length) return say('hold', 'Séance tolérée. Garde les réglages actuels.', todo);
+  if (todo.length) return say('hold', `Séance tolérée.${fatigue >= 2 ? ' Fatigue signalée.' : ''} Garde les réglages actuels.`, todo);
   if (!end) return say('go', `Séance tolérée, objectif atteint. Étape suivante possible : ${levels[level].steps[step + 1].id}.`, [], { step: step + 1 });
   return jump ? say('go', 'Dernière étape du programme tolérée.') : say('go', `Séance tolérée, objectif atteint. Niveau suivant possible après le test : ${levels[level + 1].n}.`, [], { level: level + 1 });
 }
@@ -1508,6 +1563,14 @@ function levelCheck({ plan, max }, test, slots) {
   if (!(slots >= 2)) out.push('deux séances genou par semaine');
   return out;
 }
+// Hausses d'un réglage a à un réglage b, par nature. quads = exercices de quadriceps du programme : celui qui n'est plus remplacé revient avec son ancienne charge
+function planRises(a, b, quads) {
+  const [x, y] = [a.plan, b.plan], sum = list => list.reduce((n, e) => n + e.s * (e.sec || 1) * (e.n || 1), 0);
+  const more = (was = [], now = []) => x.level === y.level && (sum(now) > sum(was) || now.some(e => { const old = was.find(o => o.id === e.id); return old && ['s', 'sec', 'n'].some(k => e[k] > old[k]); }));
+  const kept = id => !a.ids.includes(id) && (!x.quads || x.quads.some(q => q.split('|')[1] === id));
+  return [more(x.dose[x.level], y.dose[y.level]) && (y.level ? 'séries' : 'dose des prises'), more(x.force?.dose, y.force?.dose) && 'séries de force', quads.some(id => !b.ids.includes(id) && !kept(id)) && 'exercices du programme repris',
+    y.level && y.slots > x.slots && 'séances genou', y.jumps > x.jumps && 'séances de sauts', b.max > a.max && 'seuil de douleur'].filter(Boolean);
+}
 // Change d'étape, to = { step }, ou de niveau, to = { level, step }. Le même objet est rendu si la cible est invalide ou déjà en cours,
 // deux niveaux plus haut, ou sans dose pour les niveaux 1 à 3
 function planMove(rehab, to, { today, why, manual, dose, lib }) {
@@ -1518,10 +1581,11 @@ function planMove(rehab, to, { today, why, manual, dose, lib }) {
   if (!plan) return rehab;
   return { ...rehab, plan, hist: cleanHist([...(rehab.hist || []), { at: today, what: other ? 'niveau' : 'étape', from: nameOf(p.level, p.step), to: name, why, ...(manual && { manual }) }]) };
 }
-// Reprise après une interruption : délais remis à zéro, anciennes charges écartées par planPast(). Date illisible : le même objet est rendu
-function planResume(rehab, today) {
-  const plan = cleanPlan({ ...rehab.plan, resumeAt: today, stepAt: today });
-  return plan ? { ...rehab, plan, hist: cleanHist([...(rehab.hist || []), { at: today, what: 'reprise' }]) } : rehab;
+// Reprise après une interruption ou une pause : délais remis à zéro, nouvelle séance demandée, anciennes charges écartées par planPast().
+// now : fin d'une pause, une séance du même jour commencée avant ne compte pas. Date illisible : le même objet est rendu
+function planResume(rehab, today, now) {
+  const { pause, ...rest } = rehab.plan, plan = cleanPlan({ ...rest, resumeAt: today, stepAt: today, ...(pause && { newAt: now }) });
+  return plan ? { ...rehab, plan, hist: cleanHist([...(rehab.hist || []), { at: today, what: pause ? 'fin de pause' : 'reprise' }]) } : rehab;
 }
 
 // Pose le réglage du jour sur un exercice du programme, sans toucher au programme. e.rehab présent = exercice suivi
@@ -1540,7 +1604,8 @@ function kneePast(past, logs, e, sid, rehab, curKey, now, daily) {
   const [key, start] = Object.entries(logs).filter(([k, l]) => { const a = l.knees?.adj?.[id]; return l.done && k.endsWith('|' + sid) && (a?.off || a?.hold); })
     .map(([k, l]) => [k.split('|')[0], l.start || 0]).sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]).at(-1) || [''];
   const day = rehab?.ids.includes(id) && isoDays(daily).at(-1);
-  return own.filter(t => (t.key > key || (t.key === key && t.start > start)) && (!day || afterTakes(calendarDate(logs[t.k]) || t.key, t.start, day, daily)));
+  const kept = own.filter(t => (t.key > key || (t.key === key && t.start > start)) && (!day || afterTakes(calendarDate(logs[t.k]) || t.key, t.start, day, daily)));
+  return e.rehab && rehab?.on && rehab.plan?.on ? capPain(kept, logs, e, sid, rehab, curKey) : kept;
 }
 
 // Relevés des séances suivies, du plus ancien au plus récent, et des journées de prises si daily est donné (iso, k = le jour). Une mesure absente reste absente
@@ -1722,7 +1787,7 @@ function swapEx(orig, c, tags = []) {
 
 // ---------- Rééducation du genou : exercices par niveau (KNEE_PLAN de catalogue.js, hors CATALOGUE) ----------
 const planDef = (id, lib) => lib.CATALOGUE.find(e => e.id === id) || lib.KNEE_PLAN.ex.find(e => e.id === id);
-const planName = (id, lib) => planDef(id, lib)?.n || id;
+const planName = (id, lib) => (planDef(id, lib) || P?.sessions.flatMap(s => s.ex).find(e => e.id === id))?.n || id;
 
 // Format d'un programme, sans consigne de morphologie : elle n'impose ni hauteur de cale ni profondeur
 function planEx(id, lib, { level, step, s }) {
@@ -2670,6 +2735,8 @@ function migrate(d, defaultProgram, today, lib) {
   // Programme en attente de sa date de début
   const next = profile && d.next && !validateProgram(d.next).length ? undated(d.next) : null;
   const rehab = profile && cleanRehab(d.rehab, lib);
+  // Programme guidé réglé avant ce contrôle (V130) : ses réglages valent pour ce programme s'il contient encore tous les exercices remplacés
+  if (rehab?.plan && !rehab.plan.quads) { const p = program || defaultProgram, ids = p.sessions.flatMap(s => s.ex.map(e => e.id)); rehab.plan.quads = rehab.ids.every(id => ids.includes(id)) ? quadParts(p, rehab.ids) : []; }
   // Prises illisibles retirées, le reste du jour gardé tel quel
   const daily = Object.fromEntries(Object.entries(isObj(d.daily) ? d.daily : {}).map(([k, v]) => {
     if (!isObj(v) || !('iso' in v)) return [k, v];
@@ -2679,4 +2746,4 @@ function migrate(d, defaultProgram, today, lib) {
   return { v: 2, ...(rehab && { rehab }), ...(earlyEdit && {earlyEdit}), ...(isDate(d.earlyStart) && d.earlyStart<=today && {earlyStart:d.earlyStart}), logs, daily, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { KNEE_SID, cleanPlan, cleanRehab, cleanKnees, cleanIso, isoPending, isoState, adjFor, kneeSids, withKneeSession, dayGaps, bestDow, kneeSoon, planVolume, quadsDone, kneeSeen, kneeRole, kneeDay, kneeStart, kneeExs, planHint, planState, levelCheck, planMove, planResume, kneeBreak, kneePending, kneeZones, kneeVerdict, capHint, rehabEx, isHold, hasAdj, kneePast, adjOk, kneeSwap, kneeRows, kneeGap, cutOffer, volumeOffer, addedSetTarget, cleanVolume, practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, calendarInitials, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, planEx, planChoices, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, tempoSteps, guideAt, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { KNEE_SID, cleanPlan, cleanRehab, cleanKnees, cleanIso, isoPending, isoState, adjFor, kneeSids, withKneeSession, dayGaps, bestDow, kneeSoon, planVolume, quadsDone, kneeSeen, kneeRole, kneeDay, kneeStart, kneeExs, planHint, planState, levelCheck, planRises, planMove, planResume, kneeBreak, jumpBreak, rehabFor, quadsOf, quadParts, strictest, kneePending, kneeZones, kneeVerdict, capHint, rehabEx, isHold, hasAdj, kneePast, adjOk, kneeSwap, kneeRows, kneeGap, cutOffer, volumeOffer, addedSetTarget, cleanVolume, practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, calendarInitials, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, planEx, planChoices, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, tempoSteps, guideAt, isRir, navyBodyFat, getProgram: () => P };
