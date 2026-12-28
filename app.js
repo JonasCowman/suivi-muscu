@@ -606,7 +606,7 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, two, ssr }) {
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
   h += `<div><span class="tag c">${n} x ${rangeTxt(r)}${sec ? ' s' : ''}</span>${sec || e.jump ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))} · dernière série</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${e.plan ? `<span class="tag">Rééducation · étape ${stepId(e.level, e.step)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
-  if (hint.knee && !log.done) h += `<div class="banner ${KNEE_STATES[hint.knee.state][0]}" style="margin:10px 0 0"><b>${KNEE_STATES[hint.knee.state][1]}</b><br>${esc(hint.knee.text.replace(OPEN_SES, 'une nouvelle séance complète, la dernière n\'est pas terminée'))}</div>`;
+  if (hint.knee && !log.done) h += `<div class="banner ${KNEE_STATES[hint.knee.state][0]}" style="margin:10px 0 0"><b>${KNEE_STATES[hint.knee.state][1]}</b><br>${esc(hint.knee.text)}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   if (hint.noRir && !hint.blockAdvice && !log.done && !isRir((log.ex[e.id] || [])[n - 1]?.rir)) h += `<div class="banner mid" style="margin:10px 0 0"><b>⚠ Hausse de charge en attente</b><br>Tu as atteint le haut de la fourchette, mais le RIR de la dernière série n’a pas été noté. Refais l’objectif et note-le aujourd’hui : la hausse sera proposée si l’effort est dans la cible.</div>`;
   if (!sec) h += volumeActions(e, s, log);
@@ -1107,8 +1107,8 @@ function toggleSet(exId, i) {
 const KNEE_SIDES = { l: 'Gauche', r: 'Droit' };
 const KNEE_STATES = { review: ['high', '⚠ Charge à revoir'], missing: ['mid', '… Bilan incomplet'], ok: ['info', '✓ Séance tolérée'] };
 // Deux listes gauche / droit. « – » = pas de réponse : un curseur partirait de 0 et ferait passer un oubli pour une absence de douleur
-// Programme guidé : le genou suivi seulement, sauf pour corriger un relevé (all)
-const kneePair = (v, attrs, what, all) => `<div class="grid2 knee">${kneeSidesOf(!all && planOn()).map(([k]) => [k, KNEE_SIDES[k]]).map(([k, l]) => `<label class="mut">${l}<select ${attrs} data-side="${k}" aria-label="Genou ${l.toLowerCase()}, ${what}, de 0 à 10"><option value="">–</option>${[...Array(11).keys()].map(n => `<option value="${n}"${v[k] === n ? ' selected' : ''}>${n}${n === 0 ? ' · aucune' : n === 10 ? ' · maximale' : ''}</option>`).join('')}</select></label>`).join('')}</div>`;
+// sides : le genou suivi par le programme guidé, les deux sans programme
+const kneePair = (v, attrs, what, sides = kneeSidesOf(planOn())) => `<div class="grid2 knee">${sides.map(([k]) => [k, KNEE_SIDES[k]]).map(([k, l]) => `<label class="mut">${l}<select ${attrs} data-side="${k}" aria-label="Genou ${l.toLowerCase()}, ${what}, de 0 à 10"><option value="">–</option>${[...Array(11).keys()].map(n => `<option value="${n}"${v[k] === n ? ' selected' : ''}>${n}${n === 0 ? ' · aucune' : n === 10 ? ' · maximale' : ''}</option>`).join('')}</select></label>`).join('')}</div>`;
 
 const kneeToday = (s, log) => kneeDay(s.id, log, db.rehab, LIBRARY, kneeSids(P, db.rehab));
 // Séance de sauts : liste sans réponse d'avance, comme les notes
@@ -1134,8 +1134,10 @@ function viewKneePeak(e, log) {
 function viewKneeCard() {
   const k = db.rehab?.on && kneePending(db.logs, Date.now());
   if (!k) return '';
-  const { pre, end } = db.logs[k].knees, h = Math.round((Date.now() - end) / 3600e3), when = h < 48 ? h + ' h' : Math.round(h / 24) + ' jours';
-  return `<div class="card" id="kneePost"><div class="disp">Comment vont tes genoux ?</div><div class="mut">${esc(calendarName(k))} · terminée il y a ${when}</div><div style="margin-top:6px">Même geste : <b>${esc(pre?.ref || db.rehab.ref)}</b></div>${kneePair({}, '', 'douleur après la séance')}<div class="err" role="alert" id="err-knee"></div><div class="row" style="margin-top:10px"><button class="primary" style="flex:1" data-a="knee-post" data-k="${esc(k)}">Enregistrer</button><button style="flex:1" data-a="knee-skip" data-k="${esc(k)}">Geste non refait</button></div></div>`;
+  // Séance ou programme guidé : genoux notés avant cette séance, sinon ceux suivis aujourd'hui
+  const { pre, end, plan } = db.logs[k].knees, noted = plan || planOn() ? kneeSidesOf().filter(([s]) => pre?.[s] !== undefined) : [];
+  const h = Math.round((Date.now() - end) / 3600e3), when = h < 48 ? h + ' h' : Math.round(h / 24) + ' jours';
+  return `<div class="card" id="kneePost"><div class="disp">Comment vont tes genoux ?</div><div class="mut">${esc(calendarName(k))} · terminée il y a ${when}</div><div style="margin-top:6px">Même geste : <b>${esc(pre?.ref || db.rehab.ref)}</b></div>${kneePair({}, '', 'douleur après la séance', noted.length ? noted : undefined)}<div class="err" role="alert" id="err-knee"></div><div class="row" style="margin-top:10px"><button class="primary" style="flex:1" data-a="knee-post" data-k="${esc(k)}">Enregistrer</button><button style="flex:1" data-a="knee-skip" data-k="${esc(k)}">Geste non refait</button></div></div>`;
 }
 
 // Note choisie pendant la séance : une valeur vide retire la note
@@ -1201,7 +1203,7 @@ function editKnees(k) {
   const log = db.logs[k], n = log?.knees;
   if (!n?.adj) return;
   const ids = Object.keys(n.adj).filter(id => n.ex?.[id] || Object.keys(log.ex).some(x => x === id || x === id + HOLD || x === log.swap?.[id])), name = id => exById(id)?.n || db.oldEx[id]?.n || id;
-  const block = (key, title, v, ref, more = '') => `<fieldset data-block="${esc(key)}"><legend>${esc(title)}</legend>${ref === undefined ? '' : `<label class="mut">Geste<input type="text" maxlength="40" name="ref" value="${esc(ref)}"></label>`}${kneePair(v, '', esc(title), true)}${more}</fieldset>`;
+  const block = (key, title, v, ref, more = '') => `<fieldset data-block="${esc(key)}"><legend>${esc(title)}</legend>${ref === undefined ? '' : `<label class="mut">Geste<input type="text" maxlength="40" name="ref" value="${esc(ref)}"></label>`}${kneePair(v, '', esc(title), kneeSidesOf())}${more}</fieldset>`;
   const dlg = document.createElement('dialog');
   dlg.className = 'hist-dialog knee';
   dlg.setAttribute('aria-labelledby', 'knee-title');
@@ -1374,13 +1376,22 @@ const KNEE_CARE = [
 const outLink = ({ t, url }) => `<a href="${esc(url)}" target="_blank" rel="noopener">${esc(t)}</a>`;
 const bullets = list => (list.length ? `<ul>${list.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : '');
 const wideBtn = (a, label, v, cls = '') => `<button class="${cls}" style="width:100%;margin-top:8px" data-a="${a}"${v === undefined ? '' : ` data-v="${v}"`}>${label}</button>`;
-// L'appli ne clôt que la semaine en cours : une ancienne séance ouverte ne peut plus être terminée
-const OPEN_SES = 'séance à terminer', planLine = t => (t === OPEN_SES ? 'Séance non terminée. Une nouvelle séance complète suffit.' : t.replace(/^./, c => c.toUpperCase()));
+const capital = t => t.replace(/^./, c => c.toUpperCase());
 const stepText = (level, step) => { const { r, tempo, tip } = LIBRARY.KNEE_PLAN.levels[level].steps[step]; return [r && `${r.join(' à ')} répétitions`, tempo && 'tempo ' + tempo, tip && tip.toLowerCase()].filter(Boolean).join(', '); };
 const doseText = (level, step, dose = []) => dose.map(({ id, s }) => { const e = planEx(id, LIBRARY, { level, step, s }); return `${e.n} : ${s} × ${rangeTxt(e.r)}${e.unit === 's' ? ' s' : ''}`; });
 // Exercices en place, force gardée comprise au niveau 3
 const planDoses = p => bullets([...doseText(p.level, p.step, p.dose[p.level]), ...(p.level === 3 && p.force ? doseText(2, p.force.step, p.force.dose).map(t => 'Force · ' + t) : [])]);
-const planText = p => [p.level && `${p.slots} séance${p.slots > 1 ? 's' : ''} par semaine`, ...(p.dose[p.level] || []).map(x => `${planName(x.id, LIBRARY)} × ${x.s}`)].filter(Boolean).join(' · ');
+// Textes de l'historique : réglage complet, puis différences entre deux suivis a et b
+const planText = p => [p.level && `${p.slots} séance${p.slots > 1 ? 's' : ''} par semaine${p.dow === undefined ? '' : `, dont une ajoutée le ${WEEK_DAYS[p.dow].toLowerCase()}`}${p.level === 3 ? `, ${p.jumps} de sauts` : ''}`, ...(p.dose[p.level] || []).map(x => `${planName(x.id, LIBRARY)} × ${x.s}`)].filter(Boolean).join(' · ');
+function planDiff(a, b) {
+  const [x, y] = [a.plan, b.plan], was = x.dose[x.level] || [], now = y.dose[y.level], put = (label, u, v) => u !== v && `${label} ${u} → ${v}`, less = (l, m) => l.filter(e => !m.includes(e));
+  const side = p => ({ l: 'gauche', r: 'droit', b: 'les deux' })[p.sides], day = p => (p.dow === undefined ? 'aucun' : WEEK_DAYS[p.dow].toLowerCase()), name = id => progExs().find(e => e.id === id)?.n || planName(id, LIBRARY), old = id => was.find(e => e.id === id);
+  return [put('Genou suivi', side(x), side(y)), put('Geste', a.ref, b.ref), put('Seuil', a.max, b.max),
+    ...less(b.ids, a.ids).map(id => 'Remplacé en plus : ' + name(id)), ...less(a.ids, b.ids).map(id => 'Plus remplacé : ' + name(id)),
+    ...now.filter(e => !old(e.id)).map(e => `Ajouté : ${planName(e.id, LIBRARY)} × ${e.s}`), ...was.filter(e => !now.some(z => z.id === e.id)).map(e => 'Retiré : ' + planName(e.id, LIBRARY)),
+    ...now.filter(e => old(e.id) && old(e.id).s !== e.s).map(e => `${planName(e.id, LIBRARY)} ${old(e.id).s} → ${e.s} séries`),
+    put('Séances genou', x.slots, y.slots), put('Jour ajouté', day(x), day(y)), put('Séances de sauts', x.jumps, y.jumps), put('Pause du tempo X', x.delay + ' s', y.delay + ' s')].filter(Boolean).map(t => t + '.');
+}
 const planHist = (r, h) => ({ ...r, hist: cleanHist([...(r.hist || []), { at: today(), ...h }]) });
 // « Garder la séance actuelle » : suggestion fermée pour la journée
 const planKept = r => (r.hist || []).some(x => x.at === today() && x.what === 'maintien' && x.from === stepId(r.plan.level, r.plan.step));
@@ -1412,45 +1423,58 @@ function viewPlanEntry() {
 // ---- Réglages : une page, puis un aperçu ----
 function planDraft(to) {
   const r = db.rehab, p = planOn(), level = to ?? p?.level, own = planQuads().map(e => e.id);
-  return { level, to: to !== undefined, sides: p?.sides, ref: r?.ref || '', max: r?.max ?? null, ids: p ? r.ids.filter(id => own.includes(id)) : [], ex: structuredClone(p?.dose[level] || []),
+  const d = { level, to: to !== undefined, sides: p?.sides, ref: r?.ref || '', max: r?.max ?? null, ids: p ? r.ids.filter(id => own.includes(id)) : [], ex: structuredClone(p?.dose[level] || []),
     slots: p?.level ? p.slots : undefined, dow: p?.dow, jumps: p?.level === 3 ? p.jumps : undefined, delay: p?.delay ?? 2, test: { force: {} } };
+  // En montant, rien n'est coché d'avance. En descendant, la dose connue, sans exercice déconseillé ou masqué
+  if (to > p?.level) d.ex = [];
+  return planDrop(d);
 }
-// Nombres de séances genou possibles : celles du programme (3 au plus), et une de plus si withKneeSession() peut la placer
+// Exercices du niveau selon planChoices(). can : à cocher. Celui en place au niveau en cours reste modifiable, même déconseillé depuis
+function planPicks(d) {
+  const prof = db.profile, kept = d.to ? [] : (planOn()?.dose[d.level] || []).map(x => x.id);
+  return planChoices(d.level, LIBRARY, { tags: profTags(), equipment: prof.equipment, refused: prof.refused || [], seen: kneeSeen(db.logs, { ...db.rehab, plan: { sides: d.sides || 'b' } }) })
+    .map(c => { const off = ['out', 'hidden'].includes(c.group), can = !off || kept.includes(c.id); return { ...c, can, group: off && can ? 'out' : c.group }; });
+}
+// Retire un exercice devenu impossible à cocher (refusé dans « Mon corps », autre genou suivi)
+function planDrop(d) {
+  if (d.ex.length) { const ok = planPicks(d).filter(c => c.can).map(c => c.id); d.ex = d.ex.filter(x => ok.includes(x.id)); }
+  return d;
+}
+// Nombres de séances genou possibles. own = séances du programme qui ont un exercice remplacé. Une de plus si withKneeSession() peut la placer ;
+// dès 3 au programme, 2 ou 3 au choix : les autres gardent leurs exercices (kneeSids)
 function planSlots(d) {
-  const p = baseProgram(), own = Math.min(3, kneeOwn(p, d).length), some = level => [{ id: LIBRARY.KNEE_PLAN.levels[level].ids[0], s: 1 }];
+  const p = baseProgram(), own = kneeOwn(p, d).length, some = level => [{ id: LIBRARY.KNEE_PLAN.levels[level].ids[0], s: 1 }];
   const more = own && own < 3 && d.level && withKneeSession(p, { on: true, ids: d.ids, plan: { on: true, level: d.level, step: 0, slots: own + 1, jumps: 1, dose: { [d.level]: some(d.level) }, force: { step: 0, dose: some(2) } } }, LIBRARY) !== p;
-  return more ? [own, own + 1] : [own];
+  return { own, list: more ? [own, own + 1] : own > 2 && d.level ? [2, 3] : [Math.min(3, own)] };
 }
-const planCount = d => { const list = planSlots(d); return list.length < 2 ? list[0] : list.find(n => n === d.slots); };
+const planCount = d => { const { list } = planSlots(d); return list.length < 2 ? list[0] : list.find(n => n === d.slots); };
 // Séance ajoutée à un programme qui a des jours : jour choisi, sinon jour proposé. undefined : aucun jour à enregistrer
-const planExtra = d => { const [own, more] = planSlots(d); return !!more && planCount(d) > own; };
+const planExtra = d => planCount(d) > planSlots(d).own;
 const hasDays = () => baseProgram().sessions.some(s => s.dow !== undefined);
 const planDow = d => (planExtra(d) && hasDays() ? d.dow ?? bestDow(baseProgram(), { ids: d.ids, plan: { level: d.level, jumps: d.jumps || 1 } }) ?? undefined : undefined);
 
-// Exercices du niveau, groupés par planChoices(). Ceux déjà en place restent modifiables, même déconseillés depuis
+// Exercices du niveau, par groupe
 function planExList(d) {
-  const kept = (planOn()?.dose[d.level] || []).map(x => x.id), prof = db.profile, answers = Object.keys(prof.morpho || {}).length;
-  const all = planChoices(d.level, LIBRARY, { tags: profTags(), equipment: prof.equipment, refused: prof.refused || [], seen: kneeSeen(db.logs, { ...db.rehab, plan: { sides: d.sides || 'b' } }) });
-  const can = c => !['out', 'hidden'].includes(c.group) || kept.includes(c.id), count = list => { const n = {}; for (const c of list) { const w = c.why.split(' · ')[0]; n[w] = (n[w] || 0) + 1; } return Object.entries(n).map(([w, x]) => `${w.toLowerCase()} (${x})`).join(', '); };
+  const all = planPicks(d), answers = Object.keys(db.profile.morpho || {}).length, count = list => { const n = {}; for (const c of list) { const w = c.why.split(' · ')[0]; n[w] = (n[w] || 0) + 1; } return Object.entries(n).map(([w, x]) => `${w.toLowerCase()} (${x})`).join(', '); };
   const body = `<button class="ghost" style="width:100%;margin-top:8px" data-a="gen-open" data-keep="1">Ouvrir « Mon corps » et « Ma salle » ›</button>`;
-  if (!all.some(can)) return `<div class="banner mid">Aucun exercice possible à ce niveau : ${count(all)}. Garde le suivi libre, ou change ce filtre.</div>${body}`;
+  if (!all.some(c => c.can)) return `<div class="banner mid">Aucun exercice possible à ce niveau : ${count(all)}. Garde le suivi libre, ou change ce filtre.</div>${body}`;
   const row = c => {
     const x = d.ex.find(y => y.id === c.id), why = [isHold(c.id) && rangeTxt(planDef(c.id, LIBRARY).r) + ' s', c.why].filter(Boolean).join(' · '), text = `<span>${esc(c.n)}${why ? `<span class="mut" style="display:block">${esc(why)}</span>` : ''}</span>`;
-    if (!can(c)) return `<div style="padding:8px 0">${text}</div>`;
+    if (!c.can) return `<div style="padding:8px 0">${text}</div>`;
     return `<label class="cfgchk"><input type="${d.level ? 'checkbox' : 'radio'}" name="kp-ex" data-kp="ex" data-v="${c.id}"${x ? ' checked' : ''}>${text}</label>${x ? `<label class="mut" style="display:block;margin:0 0 10px 34px">Séries par ${d.level ? 'séance' : 'prise'}, de 1 à 5<input type="number" inputmode="numeric" min="1" max="5" data-kp="s" data-v="${c.id}" value="${esc(x.s ?? '')}" aria-label="Séries de ${esc(c.n)}, de 1 à 5"></label>` : ''}`;
   };
   let h = [['seen', 'Bien tolérés'], ['best', 'Conseillés pour toi'], ['ok', 'Possibles'], ['out', 'Déconseillés']].map(([g, l]) => {
-    const list = all.filter(c => (c.group === 'hidden' && kept.includes(c.id) ? 'out' : c.group) === g);
+    const list = all.filter(c => c.group === g);
     return list.length ? `<div role="group" aria-label="${l}"><b style="display:block;margin-top:12px">${l}</b>${list.map(row).join('')}</div>` : '';
   }).join('');
-  const hid = all.filter(c => c.group === 'hidden' && !kept.includes(c.id));
+  const hid = all.filter(c => c.group === 'hidden');
   if (hid.length) h += `<div class="mut" style="margin-top:8px">${hid.length} exercice${hid.length > 1 ? 's' : ''} masqué${hid.length > 1 ? 's' : ''} : ${count(hid)}.</div>`;
   // Morphologie : niveaux 1 et 2 seulement (V3 § 3)
   return h + (answers || !LIBRARY.KNEE_PLAN.levels[d.level].steps[0].tempo ? '' : `<div class="mut" style="margin-top:8px">Liste neutre : « Mon corps » n'a pas de réponse.</div>${body}`);
 }
 
 function viewPlanForm(d) {
-  const p = planOn(), K = LIBRARY.KNEE_PLAN, lv = K.levels[d.level], up = d.to && d.level > p.level;
+  const p = planOn(), K = LIBRARY.KNEE_PLAN, lv = K.levels[d.level], up = d.to && d.level > p.level, step = p && !d.to ? p.step : 0;
   const pick = (k, label, opts, cur, note = '') => `<fieldset><legend>${label}</legend>${note && `<div class="mut">${note}</div>`}<div class="seg">${opts.map(([v, l]) => `<label><input type="radio" name="kp-${k}" data-kp="${k}" data-v="${v}" value="${v}"${v === cur ? ' checked' : ''}><span>${l}</span></label>`).join('')}</div></fieldset>`;
   const num = (v, label, val) => `<label class="mut">${label}<input type="number" inputmode="decimal" min="0" step="any" data-kp="force" data-v="${v}" value="${esc(val ?? '')}"></label>`;
   let h = `<h2>${d.to ? `Passer au niveau ${d.level} · ${lv.n}` : p ? 'Modifier les réglages' : 'Régler le programme'}</h2><div class="card knee">`;
@@ -1467,13 +1491,13 @@ function viewPlanForm(d) {
     h += `<fieldset><legend>Exercices remplacés</legend><div class="mut">Ils laissent leur place aux exercices du niveau. Les autres exercices ne bougent pas.</div>${planQuads().map(e => `<label class="cfgchk"><input type="checkbox" data-kp="id" data-v="${e.id}"${d.ids.includes(e.id) ? ' checked' : ''}><span>${esc(e.n)}</span></label>`).join('')}<button class="ghost" style="width:100%" data-a="kp-all">Tout cocher</button></fieldset>`;
   }
   if (lv) {
-    h += `<fieldset><legend>Exercices du niveau ${d.level}</legend><div class="mut">${d.level ? 'Un ou deux exercices' : 'Un seul exercice'}.${d.level ? ` Étape ${lv.steps[0].id} : ${stepText(d.level, 0)}.` : ''}</div><div class="mut" style="margin-top:6px">Repère : ${lv.ref}. ${PRO}</div>${outLink(K.source)}${planExList(d)}</fieldset>`;
+    h += `<fieldset><legend>Exercices du niveau ${d.level}</legend><div class="mut">${d.level ? 'Un ou deux exercices' : 'Un seul exercice'}.${d.level ? ` Étape ${lv.steps[step].id} : ${stepText(d.level, step)}.` : ''}</div><div class="mut" style="margin-top:6px">Repère : ${lv.ref}. ${PRO}</div>${outLink(K.source)}${planExList(d)}</fieldset>`;
     if (d.level) {
-      const [own, more] = planSlots(d), n = planCount(d);
+      const { own, list } = planSlots(d), n = planCount(d), label = x => `${x}, ${x === own ? 'comme aujourd\'hui' : x > own ? 'une séance ajoutée' : own - x > 1 ? 'les autres gardent ton programme' : 'une séance garde ton programme'}`;
       h += !own ? '<div class="mut" style="margin-top:12px">Coche les exercices remplacés pour voir tes séances genou.</div>'
-        : more ? pick('slots', 'Séances genou par semaine', [[own, `${own}, comme aujourd'hui`], [more, `${more}, une séance ajoutée`]], n, 'La séance ajoutée est facultative.')
-          : `<div style="margin-top:12px">Séances genou par semaine : <b>${own}</b></div>`;
-      if (planExtra(d)) h += hasDays() ? `<label style="display:block;margin-top:12px">Jour de la séance ajoutée<select data-kp="dow"><option value="">À choisir</option>${[1, 2, 3, 4, 5, 6, 0].map(x => { const s = baseProgram().sessions.find(y => y.dow === x); return `<option value="${x}"${x === planDow(d) ? ' selected' : ''}>${WEEK_DAYS[x]}${s ? ' (déjà une séance)' : ''}</option>`; }).join('')}</select></label>` : '<div class="mut" style="margin-top:8px">Ton programme n\'a pas de jours. Laisse un jour plein entre deux séances genou, deux entre deux séances de sauts.</div>';
+        : list.length > 1 ? pick('slots', 'Séances genou par semaine', list.map(x => [x, label(x)]), n, own < 3 ? 'La séance ajoutée est facultative.' : '')
+          : `<div style="margin-top:12px">Séances genou par semaine : <b>${n}</b></div>`;
+      if (planExtra(d)) h += hasDays() ? `<label style="display:block;margin-top:12px">Jour de la séance ajoutée<select data-kp="dow">${planDow(d) === undefined ? '<option value="">À choisir</option>' : ''}${[1, 2, 3, 4, 5, 6, 0].map(x => { const s = baseProgram().sessions.find(y => y.dow === x); return `<option value="${x}"${x === planDow(d) ? ' selected' : ''}>${WEEK_DAYS[x]}${s ? ' (déjà une séance)' : ''}</option>`; }).join('')}</select></label>` : '<div class="mut" style="margin-top:8px">Ton programme n\'a pas de jours. Laisse un jour plein entre deux séances genou, deux entre deux séances de sauts.</div>';
       if (d.level === 3 && n) h += n === 3 ? pick('jumps', 'Séances de sauts par semaine', [[1, '1'], [2, '2']], d.jumps, 'Une séance de force est toujours gardée.') : `<div class="mut" style="margin-top:8px">${n === 2 ? 'Une séance de sauts, une séance de force.' : 'Une seule séance : des sauts, sans séance de force.'}</div>`;
     }
     if (d.level >= 2) h += `<label style="display:block;margin-top:12px">Montée rapide (X) : pause avant la répétition suivante<select data-kp="delay">${[1, 2, 3, 4].map(n => `<option value="${n}"${n === d.delay ? ' selected' : ''}>${n} s</option>`).join('')}</select></label>`;
@@ -1482,6 +1506,7 @@ function viewPlanForm(d) {
 }
 // Premier réglage manquant : [message, champ, exercice]. undefined : tout y est
 function planMiss(d) {
+  planDrop(d);
   const bad = d.ex.find(x => !isInt(x.s, 1, 5)), n = planCount(d);
   if (!d.to) {
     if (!d.sides) return ['Choisis le genou suivi : gauche, droit ou les deux.', 'sides'];
@@ -1505,48 +1530,55 @@ function planErr([msg, k, v]) {
   if (box) box.textContent = msg;
   f?.focus();
 }
+// Ce qui retient la montée dans le bilan de l'étape
+const planHold = st => [st.state === 'review' && 'charge à revoir', ...st.todo, st.open && 'séance complète à cette étape'].filter(Boolean);
 // Critères qui manquent pour monter, relus à chaque affichage et à la confirmation
 function planLack(d) {
   const p = planOn();
   if (!d.to || d.level < p.level) return [];
   const st = planNow(), steps = LIBRARY.KNEE_PLAN.levels[p.level].steps, end = p.level === 2 ? 2 : steps.length - 1;
-  const step = st.next?.level === d.level ? [] : [st.state === 'review' && 'charge à revoir', !p.level && 'tenues tolérées', p.step < end && `étape ${steps[end].id} tolérée`, ...st.todo].filter(Boolean);
+  const step = st.next?.level === d.level ? [] : [!p.level && 'tenues tolérées', p.step < end && `étape ${steps[end].id} tolérée`, ...planHold(st)].filter(Boolean);
   return [...new Set([...step, ...levelCheck(db.rehab, d.test, planCount(d))])];
 }
-// Résultats du test et motif, pour l'historique
-function planWhy(d, lack) {
-  const { l, r, force: { n, target, got }, land } = d.test, notes = [['gauche', l], ['droit', r]].filter(x => x[1] !== undefined).map(([k, v]) => `${k} ${v}/10`), out = [];
-  if (lack.length) out.push(`Critères manquants : ${lack.join(', ')}.`);
-  if (notes.length) out.push(`Squat sur une jambe : ${notes.join(', ')}.`);
-  if (n?.trim()) out.push(`Force : ${n.trim()}, ${got ?? '?'} pour ${target ?? '?'} visés.`);
-  if (land !== undefined) out.push(`Réception évaluée : ${land ? 'oui' : 'non'}.`);
-  if (d.tol !== undefined) out.push(`Semaine jugée tolérable : ${d.tol} séries.`);
-  return out.join(' ');
+const lackWhy = lack => `Critères manquants : ${lack.join(', ')}.`;
+// Confirmation d'une montée sans tous les critères, étape ou niveau
+const lackAsk = lack => `Critères manquants :\n${lack.map(x => '• ' + capital(x)).join('\n')}\n\nChanger quand même ? Ce sera noté comme un choix manuel.`;
+// Résultats du test, pour l'historique : avant les critères manquants, qui peuvent être longs
+function planTest({ l, r, force: { n, target, got }, land }) {
+  const notes = [['gauche', l], ['droit', r]].filter(x => x[1] !== undefined).map(([k, v]) => `${k} ${v}/10`), num = v => (v === undefined ? '?' : String(v).replace('.', ','));
+  return [notes.length && `Squat sur une jambe : ${notes.join(', ')}.`, n?.trim() && `Force : ${n.trim()}, ${num(got)} pour ${num(target)} visés.`, land !== undefined && `Réception évaluée : ${land ? 'oui' : 'non'}.`];
 }
-// Suivi obtenu si le brouillon est confirmé, pour l'aperçu et l'enregistrement. null : réglages refusés
-function planNext(d, why, manual) {
-  const r = db.rehab || kneeDraft(), p = planOn(), level = d.level, n = planCount(d) || 1, dose = d.ex.map(({ id, s }) => ({ id, s }));
-  const set = { slots: n, jumps: level === 3 && n === 3 ? d.jumps : 1, dow: planDow(d), delay: d.delay };
-  if (d.to) { const from = { ...r, plan: { ...p, ...set } }, out = planMove(from, { level }, { today: today(), why, manual, dose, lib: LIBRARY }); return out === from ? null : out; }
-  const plan = { level, step: 0, at: today(), stepAt: today(), ...p, on: true, sides: d.sides, ...set, dose: { ...p?.dose, [level]: dose } };
-  const out = cleanRehab(planHist({ ...r, on: true, since: r.since || today(), phaseAt: r.phaseAt || today(), ref: d.ref, max: d.max, ids: d.ids, plan }, { what: p ? 'réglages' : 'début', ...(p && { from: planText(p) }), to: planText(plan), why }), LIBRARY);
+// Suivi obtenu si le brouillon est confirmé, pour l'aperçu et l'enregistrement. lack = critères manquants acceptés. null : réglages refusés
+function planNext(d, lack = []) {
+  const r = db.rehab || kneeDraft(), p = planOn(), level = d.level, n = planCount(d) || 1, dose = d.ex.map(({ id, s }) => ({ id, s })), down = d.to && level < p.level;
+  const set = { slots: n, jumps: level === 3 && n === 3 ? d.jumps : 1, dow: planDow(d), delay: d.delay }, tol = d.tol !== undefined && `Semaine jugée tolérable : ${d.tol} série${d.tol > 1 ? 's' : ''}.`, text = list => list.filter(Boolean).join(' ');
+  if (d.to) {
+    const from = { ...r, plan: { ...p, ...set } }, why = text([...planTest(d.test), lack.length && lackWhy(lack), down && 'Retour choisi.', tol, `Réglage : ${planText({ ...from.plan, level, dose: { [level]: dose } })}.`]);
+    const out = planMove(from, { level }, { today: today(), why, manual: lack.length > 0 || down, dose, lib: LIBRARY });
+    return out === from ? null : out;
+  }
+  // free : suivi libre actif avant le programme, pour le retrouver à l'arrêt
+  const plan = { free: r.on === true, level, step: 0, at: today(), stepAt: today(), ...p, on: true, sides: d.sides, ...set, dose: { ...p?.dose, [level]: dose } };
+  const next = { ...r, on: true, since: r.since || today(), phaseAt: r.phaseAt || today(), ref: d.ref.trim(), max: d.max, ids: d.ids, plan }, why = text([...(p ? planDiff(r, next) : []), tol]);
+  // Réglages confirmés sans rien changer : rien à noter
+  const out = cleanRehab(p && !why ? next : planHist(next, { what: p ? 'réglages' : 'début', ...(!p && { to: planText(plan) }), why }), LIBRARY);
   return out?.plan ? out : null;
 }
 
 function viewPlanPreview(d) {
-  const R = planNext(d, ''), base = baseProgram(), p = planOn();
+  const R = planNext(d), base = baseProgram(), p = planOn();
   if (!R) return '';
-  const sids = kneeSids(base, R), list = withKneeSession(base, R, LIBRARY).sessions.filter(s => sids.includes(s.id)), role = sid => kneeRole(R.plan, sids, sid), name = sid => list.find(s => s.id === sid).name;
+  const sids = kneeSids(base, R), list = withKneeSession(base, R, LIBRARY).sessions.filter(s => sids.includes(s.id)), role = sid => kneeRole(R.plan, sids, sid), rest = kneeOwn(base, R).filter(s => !sids.includes(s.id)), name = sid => [...list, ...rest].find(s => s.id === sid).name;
   const vol = planVolume(base, R, LIBRARY), last = quadsDone(db.logs, addDays(wk(), -7), db.oldEx, LIBRARY), lack = planLack(d), kept = planQuads().filter(e => !R.ids.includes(e.id)).map(e => e.n);
-  const near = R.plan.level ? dayGaps(list.map(s => ({ sid: s.id, dow: s.dow, jump: role(s.id) === 'jump' }))) : [], sets = n => `${n} série${n > 1 ? 's' : ''}`, line = (l, v) => `<div class="row" style="padding:6px 0"><span>${l}</span><b style="text-align:right">${v}</b></div>`;
+  const near = R.plan.level ? dayGaps([...list, ...rest].map(s => ({ sid: s.id, dow: s.dow, jump: role(s.id) === 'jump' }))) : [], sets = n => `${n} série${n > 1 ? 's' : ''}`, line = (l, v) => `<div class="row" style="padding:6px 0"><span>${l}</span><b style="text-align:right">${v}</b></div>`;
   let h = `<h2>Aperçu · niveau ${R.plan.level}, étape ${stepId(R.plan.level, R.plan.step)}</h2><div class="card knee">${planDoses(R.plan)}
     <h2>Quadriceps par semaine</h2>${line('Programme enregistré', sets(vol.before))}${p ? line('Réglage actuel', sets(planVolume(base, db.rehab, LIBRARY).after)) : ''}${line('Avec ce réglage', sets(vol.after))}${R.plan.level === 3 ? line('Réceptions de saut, au plus', vol.landings) : ''}
     ${last === null ? line('Semaine dernière, faites', 'inconnu') + '<div class="mut">Volume de référence inconnu : fixe ta dose avec ton professionnel de santé.</div>' : line('Semaine dernière, faites', sets(last))}
     <label class="row" style="padding:6px 0"><span>Semaine que tu juges tolérable (séries), facultatif</span><input type="number" inputmode="numeric" min="0" max="99" style="width:84px;flex:none" data-kp="tol" value="${esc(d.tol ?? '')}"></label><div class="mut">Exercice sur une jambe : séries comptées par jambe. Tenues et sauts ne sont pas des séries.</div>
-    <h2>Séances genou</h2>${list.map(s => line(esc(s.name), [s.dow !== undefined && WEEK_DAYS[s.dow], R.plan.level ? PLAN_ROLES[role(s.id)] : 'Quadriceps de côté'].filter(Boolean).join(' · '))).join('')}
+    <h2>Séances genou</h2>${list.map(s => line(esc(s.name), [s.dow !== undefined && WEEK_DAYS[s.dow], R.plan.level ? PLAN_ROLES[role(s.id)] : 'Quadriceps de côté'].filter(Boolean).join(' · '))).join('')}${rest.length ? `<div class="mut">Garde${rest.length > 1 ? 'nt' : ''} ton programme : ${rest.map(s => esc(s.name)).join(', ')}.</div>` : ''}
     ${near.map(g => `<div class="banner mid"><b>⚠ Séances trop proches</b><br>${esc(name(g.a))} et ${esc(name(g.b))} : laisse ${g.need === 3 ? 'deux jours pleins entre deux séances de sauts' : 'un jour plein entre les deux'}.</div>`).join('')}
     <h2>Ce qui ne change pas</h2><div>Tes autres exercices, ton programme enregistré, tes cibles de nutrition et une séance déjà commencée.${kept.length ? ` Quadriceps gardés : ${kept.map(esc).join(', ')}.` : ''}</div></div>`;
-  if (lack.length) h += `<div class="banner mid knee"><b>⚠ Critères manquants</b>${bullets(lack.map(planLine))}<div style="margin-top:6px">Ce changement n'est pas conseillé. Il sera noté comme un choix manuel.</div></div>`;
+  if (lack.length) h += `<div class="banner mid knee"><b>⚠ Critères manquants</b>${bullets(lack.map(capital))}<div style="margin-top:6px">Ce changement n'est pas conseillé. Il sera noté comme un choix manuel.</div></div>`;
   return h + `<div class="err" role="alert" id="err-knee">${esc(ui.err.knee || '')}</div>${lack.length ? wideBtn('kp-ok', 'Changer quand même', 'manual') : wideBtn('kp-ok', 'Confirmer', 'ok', 'primary')}${wideBtn('kp-fix', '‹ Revenir aux réglages')}${wideBtn('kp-cancel', 'Annuler', undefined, 'ghost')}`;
 }
 
@@ -1559,18 +1591,19 @@ function planStatus(p) {
   if (!kneeSids(baseProgram(), r).length) return box('mid', '⚠ Aucun exercice suivi', 'Ton programme ne contient plus les exercices remplacés. Choisis-les à nouveau dans les réglages.');
   const st = planNow(), gap = p.level && kneeBreak(db.logs, p, Date.now()), left = st.next?.level ? levelCheck(r, undefined, kneeSids(P, r).length) : st.todo;
   return (gap ? box('mid', '↻ Reprise à réévaluer', `${gap} jours sans séance du programme. Refais le point sur tes genoux, les exercices et la dose.`) : '')
-    + (gap && st.state === 'hold' ? '' : box(...PLAN_STATES[st.state], (st.state === 'missing' && left.length ? '' : esc(st.text) + '<br>') + (left.length ? PLAN_LEFT[st.state] + bullets(left.map(planLine)) : '')));
+    + (gap && st.state === 'hold' ? '' : box(...PLAN_STATES[st.state], (st.state === 'missing' && left.length ? '' : esc(st.text) + '<br>') + (left.length ? PLAN_LEFT[st.state] + bullets(left.map(capital)) : '') + (st.open && (left.length || st.state === 'review') ? `<div>${LEFT_OPEN}</div>` : '')))
+    + (st.ask ? `<button style="width:100%;margin-top:8px" data-a="knee-edit" data-k="${esc(st.ask)}">Compléter le relevé</button>` : '');
 }
-// Accueil : seulement s'il y a quelque chose à faire ou à savoir
+// Accueil : seulement si une action est attendue. Jamais pour « Maintenir » ni pour une séance qui reste à faire
 function viewPlanHome() {
   const p = planOn(), open = wideBtn('kp-open', 'Ouvrir le programme guidé ›');
   if (db.rehab?.planError) return `<div class="card">${planBroken()}${open}</div>`;
   if (!p) return '';
-  const st = planNow();
-  return !p.pause && ((st.state === 'hold' && !st.todo.length) || (st.next && planKept(db.rehab))) ? '' : `<div class="card knee"><div class="disp">Rééducation · étape ${stepId(p.level, p.step)}</div>${planStatus(p)}${open}</div>`;
+  const r = db.rehab, st = planNow(), due = p.pause ? signOf(r) : !kneeSids(baseProgram(), r).length || (p.level && kneeBreak(db.logs, p, Date.now())) || st.state === 'review' || st.ask || (st.next && !planKept(r));
+  return !due ? '' : `<div class="card knee"><div class="disp">Rééducation · étape ${stepId(p.level, p.step)}</div>${planStatus(p)}${open}</div>`;
 }
-// Une hausse de charge est aussi proposée sur un exercice du niveau (texte de capHint)
-const planRise = () => kneeSids(P, db.rehab).some(sid => exsOf(P.sessions.find(s => s.id === sid), {}).some(e => e.plan && /^Hausse possible/.test(hintFor(e, sid, sessionDone(wk(), sid) ? addDays(wk(), 7) : wk()).text)));
+// Une hausse de charge est aussi proposée sur un exercice du niveau (capHint)
+const planRise = () => kneeSids(P, db.rehab).some(sid => exsOf(P.sessions.find(s => s.id === sid), {}).some(e => e.plan && hintFor(e, sid, sessionDone(wk(), sid) ? addDays(wk(), 7) : wk()).rise));
 
 function viewPlanLevel() {
   const r = db.rehab, p = planOn(), levels = LIBRARY.KNEE_PLAN.levels, lv = levels[p.level], id = stepId(p.level, p.step), lost = !kneeSids(baseProgram(), r).length, live = !p.pause && !lost, next = live && planNow().next;
@@ -1626,19 +1659,21 @@ function planClick(a, t) {
   if (a === 'kp-all') { d.ids = planQuads().map(e => e.id); return render(); }
   if (a === 'kp-view') { const bad = planMiss(d); if (bad) return planErr(bad); d.view = true; return go(); }
   if (a === 'kp-ok') {
-    const lack = planLack(d), down = d.to && d.level < p.level;
+    const lack = planLack(d);
+    if (d.tol !== undefined && !isInt(d.tol, 0, 99)) return planErr(['Semaine tolérable : un nombre entier de 0 à 99, ou laisse vide.', 'tol']);
     if (!!lack.length !== (v === 'manual')) return fail('Le bilan a changé. Relis l\'aperçu avant de confirmer.');
-    if (lack.length && !confirm(`Critères manquants :\n${lack.map(x => '• ' + planLine(x)).join('\n')}\n\nChanger quand même ? Ce sera noté comme un choix manuel.`)) return;
-    const next = planNext(d, planWhy(d, lack) || (down ? 'Retour choisi.' : ''), lack.length > 0 || down);
+    if (lack.length && !confirm(lackAsk(lack))) return;
+    const next = planNext(d, lack);
     if (!next) return fail('Réglages refusés. Reviens aux réglages et vérifie-les.');
     ui.kneeMode = null; return planSet(next);
   }
   if (a === 'kp-next' || a === 'kp-step') {
     // Bilan relu maintenant : une note corrigée depuis l'affichage compte
-    const n = +v, st = planNow(), ready = st.next?.step === n, lack = n > p.step && !ready ? [...new Set([...(st.state === 'review' ? ['charge à revoir'] : []), ...st.todo])] : [];
+    // Sans manque et sans être l'étape proposée : 2d, facultative
+    const n = +v, st = planNow(), ready = st.next?.step === n, back = n < p.step, lack = back ? [] : planHold(st), extra = p.level === 2 && n === 3;
     if (a === 'kp-next' && !ready) return fail('Le bilan a changé. Aucune étape n\'a été modifiée.');
-    if (a === 'kp-step' && !confirm(`Passer à l'étape ${stepId(p.level, n)} : ${stepText(p.level, n)} ?${p.level === 2 && n === 3 ? '\nÉtape facultative. ' + PRO : ''}${lack.length ? '\n\nCritères manquants :\n' + lack.map(x => '• ' + planLine(x)).join('\n') + '\n\nCe sera noté comme un choix manuel.' : ''}`)) return;
-    return planSet(planMove(r, { step: n }, { today: today(), why: ready ? 'Séance tolérée, objectif atteint.' : lack.length ? `Critères manquants : ${lack.join(', ')}.` : 'Retour choisi.', manual: !ready, lib: LIBRARY }));
+    if (a === 'kp-step' && !confirm(`Passer à l'étape ${stepId(p.level, n)} : ${stepText(p.level, n)} ?${extra ? '\nÉtape facultative. ' + PRO : ''}${lack.length ? '\n\n' + lackAsk(lack) : ''}`)) return;
+    return planSet(planMove(r, { step: n }, { today: today(), why: back ? 'Retour choisi.' : lack.length ? lackWhy(lack) : extra ? 'Étape facultative choisie, critères réunis.' : 'Séance tolérée, objectif atteint.', manual: back || lack.length > 0, lib: LIBRARY }));
   }
   if (a === 'kp-keep') return planSet(planHist(r, { what: 'maintien', from: stepId(p.level, p.step) }));
   if (a === 'kp-resume') return planSet(planResume(r, today()));
@@ -1654,9 +1689,9 @@ function planClick(a, t) {
   if (a === 'kp-forget') { const { planError, ...rest } = r; ui.kneeMode = null; return planSet(rest); }
   if (a === 'kp-stop') {
     // Retour décrit avec le suivi sans plan, puis remis en place si l'utilisateur refuse
-    const { plan, ...free } = r; let after;
-    db.rehab = free; try { after = kneeAfter(s => exsOf(s, {}, baseProgram()).filter(e => e.rehab)); } finally { db.rehab = r; }
-    if (!confirm(`Arrêter le programme guidé ? Ton programme reprend tel quel, avec le suivi libre. Séances, notes et décisions sont conservées.\n\nEnsuite :\n${after}`)) return;
+    const { plan, ...rest } = r, free = { ...rest, on: plan.free !== false }; let after;
+    db.rehab = free; try { after = free.on ? kneeAfter(s => exsOf(s, {}, baseProgram()).filter(e => e.rehab)) : kneeAfter(); } finally { db.rehab = r; }
+    if (!confirm(`Arrêter le programme guidé ? Ton programme redevient celui d'avant. ${free.on ? 'Le suivi libre reprend, avec sa phase.' : 'Le suivi libre reste désactivé, comme avant.'} Séances, notes et décisions sont conservées.\n\nEnsuite :\n${after}`)) return;
     ui.kneeMode = null; planSet(planHist(free, { what: 'arrêt', from: stepId(p.level, p.step) }));
   }
 }
