@@ -39,7 +39,13 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
 // Sans profil : programme neutre du générateur. DEFAULT_PROGRAM (31 semaines) ne sert qu'aux profils existants, voir migrate()
 function neutralProgram(sexe, start = nextMonday()) { return generateProgram({ equipment: Object.keys(EQUIPMENT), start, sexe }, LIBRARY).program; }
 function baseProgram() { return db.program || (db.profile ? DEFAULT_PROGRAM : neutralProgram(ui.setup.sexe)); }
-const applyProgram = () => setProgram(baseProgram(), db.profile && db.profile.start);
+// P = programme enregistré, plus la séance facultative du genou. Déjà commencée quand le suivi s'arrête : elle reste affichée jusqu'à sa fin
+function applyProgram() {
+  const p = withKneeSession(baseProgram(), db.rehab, LIBRARY), l = db.logs[trainingMonday(db, today()) + '|' + KNEE_SID];
+  const left = l?.start && !l.done && l.recorded && !p.sessions.some(s => s.id === KNEE_SID);
+  setProgram(left ? { ...p, sessions: [...p.sessions, l.recorded] } : p, db.profile && db.profile.start);
+  if (ui.sid && !P.sessions.some(s => s.id === ui.sid)) Object.assign(ui, { sid: null, open: null, focus: false });
+}
 
 const ui = { tab: 'dash', sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] }, nutri: { day: today(), q: '', food: null, grams: '', meal: null, form: null, msg: '', remote: null, searchMsg: '', seed: null, mealView: null, adding: null, edit: null, lib: false, lq: '', recipe: null, recipePick: false } };
 applyProgram();  // après ui : le programme neutre suit le sexe choisi au premier lancement
@@ -237,7 +243,7 @@ function viewNextWeek() {
     h += `<button class="primary" style="width:100%;min-height:44px;margin:12px 0" data-a="advance-week" data-key="${key}">Commencer cette semaine aujourd’hui</button>`;
   }
   if (db.pendingEdit) h += '<div class="banner info">Si tu commences en avance, les modifications prévues lundi s’appliqueront immédiatement et les objectifs seront recalculés.</div>';
-  for (const s of (db.pendingEdit?.program || P).sessions) {
+  for (const s of withKneeSession(db.pendingEdit?.program || baseProgram(), db.rehab, LIBRARY).sessions) {
     const known = !db.pendingEdit && (!started || sessionDone(wk(), s.id));
     h += `<h2>${esc(s.name)}</h2><div class="card">${known ? '' : '<div class="mut" style="padding-bottom:4px">Charges connues après ta séance de cette semaine.</div>'}${exsOf(s, {}, db.pendingEdit?.program).map(e => { if (e.rehab?.off) return `<div class="row" style="padding:5px 0"><span>${esc(e.n)}</span><span class="mut">Mis de côté</span></div>`; const rr = rangeFor(w, e); return `<div style="padding:5px 0"><div class="row"><span>${esc(e.n)}</span><span class="mut" style="white-space:nowrap">${setsFor(w, e, f)} × ${rangeTxt(rr)}${e.unit === 's' ? ' s' : e.jump ? '' : ` · RIR ${esc(rirFor(w, e, f))}`}</span></div>${known ? `<div class="mut">${esc(hintFor(e, s.id, from).text)}</div>` : ''}</div>`; }).join('')}</div>`;
   }
@@ -887,7 +893,7 @@ function doSwap(always) {
   } else {
     setSwap(log, origId, c.id);
     // Variante hors programme : nom et muscles gardés pour les courbes et la carte
-    if (!exById(c.id)) db.oldEx[c.id] = { n: c.n, muscles: c.muscles };
+    if (!baseProgram().sessions.some(x => x.ex.some(y => y.id === c.id))) db.oldEx[c.id] = { n: c.n, muscles: c.muscles };
   }
   if (log.plateau) delete log.plateau[e.id];
   ui.open = c.id; ui.swap = null; ui.swapPick = null;
@@ -1056,6 +1062,8 @@ function beginLog(log) {
   // Avant log.start : une séance commencée sans réglages figés est lue comme non suivie
   kneeStart(log, db.rehab, s.id, s.ex.map(e => e.id), kneeDay(s.id, log, db.rehab, LIBRARY, kneeSids(P, db.rehab)));
   log.start = Date.now();
+  // Absente du programme enregistré : gardée avec son journal, pour rester lisible après l'arrêt
+  if (s.id === KNEE_SID) log.recorded = { ...s, ex: exsOf(s, log) };
   for (const e of sessionState().exs) if (isHold(e.id) || e.plan) db.oldEx[e.id] = { n: e.n, muscles: e.muscles };
 }
 
@@ -1214,7 +1222,8 @@ function editKnees(k) {
 }
 
 // Réglages : brouillon ui.kn, enregistré par « Activer » ou « Enregistrer »
-const kneeList = () => { const all = P.sessions.flatMap(s => s.ex).filter((e, i, a) => a.findIndex(x => x.id === e.id) === i), knee = all.filter(e => (e.joints || []).includes('genoux')); return knee.length ? knee : all; };
+// Programme enregistré, ici et dans les adaptations : la séance facultative ne se règle pas par phase
+const kneeList = () => { const all = baseProgram().sessions.flatMap(s => s.ex).filter((e, i, a) => a.findIndex(x => x.id === e.id) === i), knee = all.filter(e => (e.joints || []).includes('genoux')); return knee.length ? knee : all; };
 function kneeDraft() {
   return ui.kn ||= db.rehab ? structuredClone(db.rehab) : { on: false, ref: '', max: null, ids: kneeList().map(e => e.id).filter(id => ['legext', 'hack', 'presse', 'split'].includes(id)), phase: 0, phases: ['Trouver une charge tolérée', 'Réintroduire le mouvement', 'Renforcer', 'Revenir aux gestes visés'].map(n => ({ n, adj: {} })) };
 }
@@ -1232,7 +1241,7 @@ function viewKneeAdj(d) {
   const num = (k, f, v, label, max) => `<label class="mut">${label}<input type="number" inputmode="numeric" min="1" max="${max}" data-kn="${f}" data-kk="${k}" value="${esc(v ?? '')}"></label>`;
   let h = `<h2>Adaptations</h2><div class="card knee"><label>Phase à régler<select data-kn="edit">${d.phases.map((x, j) => `<option value="${j}"${j === i ? ' selected' : ''}>${j + 1} · ${esc(x.n)}</option>`).join('')}</select></label>
     <label style="display:block;margin-top:10px">Nom<input type="text" maxlength="60" data-kn="name" value="${esc(p.n)}"></label><div class="mut" style="margin-top:8px">Les dosages sont à fixer avec ton kiné. Ton programme n'est pas modifié : l'appli garde toujours la consigne la plus prudente entre le programme et la phase.</div>`;
-  for (const s of P.sessions) {
+  for (const s of baseProgram().sessions) {
     const list = s.ex.filter(e => d.ids.includes(e.id));
     if (!list.length) continue;
     h += `<h2>${esc(s.name)}</h2>`;
@@ -1248,7 +1257,7 @@ function viewKneeAdj(d) {
 }
 // Avant de désactiver : ce qui attend chaque exercice suivi, sans adaptation
 function kneeAfter() {
-  return P.sessions.flatMap(s => s.ex.filter(e => db.rehab.ids.includes(e.id)).map(e => {
+  return baseProgram().sessions.flatMap(s => s.ex.filter(e => db.rehab.ids.includes(e.id)).map(e => {
     const key = sessionDone(wk(), s.id) ? addDays(wk(), 7) : wk(), w = progWeek(key), r = rangeFor(w, e);
     return `• ${e.n} (${s.name}) : ${plannedSets(key, e)} × ${rangeTxt(r)}${e.unit === 's' ? ' s' : `, RIR ${rirFor(w, e, prevFatigue(key))}`}. ${hintFor(e, s.id, key).text}`;
   })).join('\n');
@@ -1292,7 +1301,7 @@ function kneeSave() {
   ui.err.knee = !d.ref.trim() ? 'Indique un geste de référence.' : d.max === null ? 'Choisis le seuil de douleur.' : !d.ids.length ? 'Coche au moins un exercice.' : d.phases.some(p => !p.n.trim()) ? 'Donne un nom à chaque phase.' : bad || '';
   if (ui.err.knee) return showErr('knee');
   db.rehab = cleanRehab({ ...d, on: true, since: d.since || today(), phaseAt: d.phaseAt || today() });
-  ui.kn = null; save(); render(); window.scrollTo(0, 0);
+  ui.kn = null; save(); applyProgram(); render(); window.scrollTo(0, 0);
 }
 function kneeClick(a, t) {
   const l = db.logs[t.dataset.k];
@@ -1302,7 +1311,7 @@ function kneeClick(a, t) {
   if (a === 'knee-save') return kneeSave();
   if (a === 'knee-off') {
     if (!confirm('Désactiver le suivi des genoux ? Tes relevés et tes séances sont conservés. Une séance déjà commencée garde ses adaptations.\n\nEnsuite :\n' + kneeAfter())) return;
-    db.rehab.on = false; ui.kn = null; save(); render(); return window.scrollTo(0, 0);
+    db.rehab.on = false; ui.kn = null; save(); applyProgram(); render(); return window.scrollTo(0, 0);
   }
   if (a === 'knee-phase') {
     const n = +$('#kneePhase').value, r = db.rehab;
@@ -1411,7 +1420,7 @@ const dayTime = date => { const v = (db.daily[date] || {}).trainTime; return Obj
 // Totaux, cible du jour (cyclage ON / OFF compris) et budget des repas
 function nutriDay(date) {
   const t = dayNutrition(db.foodLogs[date] || []), base = db.macroGoal || {}, goal = db.profile.nutriGoal, day = dayMode(date), trainTime = dayTime(date);
-  const g = dailyTargets(base, { isTraining: day.training, goal, sessions: P.sessions.length, light: day.light });
+  const g = dailyTargets(base, { isTraining: day.training, goal, sessions: baseProgram().sessions.length, light: day.light });
   return { t, base, goal, day, trainTime, g, budgets: mealBudgets(g, db.mealSplit, { isTraining: day.training, light: day.light, trainTime }) };
 }
 
@@ -1566,19 +1575,19 @@ function viewQuick() {
 
 // Jour ON / OFF : séance du jour (ou jour prévu), sauf choix à la main ; semaine allégée
 function dayMode(date) {
-  const auto = isTrainingDay(date, db.logs, P.sessions), ov = (db.daily[date] || {}).trainingOverride, manual = typeof ov === 'boolean';
+  const auto = isTrainingDay(date, db.logs, baseProgram().sessions), ov = (db.daily[date] || {}).trainingOverride, manual = typeof ov === 'boolean';
   return { auto, manual, training: manual ? ov : auto, light: light(trainingMonday(db,date)) };
 }
 
 // Calcul des cibles depuis le profil (chiffres choisis par l'utilisateur, métabolisme de base : Mifflin-St Jeor)
 function viewNutriCalc() {
-  const pr = db.profile, n = ui.nutri, sel = (k, list, v) => `<select data-np="${k}" style="${FIELD}"><option value="">–</option>${Object.entries(list).map(([x, l]) => `<option value="${x}"${x === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
-  let h = `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="disp">Calculer mes cibles</div><div class="mut">D'après ton sexe, ta taille, ton dernier poids (Progrès › Mensurations), ton âge et tes ${P.sessions.length} séances/semaine.</div>`;
+  const pr = db.profile, n = ui.nutri, nb = baseProgram().sessions.length, sel = (k, list, v) => `<select data-np="${k}" style="${FIELD}"><option value="">–</option>${Object.entries(list).map(([x, l]) => `<option value="${x}"${x === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  let h = `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="disp">Calculer mes cibles</div><div class="mut">D'après ton sexe, ta taille, ton dernier poids (Progrès › Mensurations), ton âge et tes ${nb} séances/semaine.</div>`;
   h += `<label class="mut" style="display:block;margin-top:8px">Objectif${sel('goal', NUTRI_GOALS, pr.nutriGoal)}</label><div class="grid2" style="margin-top:8px"><label class="mut">Activité hors muscu${sel('activity', ACTIVITY, pr.activity)}</label><label class="mut">Âge<input type="number" inputmode="numeric" min="14" max="100" data-np="age" value="${pr.age ?? ''}"></label></div><label class="mut" style="display:block;margin-top:8px">Heure habituelle de la séance<select data-np="trainTime" style="${FIELD}">${Object.entries(TRAIN_TIMES).map(([x, l]) => `<option value="${x}"${x === (pr.trainTime || 'soir') ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`;
   h += `<div class="err" id="err-calc" role="alert">${esc(ui.err.calc || '')}</div><button style="width:100%;min-height:44px;margin-top:8px" data-a="nutri-calc">Calculer mes cibles</button>`;
   if (n.calc) {
-    const c = n.calc, d = on => { const x = dailyTargets(c, { isTraining: on, goal: pr.nutriGoal, sessions: P.sessions.length }); return `${x.kcal} kcal · ${macroLine(x)}`; };
-    h += `<div class="metric" style="margin-top:10px" aria-live="polite"><div class="mut">Métabolisme de base ${c.bmr} kcal · dépense du jour ${c.tdee} kcal</div><div style="margin-top:4px"><b style="display:inline">${c.kcal} kcal</b> · ${macroLine(c)}</div><div class="mut" style="margin-top:4px">${P.sessions.length} séances/semaine</div><div class="mut" style="margin-top:4px">Jour ON : ${d(true)}</div><div class="mut" style="margin-top:4px">Jour OFF : ${d(false)}</div></div><button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="nutri-apply">Appliquer ces cibles</button>`;
+    const c = n.calc, d = on => { const x = dailyTargets(c, { isTraining: on, goal: pr.nutriGoal, sessions: nb }); return `${x.kcal} kcal · ${macroLine(x)}`; };
+    h += `<div class="metric" style="margin-top:10px" aria-live="polite"><div class="mut">Métabolisme de base ${c.bmr} kcal · dépense du jour ${c.tdee} kcal</div><div style="margin-top:4px"><b style="display:inline">${c.kcal} kcal</b> · ${macroLine(c)}</div><div class="mut" style="margin-top:4px">${nb} séances/semaine</div><div class="mut" style="margin-top:4px">Jour ON : ${d(true)}</div><div class="mut" style="margin-top:4px">Jour OFF : ${d(false)}</div></div><button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="nutri-apply">Appliquer ces cibles</button>`;
   }
   return h + `</div>`;
 }
@@ -2419,7 +2428,7 @@ function openCycles(target) {
 
 function viewProgramCard() {
   const origin = P.manual ? 'créé manuellement' : P.generated ? 'créé dans l\'appli' : JSON.stringify(baseProgram()) === JSON.stringify(DEFAULT_PROGRAM) ? 'par défaut' : 'importé';
-  let h = `<h2>Programme</h2><div class="card"><div style="font-weight:600">${esc(P.name)}</div><div class="mut">${P.weeks} semaines · ${P.sessions.length} séances par semaine · ${P.mesos.filter(m => !m.deload).length} mésocycles · ${origin}</div>`;
+  let h = `<h2>Programme</h2><div class="card"><div style="font-weight:600">${esc(P.name)}</div><div class="mut">${P.weeks} semaines · ${baseProgram().sessions.length} séances par semaine · ${P.mesos.filter(m => !m.deload).length} mésocycles · ${origin}</div>`;
   h += `<div class="row" style="margin-top:10px"><button style="flex:1" data-a="prog-export">Télécharger (modèle)</button><button style="flex:1" data-a="prog-import">Importer</button><input type="file" accept="application/json,.json" id="progFile" hidden></div>`;
   if (db.pendingEdit) h += `<div class="banner info">Modifications prévues le ${esc(frDate(db.pendingEdit.date))}. L’éditeur ouvre cette version.<button data-a="cancel-edit">Annuler les modifications prévues</button></div>`;
   if (db.profile) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="pe-open">Modifier le programme ›</button>`;
@@ -3463,7 +3472,7 @@ document.addEventListener('click', ev => {
     save();
     ui.err.calc = !Object.hasOwn(NUTRI_GOALS, v('goal')) ? 'Choisis ton objectif.' : !Object.hasOwn(ACTIVITY, v('activity')) ? 'Choisis ton activité hors muscu.' : !isInt(age, 14, 100) ? 'Indique ton âge (14 à 100 ans).' : !last ? 'Ajoute ton poids dans Progrès › Mensurations.' : '';
     if (ui.err.calc) { ui.nutri.calc = null; return render(); }
-    ui.nutri.calc = calcBaseNutrition({ sexe: pr.sexe, poids: last.poids, taille: pr.taille, age, activity: pr.activity, goal: pr.nutriGoal, sessions: P.sessions.length }); render();
+    ui.nutri.calc = calcBaseNutrition({ sexe: pr.sexe, poids: last.poids, taille: pr.taille, age, activity: pr.activity, goal: pr.nutriGoal, sessions: baseProgram().sessions.length }); render();
   }
   else if (a === 'nutri-apply') { const c = ui.nutri.calc; db.macroGoal = cleanGoal({ kcal: c.kcal, p: c.p, c: c.c, f: c.f, bmr: c.bmr, tdee: c.tdee }); ui.nutri.calc = null; save(); render(); }
   else if (a === 'goal-save') {
