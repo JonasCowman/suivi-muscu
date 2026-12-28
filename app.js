@@ -270,12 +270,11 @@ function viewDash() {
     ${canUndoAdvance(db,t)?'<button class="ghost" style="width:100%;min-height:44px" data-a="undo-advance">Annuler le démarrage anticipé</button>':''}</div>`;
   h += `<div class="mut" style="margin-bottom:14px">Semaine ${w} sur ${P.weeks}${shiftCount() ? ` · calendrier décalé de ${shiftCount()} sem.` : ''}</div>`;
   h += viewKneeCard() + viewPlanHome() + viewIso();
-  h+='<button class="cal-shortcut" data-a="cal-open">Calendrier des séances <span>›</span></button>';
   if (!notStarted) {
-    const transition=cycleBlocks().find(b=>b.to<P.weeks && w>=b.to-1 && w<=b.to+1);
+    const choice=pendingBlock(db,t);
     if (m.adapt && (m.adapt.kind!=='ease' || w===m.from) && !light(key)) h+='<div class="banner info">'+esc(adaptLabel(m.adapt,m))+'</div>';
-    if (transition && !db.next && !db.pendingEdit)
-      h+='<button class="cal-shortcut" data-a="adapt-open" data-from="'+transition.from+'">Bilan et adaptation du prochain bloc <span>›</span></button>';
+    if (choice)
+      h+='<button class="cal-shortcut" data-a="adapt-open" data-from="'+choice.from+'">Bilan et adaptation du prochain bloc <span>›</span></button>';
   }
   { const nd = nutriDay(t); h += `<div class="card"><div class="row"><h2 style="margin:0">Nutrition du jour${nd.goal && nd.base.kcal ? ` · ${nd.day.light ? 'semaine allégée' : nd.day.training ? 'jour ON' : 'jour OFF'}` : ''}</h2><button class="ghost" style="min-height:44px" data-tab="nutri">Ouvrir ›</button></div>${renderMacroRings(nd.t, nd.g)}</div>`; }
   if (m.deload) h += `<div class="banner info">Semaine allégée : suis les séries indiquées et ajuste la charge au RIR cible de ${esc(lightTarget(w))}.</div>`;
@@ -2448,9 +2447,7 @@ function viewCalendar() {
 function calendarClick(action,t) {
   const now=today(),month=ui.calMonth || now.slice(0,7);
   const k=t.dataset.k, day=t.dataset.v;
-  if(action==='cal-open') {
-    ui.tab='stats';ui.statsPage='calendar';ui.report=false;ui.calMove=ui.calDay=null;ui.calMonth=now.slice(0,7);
-  } else if(action==='cal-day') {
+  if(action==='cal-day') {
     if(ui.calMove) return editSessionDate(ui.calMove,false,day);
     ui.calDay=ui.calDay===day?null:day;
   } else if(action==='cal-edit') return editHistory(k,t.dataset.ex,true);
