@@ -2329,8 +2329,8 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     assert.match(hintAfterStep.text, /même charge \\(20 kg\\), 10-12 reps/); assert.strictEqual(hintAfterStep.kg, 20);
     same([hintAfterStep.target, hintAfterStep.blockAdvice, hintAfterStep.knee.state], [null, true, 'ok']);
     // Séance suivante commencée, arrêtée pour douleur, jamais terminée : aucune hausse
-    plan.step = 0; const halted = level(1, 'gobletsquat', 20, 5, { level: 1, step: 0 }, { sid: 'vendredi', log: { done: false } }); halted.start++; assert.match(H('gobletsquat').text, /sans hausse/, 'séance à terminer');
-    halted.ex.gobletsquat[1] = { kg: 20, reps: 5, done: true, stop: true, why: 'pain' }; same([H('gobletsquat').knee.state, H('gobletsquat').kg], ['review', 20]); assert.match(H('gobletsquat').text, /sans hausse/); delete db.logs[addDays(wk(), -7) + '|vendredi']; plan.step = 1;
+    plan.step = 0; const halted = level(1, 'gobletsquat', 18, 5, { level: 1, step: 0 }, { sid: 'vendredi', log: { done: false } }); halted.start++; assert.match(H('gobletsquat').text, /sans hausse/, 'séance à terminer');
+    halted.ex.gobletsquat[1] = { kg: 18, reps: 5, done: true, stop: true, why: 'pain' }; same([H('gobletsquat').knee.state, H('gobletsquat').kg], ['review', 18]); assert.match(H('gobletsquat').text, /sans hausse/); delete db.logs[addDays(wk(), -7) + '|vendredi']; plan.step = 1;
     // Règle plus prudente : son texte passe devant
     db.fatigue[addDays(wk(), -7)] = { count: 3 }; assert.match(H('gobletsquat').text, /^Semaine allégée/); db.fatigue = {};
     const l1 = db.logs[addDays(wk(), -7) + '|' + sid]; l1.knees.ex.gobletsquat.l = 9; assert.match(H('gobletsquat').text, /mêmes reps, sans hausse/); l1.knees.ex.gobletsquat.l = 1;
@@ -2377,6 +2377,33 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     assert.match(back(40, one(3, 40, 1, 0), one(1, 100, 2, 1, 'cramp')), /^Retour à cette étape : 40 kg/, 'arrêt à une étape plus lourde : charge non reprise');
     db.logs = {}; active(); one(3, 40, 1, 0)(); one(1, 100, 2, 1, 'pain')(); same([H('hack').kg, H('hack').knee.state], [40, 'review']); assert.match(H('hack').text, /^Même charge \\(40 kg\\)/);
     db.logs = {}; one(3, 40, 1, 0)(); one(2, 100, 2, 1)(); one(1, 42.5, 1, 0)(); assert.deepEqual([H('hack').kg, /Retour/.test(H('hack').text)], [42.5, false], 'étape reprise : règle habituelle');
+    // Exercice douloureux depuis la référence : jamais une charge plus lourde que celle de cette séance, terminée ou non
+    db.logs = {}; active(); one(2, 22, 1, 0)(); assert.strictEqual(H('hack').kg, 22);
+    const sore = (n, kg, o = {}, l = 1, step = 0) => { const x = level(n, 'hack', kg, 5, { level: l, step }, { sid: 'jeudi', log: { done: false, ...o.log } }); x.start++; if (o.why) Object.assign(x.ex.hack[1], { stop: true, why: o.why }); Object.assign(x.knees.ex.hack, o.peak); if (o.max) x.knees.plan.max = o.max; return x; };
+    sore(1, 18, { why: 'pain' }); same([H('hack').kg, H('hack').target, H('hack').text], [18, null, 'Même charge (18 kg), mêmes reps, sans hausse.']); assert.match(viewFocus(), /value="18" data-in="kg"/, 'séance jamais terminée');
+    sore(1, 18, { peak: { l: 9 } }); assert.strictEqual(H('hack').kg, 18, 'pic seul');
+    for (const [o, sides] of [[{ why: 'cramp' }, 'b'], [{ peak: { l: 4 }, max: 5 }, 'b'], [{ peak: { r: 9 } }, 'l']]) { plan.sides = sides; sore(1, 18, o); assert.strictEqual(H('hack').kg, 22, 'crampe, sous le seuil figé, genou non suivi'); } plan.sides = 'b';
+    // Séries inégales : la charge de la série qui a fait mal
+    Object.assign(sore(1, 22, { why: 'pain' }).ex.hack[1], { kg: 16 }); assert.strictEqual(H('hack').kg, 16);
+    Object.assign(sore(1, 18, { why: 'cramp', peak: { l: 9 } }).ex.hack[1], { kg: 16 }); assert.strictEqual(H('hack').kg, 18, 'crampe sur une série plus légère, pic trop haut : charge de la séance');
+    // Plusieurs séances : la plus basse. Séance plus lourde : ne relève rien. Séance en cours ou exercice non fait : sans effet
+    sore(2, 16, { why: 'pain' }); sore(1, 18, { why: 'pain' }); assert.strictEqual(H('hack').kg, 16, 'la plus basse'); delete db.logs[addDays(wk(), -14) + '|jeudi'];
+    sore(1, 100, { why: 'pain' }, 2, 1); assert.strictEqual(H('hack').kg, 22, 'plus lourde : ne relève rien');
+    delete db.logs[addDays(wk(), -7) + '|jeudi']; db.logs[k0] = sore(0, 10, { why: 'pain' }); delete db.logs[wk() + '|jeudi']; assert.strictEqual(H('hack').kg, 22, 'séance en cours'); delete db.logs[k0];
+    sore(1, 18, { peak: { l: 9 } }).ex.hack = []; assert.strictEqual(H('hack').kg, 22, 'pic noté sans série : aucune charge connue');
+    // Autre étape, ou semaine allégée, terminées
+    assert.match(back(18, one(2, 22, 1, 0), one(1, 18, 1, 1, 'pain')), /^Même charge \\(18 kg\\)/, 'autre étape');
+    assert.match(back(18, one(2, 22, 1, 0), () => sore(1, 18, { why: 'pain', log: { done: true, light: true } })), /^Même charge \\(18 kg\\)/, 'semaine allégée');
+    // Tolérée depuis, mais pas à cette étape : plafond gardé, dans les deux phrases
+    assert.strictEqual(back(18, one(3, 22, 1, 0), one(2, 18, 1, 1, 'pain'), one(1, 18, 1, 1)), 'Retour à cette étape : 18 kg, 12-15 reps.');
+    plan.step = 1; assert.strictEqual(back(18, one(3, 22, 1, 0), () => sore(2, 18, { why: 'pain', log: { done: true, light: true } }), () => sore(1, 18, { log: { done: true, light: true } })), 'Nouvelle étape : même charge (18 kg), 10-12 reps.'); plan.step = 0;
+    // Tolérée à cette étape : fin du plafond. Terminée plus lourd mais douloureuse aussi : il reste
+    db.logs = {}; active(); one(3, 22, 1, 0)(); sore(2, 18, { why: 'pain' }); one(1, 18, 1, 0)(); same([H('hack').kg, H('hack').knee.state], [18, 'ok']); assert.match(H('hack').text, /^Hausse possible : 23 kg.*même charge \\(18 kg\\)/);
+    one(1, 20, 1, 0)(); assert.strictEqual(H('hack').kg, 20, 'plafond levé'); db.logs[addDays(wk(), -7) + '|' + sid].knees.ex.hack.l = 9; assert.strictEqual(H('hack').kg, 18, 'pas encore tolérée');
+    // Semaine allégée en cours, reprise progressive, zone en protection : même plafond
+    db.logs = {}; active(); one(2, 22, 1, 0)(); sore(1, 18, { why: 'pain' }); db.fatigue[addDays(wk(), -7)] = { count: 3 }; assert.strictEqual(H('hack').kg, 18, 'semaine allégée'); assert.doesNotMatch(H('hack').text, /22/); db.fatigue = {};
+    const mesos = P.mesos, m0 = mesoOf(week()); P.mesos = [{ ...m0, to: week() - 1 }, { ...m0, from: week(), adapt: { kind: 'ease' } }]; assert.strictEqual(H('hack').kg, 18, 'reprise progressive'); assert.doesNotMatch(H('hack').text, /22/); assert.match(H('hack').text, /18 kg/); P.mesos = mesos;
+    db.profile.trackedZones.push({ id: 'h', label: 'Hanche', tags: ['joint:hanches'] }); db.logs = {}; active(); one(3, 22, 1, 0)(); db.logs[addDays(wk(), -21) + '|' + sid].checkin = { h: 2 }; one(2, 20, 1, 0)(); sore(1, 18, { why: 'pain' }); assert.ok(H('hack').kg <= 18, 'séance sous protection retirée : ' + H('hack').kg); db.profile.trackedZones.pop();
     // Absent des séances de niveau 1 ou 2 faites depuis : charge vide, même si l'étape est la même. Exercice hors du programme
     Object.assign(plan, { level: 2, step: 0 }); plan.dose[2] = [{ id: 'squat', s: 2 }]; db.logs = {}; level(4, 'squat', 100, 5, { level: 2, step: 0 }); active(); assert.strictEqual(H('squat').kg, 100);
     for (const n of [3, 2, 1]) level(n, 'gobletsquat', 20, 12, { level: 1, step: 0 });

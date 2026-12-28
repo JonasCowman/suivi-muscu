@@ -1222,15 +1222,20 @@ function kneeMorrow({ knees: { pre = {}, post = {} } }, sides) {
   return { why: worse.length ? [`${worse.join(', ')} le lendemain au même geste, pour la dernière séance dans son ensemble`] : [], miss };
 }
 
+// Séances suivies faites avant la séance en cours, de la plus ancienne à la plus récente. open : avec celles du programme guidé commencées et pas terminées
+function kneeBefore(logs, sid, curKey, now, open) {
+  const at = (logs[curKey + '|' + sid] || {}).start || now;
+  return Object.entries(logs).map(([k, l]) => ({ l, key: k.split('|')[0], s: k.split('|')[1] }))
+    .filter(x => (x.l.done || (open && x.l.start && x.l.knees?.plan)) && x.l.knees?.adj && (x.key === curKey ? x.s !== sid && x.l.start < at : x.key < curKey))
+    .sort((a, b) => a.key.localeCompare(b.key) || a.l.start - b.l.start).map(x => x.l);
+}
+
 // Verdict pour la séance en cours, d'après les séances terminées avant elle. Règles de l'utilisateur, dans l'ordre :
 // 'review' douleur au-dessus du seuil, arrêt pour douleur, ou aggravation le lendemain au même geste ; 'missing' donnée absente ; 'ok'
 // L'exercice est jugé sur sa dernière séance, l'aggravation sur la dernière séance suivie, quelle qu'elle soit (mêmes genoux)
 // Programme guidé : une séance commencée depuis et jamais terminée compte aussi (planOpen)
 function kneeVerdict(logs, rehab, e, sid, curKey, now) {
-  const id = e.orig || e.id, at = (logs[curKey + '|' + sid] || {}).start || now, plan = rehab?.plan?.on && rehab.plan, sides = kneeSidesOf(plan);
-  const all = Object.entries(logs).map(([k, l]) => ({ l, key: k.split('|')[0], s: k.split('|')[1] }))
-    .filter(x => (x.l.done || (plan && x.l.start && x.l.knees?.plan)) && x.l.knees?.adj && (x.key === curKey ? x.s !== sid && x.l.start < at : x.key < curKey))
-    .sort((a, b) => a.key.localeCompare(b.key) || a.l.start - b.l.start).map(x => x.l);
+  const id = e.orig || e.id, plan = rehab?.plan?.on && rehab.plan, sides = kneeSidesOf(plan), all = kneeBefore(logs, sid, curKey, now, plan);
   const list = all.filter(l => l.done), mine = list.findLast(l => l.knees.adj[id] && kneeSets(l, id).length), any = list.at(-1), open = ref => all.slice(all.indexOf(ref) + 1).filter(l => !l.done);
   const read = [...(mine ? [kneePain(mine, id, sides, rehab)] : []), ...(any ? [kneeMorrow(any, sides)] : [])], why = [...read, ...open(mine).map(l => kneePain(l, id, sides, rehab))].flatMap(x => x.why);
   const miss = [...(rehab ? [] : ['seuil de douleur (Profil → Suivi des genoux)']), ...read.flatMap(x => x.miss), ...(open(any).some(l => planOpen(l, now)) ? ['séance à terminer'] : [])];
@@ -1262,13 +1267,13 @@ function planHint(e, last, log) {
   const p = last && planIn(log, e);
   if (!p || !(last.back || stepGap(p, e) < 0)) return null;
   const kg = last.stopped ?? Math.max(...last.sets.map(s => s.kg || 0)), goal = `${[...new Set(e.r)].join('-')} ${e.unit === 's' ? 's' : 'reps'}`;
-  return { kg, target: null, blockAdvice: true, text: last.back ? `Retour à cette étape : ${kneeKg(kg)}, ${goal}, comme la dernière fois.` : `Nouvelle étape : même charge (${kneeKg(kg)}), ${goal}.` };
+  return { kg, target: null, blockAdvice: true, text: last.back ? `Retour à cette étape : ${kneeKg(kg)}, ${goal}${last.stopped === undefined ? ', comme la dernière fois' : ''}.` : `Nouvelle étape : même charge (${kneeKg(kg)}), ${goal}.` };
 }
 // Séances de référence d'un exercice du niveau, parmi celles du programme guidé. past = pastTimes()
 // Même étape : celles de l'étape. Étape plus lourde : la dernière étape faite. Étape plus légère : celles de cette étape (back), sinon aucune
 // Jamais une séance d'avant une interruption, même si la reprise n'a pas été confirmée
-function planPast(past, logs, e, plan, now) {
-  const since = planSince(logs, plan, now), own = past.filter(t => planIn(logs[t.k], e) && (calendarDate(logs[t.k]) || t.key) >= since), gap = t => stepGap(planIn(logs[t.k], e), e), lead = own.length ? gap(own.at(-1)) : 0;
+function planPast(past, logs, e, sid, rehab, curKey, now) {
+  const since = planSince(logs, rehab?.plan, now), own = past.filter(t => planIn(logs[t.k], e) && (calendarDate(logs[t.k]) || t.key) >= since), gap = t => stepGap(planIn(logs[t.k], e), e), lead = own.length ? gap(own.at(-1)) : 0;
   const list = own.filter(t => gap(t) === Math.min(lead, 0)), last = list.at(-1);
   if (!last) return [];
   // Mis de côté depuis cette référence : absent d'une séance de niveau 1 ou 2, ou séance suivie où rien n'est posé (niveau 0, pause). Ni les sauts ni la force du niveau 3
@@ -1276,7 +1281,16 @@ function planPast(past, logs, e, plan, now) {
     const { adj, plan: p } = l.knees || {}, key = k.split('|')[0];
     return l.done && adj && (p ? p.role === 'level' && !p.ids.includes(e.id) : true) && (key > last.key || (key === last.key && (l.start || 0) >= last.start));
   });
-  return aside ? [] : withoutStops(list).map(t => (lead > 0 ? { ...t, back: true } : t));
+  if (aside) return [];
+  // Exercice douloureux (arrêt ou pic) à n'importe quelle étape, séance terminée ou non : jamais plus lourd que cette charge (stopped),
+  // jusqu'à une séance terminée sans ce signal à l'étape de référence. Séries inégales : la charge de la série arrêtée
+  const kg = a => a.map(s => s.kg || 0), hurts = l => planIn(l, e) && kneePain(l, e.id, kneeSidesOf(rehab?.plan), rehab).why.length;
+  const kept = withoutStops(list), from = kept.findLast(t => !hurts(logs[t.k])) || list[0], all = kneeBefore(logs, sid, curKey, now, true);
+  const cap = Math.min(...all.slice(all.indexOf(logs[from.k])).filter(hurts).flatMap(l => {
+    const sets = doneSets(l.ex[e.id]), pain = sets.filter(s => s.stop && s.why === 'pain');
+    return pain.length ? kg(pain) : sets.length ? Math.max(...kg(sets)) : [];
+  }));
+  return kept.map(t => ({ ...t, ...(lead > 0 && { back: true }), ...(cap < (t.stopped ?? Math.max(...kg(t.sets))) && { stopped: cap }) }));
 }
 
 // Séances terminées du programme guidé, de la plus ancienne à la plus récente. open : avec celles commencées et pas terminées
@@ -1374,11 +1388,11 @@ const rehabEx = (e, adj) => (!adj ? e : adj.hold ? { ...e, id: e.id + HOLD, n: e
 
 // Séances servant de référence de charge. Exercice adapté : séances adaptées seulement ; la première part donc sans charge.
 // Exercice mis de côté ou passé en isométrie depuis : l'ancienne charge n'est plus une référence
-// plan = programme guidé en cours, now = heure actuelle : seulement pour un exercice du niveau
-function kneePast(past, logs, e, sid, plan, now) {
+// rehab, curKey (semaine de la séance en cours), now : seulement pour un exercice du niveau
+function kneePast(past, logs, e, sid, rehab, curKey, now) {
   const id = e.orig || e.id;
   if (e.rehab?.hold) return past;
-  if (e.plan) return planPast(past, logs, e, plan, now);
+  if (e.plan) return planPast(past, logs, e, sid, rehab, curKey, now);
   const own = hasAdj(e.rehab) ? past.filter(t => hasAdj(logs[t.k].knees?.adj?.[id])) : past;
   const [key, start] = Object.entries(logs).filter(([k, l]) => { const a = l.knees?.adj?.[id]; return l.done && k.endsWith('|' + sid) && (a?.off || a?.hold); })
     .map(([k, l]) => [k.split('|')[0], l.start || 0]).sort((a, b) => a[0].localeCompare(b[0]) || a[1] - b[1]).at(-1) || [''];
@@ -1412,7 +1426,7 @@ function kneeSwap(rehab, log, sid, from, to, still) {
 
 // Conseil du jour. sets = dernière séance (hors semaine allégée), need = séries prévues ce jour-là, n = séries prévues aujourd'hui,
 // past = séances comparables jusqu'à sets compris, efforts = effortOf() de chacune, light = semaine allégée en cours,
-// guard = alerte de applyGuard(). target = objectif par série, ou null. stopped = charge d'une séance arrêtée depuis (pastTimes)
+// guard = alerte de applyGuard(). target = objectif par série, ou null. stopped = charge d'une séance arrêtée ou douloureuse depuis (pastTimes, planPast)
 // unit 's' : exercice en durée, secondes dans reps et kg 0 ; mêmes règles, textes sans charge (choix de l'utilisateur, 06/12/2026)
 function progressionHint(sets, { range, need, inc, light, past, n, efforts = [], guard = { state: 'ok' }, unit, stopped }) {
   const done = (sets || []).filter(s => s && s.kg >= 0 && s.reps > 0);

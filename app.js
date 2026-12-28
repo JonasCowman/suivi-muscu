@@ -74,7 +74,7 @@ const guardOf = (e, sid, key = wk()) => guard(db.logs, kneeZones(db.profile.trac
 
 // Objectif de l'exercice pour la semaine key (par défaut la semaine en cours ; semaine prochaine dans l'aperçu)
 function hintFor(e, sid, key = wk()) {
-  const found = pastTimes(db.logs, e, sid, key, Date.now()), kept = kneePast(found, db.logs, e, sid, db.rehab?.plan, Date.now()), all = kept.filter(t=>{
+  const found = pastTimes(db.logs, e, sid, key, Date.now()), kept = kneePast(found, db.logs, e, sid, db.rehab, key, Date.now()), all = kept.filter(t=>{
     if (!e.big || e.noFail || e.plan) return true;
     const now=progWeek(key), then=progWeek(t.key);
     if (![now,then].some(w=>mesoOf(w).adapt?.kind==='force')) return true;
@@ -108,6 +108,8 @@ function hintFor(e, sid, key = wk()) {
   // Suivi des genoux, en dernier : objectif retenu si une règle plus prudente ne le retient pas déjà. Aucune série ajoutée ni étalonnage
   if (e.rehab) {
     const knee = kneeVerdict(db.logs, db.rehab, e, sid, key, Date.now()), only = !hint.blockAdvice;
+    // Semaine allégée ou reprise progressive : leur charge ne lit pas last.stopped
+    if (e.plan && hint.kg > last?.stopped) Object.assign(hint, { kg: last.stopped, target: null, text: `Pas plus de ${kneeKg(last.stopped)}, charge de ta dernière séance arrêtée ou douloureuse. Aucune hausse.` });
     const step = e.plan && (e.jump || (only && knee.state !== 'review')) && planHint(e, last, db.logs[last?.k]);
     return { ...(step || (only ? capHint(hint, knee, last, plannedSets(key, e), e.unit) : hint)), ...(e.rehab.hold && last && { kg: Math.max(...last.sets.map(s => s.kg || 0)) }), knee, kneeOnly: only, blockAdvice: true };
   }
