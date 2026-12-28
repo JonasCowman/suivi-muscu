@@ -2621,7 +2621,7 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     same([plan().level, plan().step, plan().dose[2], db.rehab.hist.at(-1).manual, db.rehab.hist.at(-1).what], [2, 0, [{ id: 'squat', s: 3 }], true, 'niveau']); assert.match(db.rehab.hist.at(-1).why, /^Squat sur une jambe : gauche 5\\/10\\. Critères manquants : .*test du genou droit\\. Réglage : 3 séances/); assert.deepEqual(stored(), db.rehab);
     // Redescendre : dose connue reprise, sans test ni critère ; dose inconnue demandée
     tap('kp-level', '1'); assert.doesNotMatch(viewKnees(), /data-kp="test"/); tap('kp-view'); assert.match(viewKnees(), />Confirmer</); tap('kp-ok', 'ok'); same([plan().level, plan().dose[1], db.rehab.hist.at(-1).manual, db.rehab.hist.at(-1).why], [1, [{ id: 'gobletsquat', s: 3 }], true, 'Retour choisi. Réglage : 3 séances par semaine, dont une ajoutée le dimanche · Goblet squat × 3.']);
-    tap('kp-level', '0'); tap('kp-view'); assert.match(ui.err.knee, /exercice du niveau/); put('ex', '', 'chaise_hold'); type('s', 3, 'chaise_hold'); tap('kp-view'); tap('kp-ok', 'ok'); same([plan().level, plan().dose[0], sids().length], [0, [{ id: 'chaise_hold', s: 3 }], 4]); assert.doesNotMatch(viewKnees() + viewDash(), /undefined/);
+    tap('kp-level', '0'); tap('kp-view'); assert.match(ui.err.knee, /exercice du niveau/); put('ex', '', 'chaise_hold'); type('s', 3, 'chaise_hold'); type('sec', 30, 'chaise_hold'); type('n', 2, 'chaise_hold'); tap('kp-view'); tap('kp-ok', 'ok'); same([plan().level, plan().dose[0], sids().length], [0, [{ id: 'chaise_hold', s: 3, sec: 30, n: 2 }], 4]); assert.doesNotMatch(viewKnees() + viewDash(), /undefined/);
     // Niveau supérieur, critères réunis : confirmation simple, test daté dans l'historique
     db.logs = {}; Object.assign(plan(), { level: 1, step: 2, at: addDays(today(), -20), stepAt: addDays(today(), -9) }); session(8, 2, {}, { r: [8, 10] }); html = viewKnees(); assert.match(html, /À vérifier au test.*data-a="kp-level" data-v="2"/s); assert.doesNotMatch(html, /kp-next/);
     tap('kp-level', '2'); knee('l', 2); knee('r', 0); put('ex', '', 'squat'); type('s', 3, 'squat'); tap('kp-view'); assert.doesNotMatch(viewKnees(), /Critères manquants/); tap('kp-ok', 'ok'); same([plan().level, db.rehab.hist.at(-1).manual], [2, undefined]); assert.match(db.rehab.hist.at(-1).why, /gauche 2\\/10, droit 0\\/10/);
@@ -2705,7 +2705,7 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
 
     // Arrêt : le suivi libre retrouve son état d'avant l'activation, actif ou non
     for (const was of [undefined, false, true]) { reset(); if (was !== undefined) db.rehab = { on: was, ref: 'Marche', max: 3, ids: ['presse'], phase: 0, phases: [{ n: 'A', adj: { 'mardi|hack': { off: true } } }] }; tap('kp-mode', 'plan'); tap('kp-start'); answer(); tap('kp-view'); tap('kp-ok', 'ok'); same([db.rehab.on, plan().free, stored().plan.free], [true, !!was, !!was]);
-      tap('kp-edit'); put('max', 4); tap('kp-view'); tap('kp-ok', 'ok'); tap('kp-level', '0'); put('ex', '', 'chaise_hold'); type('s', 2, 'chaise_hold'); tap('kp-view'); tap('kp-ok', 'ok'); assert.strictEqual(plan().free, !!was, 'gardé par les réglages et les niveaux'); tap('kp-stop'); same([db.rehab.on, 'plan' in db.rehab], [!!was, false]);
+      tap('kp-edit'); put('max', 4); tap('kp-view'); tap('kp-ok', 'ok'); tap('kp-level', '0'); put('ex', '', 'chaise_hold'); type('s', 2, 'chaise_hold'); type('sec', 30, 'chaise_hold'); type('n', 2, 'chaise_hold'); tap('kp-view'); tap('kp-ok', 'ok'); assert.strictEqual(plan().free, !!was, 'gardé par les réglages et les niveaux'); tap('kp-stop'); same([db.rehab.on, 'plan' in db.rehab], [!!was, false]);
       if (was) assert.match(asked, /Le suivi libre reprend.*Hack squat[^•]*mis de côté par la phase/s); else { assert.match(asked, /Le suivi libre reste désactivé/); assert.doesNotMatch(asked, /mis de côté|reprend, /); } assert.match(viewKnees(), was ? /Suivi activé/ : /Réactiver le suivi/); }
     { const r = { on: true, ref: 'Marche', max: 3, ids: ['presse'], phase: 0, phases: [{ n: 'A', adj: {} }] }, p = { on: true, level: 1, step: 0, at: today(), stepAt: today(), sides: 'l', slots: 2, jumps: 1, delay: 2, dose: { 1: [{ id: 'legext', s: 2 }] } }, read = o => cleanRehab({ ...r, plan: { ...p, ...o } }, LIBRARY);
       same([read({ free: 'oui' }).planError, 'free' in read({}).plan, read({ free: false }).plan.free], [true, false, false]); same([read({ free: false, level: 9 }).on, read({ free: true, level: 9 }).on, read({ level: 9 }).on], [false, true, true], 'plan illisible : même retour'); }
@@ -2732,6 +2732,46 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     prep({}); tap('kp-edit'); put('slots', 3); assert.match(viewKnees(), /value="0" selected>Dimanche/); assert.doesNotMatch(viewKnees().split('Jour de la séance ajoutée')[1].split('</select>')[0], /À choisir/); tap('kp-view');
     for (const bad of [2.5, 100, -1]) { type('tol', bad); tap('kp-ok', 'ok'); assert.match(ui.err.knee, /nombre entier de 0 à 99/); assert.ok(ui.kp?.view); } type('tol', 0); tap('kp-ok', 'ok'); same([ui.kp, plan().slots], [null, 3]); assert.match(last().why, /tolérable : 0 série\\b/);
     prep({}); db.program.sessions[0].dow = 0; tap('kp-edit'); put('slots', 3); assert.match(viewKnees().split('Jour de la séance ajoutée')[1].split('</select>')[0], /<option value="">À choisir/, 'aucun jour sans conflit'); tap('kp-view'); assert.match(ui.err.knee, /Choisis le jour/);
+    // Niveau 0 : dose complète demandée, rien de rempli d'avance. Aperçu en tenues, sans séance ajoutée
+    { const T = today(), Y = addDays(T, -1), want = { id: 'chaise_hold', s: 3, sec: 30, n: 2 }, card = () => viewIso(), iso = d => db.daily[d || T]?.iso, pick = (iso, side, value) => on.change({ target: { dataset: { iso, side }, value: String(value) } }), fill = (iso, value) => on.input({ target: { dataset: { iso }, value: String(value) } });
+      const zero = (o, r) => { prep({ level: 0, step: 0, sides: 'l', at: addDays(T, -8), stepAt: addDays(T, -8), dose: { 0: [want] }, ...o }, r); db.daily = {}; ui.iso = null; asked = ''; yes = true; }, full = o => ({ max: 3, pre: { ref: 'Marche', l: 1 }, peak: { l: 2 }, takes: [1, 2].map(at => ({ at, id: 'chaise_hold', s: 3, sec: 30 })), post: { ref: 'Marche', l: 1, at: 9 }, ...o });
+      showErr = () => {}; zero(); delete db.rehab; assert.strictEqual(card(), '', 'sans programme guidé'); tap('kp-mode', 'plan'); tap('kp-start'); put('sides', 'l'); type('ref', 'Marche'); put('max', 3); put('level', 0); tap('kp-all'); put('ex', '', 'chaise_hold');
+      assert.match(viewKnees(), /data-kp="s" data-v="chaise_hold" value="".*data-kp="sec" data-v="chaise_hold" value="".*data-kp="n" data-v="chaise_hold" value="".*Repère : 3 séries, 2 à 3 fois par jour.*10-60 s/s);
+      const need = re => { tap('kp-view'); assert.match(ui.err.knee, re); assert.ok(!ui.kp.view); }; need(/séries.*1 à 5/); type('s', 3, 'chaise_hold'); need(/secondes.*5 à 120/); for (const bad of [4, 121, 2.5]) { type('sec', bad, 'chaise_hold'); need(/secondes/); } type('sec', 30, 'chaise_hold'); need(/prises.*1 à 5/); type('n', 6, 'chaise_hold'); need(/prises/); type('n', 2, 'chaise_hold'); tap('kp-view');
+      let h = viewKnees(); for (const re of [/Chaise : 3 × 30 s, 2 fois par jour/, /Tenues par jour<.*6 × 30 s/s, /Aucune séance ajoutée/, /mis de côté.*Hack squat/s]) assert.match(h, re); assert.doesNotMatch(h, /Quadriceps par semaine|data-kp="tol"|undefined/); tap('kp-ok', 'ok');
+      same([plan().dose[0], sids().length, stored().plan.dose[0], last().to], [[want], 4, [want], 'Chaise 3 × 30 s, 2 fois par jour']); tap('kp-edit'); type('sec', 40, 'chaise_hold'); tap('kp-view'); tap('kp-ok', 'ok'); same([plan().dose[0][0].sec, last().why], [40, 'Chaise 3 × 30 s, 2 fois par jour → 3 × 40 s, 2 fois par jour.']);
+      // Dose d'une version précédente, sans secondes ni prises : redemandée
+      zero({ dose: { 0: [{ id: 'chaise_hold', s: 3 }] } }); db.rehab = stored(); same([plan().level, plan().dose], [0, {}]); assert.match(card(), /Règle ta dose.*data-a="kp-open"/s); assert.doesNotMatch(card(), /iso-add/); assert.doesNotMatch(viewKnees() + viewDash(), /undefined/);
+
+      // Carte : même contenu à l'accueil et en haut d'une séance jambes, jamais ailleurs
+      zero(); h = card(); for (const re of [/Isométrie du jour/, /Chaise.*Dos contre le mur/s, /3 × 30 s, 2 fois par jour/, /Repos repère : 2 min/, /Aucune prise faite sur 2/, /Douleur avant la première prise.*Marche.*data-iso="pre" data-side="l"/s, /data-a="iso-add"[^>]*>Noter une prise</]) assert.match(h, re); assert.doesNotMatch(h, /data-side="r"|data-iso="peak"|iso-del|selected/);
+      const work = sid => { ui.sid = sid; ui.open = null; ui.focus = false; return viewWork(); }; assert.ok(viewDash().includes(h) && work('mardi').includes(h)); assert.ok(!work('lundi').includes('Isométrie du jour')); ui.focus = true; assert.ok(!viewWork().includes('Isométrie du jour'), 'page exercice'); ui.sid = null;
+      // Une note avant, une prise notée pendant la séance : la même à l'accueil. Seuil figé à la première
+      pick('pre', 'l', 0); same(iso(), { pre: { ref: 'Marche', l: 0 }, takes: [] }); work('mardi'); tap('iso-add'); same(iso().takes, []); assert.match(card(), /<legend>Nouvelle prise<.*value="3".*value="30"/s); for (const [k, v] of [['s', 0], ['s', ''], ['sec', 601]]) { ui.iso = { s: 3, sec: 30 }; fill(k, v); tap('iso-save'); same(iso().takes, []); assert.ok(ui.err.iso); }
+      ui.iso = { s: 3, sec: 30 }; fill('sec', 20); tap('iso-save'); same([ui.iso, iso().max, iso().takes.map(x => [x.id, x.s, x.sec, x.at > 0])], [null, 3, [['chaise_hold', 3, 20, true]]]); ui.sid = null; h = viewDash(); assert.match(h, /Prise 1 sur 2 faite/); assert.match(h, /data-iso="peak" data-side="l"/); assert.doesNotMatch(h, /data-iso="pre"/);
+      db.rehab.max = 5; tap('iso-add'); tap('iso-save'); same([iso().max, iso().takes.length], [3, 2]); assert.match(card(), /Prise 2 sur 2 faite/); same(migrate(JSON.parse(JSON.stringify(db)), DEFAULT_PROGRAM, T, LIBRARY).daily, db.daily);
+      // Pic au-dessus du seuil du jour : signalé tout de suite, sur la carte et sur le rappel
+      assert.strictEqual(viewPlanHome(), ''); pick('peak', 'l', 4); assert.match(card(), /Au-dessus de ton seuil \\(3\\/10\\)/); assert.match(viewPlanHome(), /Charge à revoir.*Aujourd&#39;hui, genou gauche à 4\\/10/s); pick('peak', 'l', ''); same('peak' in iso(), false);
+      // Dernière prise retirée après confirmation ; la seule prise emporte le pic, la note avant reste
+      yes = false; tap('iso-del'); assert.match(asked, /3 × 30 s/); same(iso().takes.length, 2); yes = true; pick('peak', 'l', 2); tap('iso-del'); same(iso().takes.length, 1); tap('iso-del'); assert.match(asked, /pic/); same(iso(), { pre: { ref: 'Marche', l: 0 }, takes: [] }); db.rehab.max = 3;
+
+      // Lendemain demandé avant la première prise, attaché à sa journée même en retard. Geste non refait : possible
+      const D4 = addDays(T, -4); for (const [a, post] of [['knee-post', { ref: 'Escalier', l: 2 }], ['knee-skip', {}]]) { zero(); db.daily[D4] = { oiseau: true, iso: full({ pre: { ref: 'Escalier', l: 1 }, post: undefined }) }; h = card(); assert.ok(h.includes(frDate(D4))); assert.match(h, /À noter avant ta prochaine prise.*Même geste : <b>Escalier</s); assert.doesNotMatch(h, /iso-add|data-iso="pre"/); assert.ok(work('mardi').includes(h)); ui.sid = null;
+        const real = document.querySelectorAll; document.querySelectorAll = q => (q.includes(D4) ? [{ value: '2', dataset: { side: 'l' } }] : []); tap(a, undefined, { k: D4 }); document.querySelectorAll = real; const { at, ...got } = iso(D4).post; same([got, at > Date.now() - 1e4, T in db.daily, db.daily[D4].oiseau], [post, true, false, true]); assert.match(card(), /iso-add/); }
+      // En pause ou à un autre niveau : pas de carte, sauf un lendemain encore attendu après la montée
+      zero({ pause: 'aside' }); db.daily[Y] = { iso: full({ post: undefined }) }; assert.strictEqual(card(), ''); zero({ level: 1, dose: { 1: [{ id: 'gobletsquat', s: 3 }] } }); assert.strictEqual(card(), ''); db.daily[Y] = { iso: full({ post: undefined }) }; assert.match(card(), /knee-post/); assert.doesNotMatch(card(), /iso-add|prochaine prise/); db.daily[Y].iso = full(); assert.strictEqual(card(), '');
+
+      // Séance jambes au niveau 0 : aucune note avant ni lendemain, exercices de côté, puis charge à retrouver au niveau 1
+      zero(); db.profile.start = addDays(wk(), -21); applyProgram(); assert.doesNotMatch(work('mardi'), /Tes genoux avant la séance/); const log = logFor(wk(), 'mardi'); beginLog(log); assert.doesNotMatch(work('mardi'), /Tes genoux avant la séance/); same([log.knees.iso, log.knees.adj.hack], [true, { off: true }]);
+      setSessionDone(log, true, T); log.knees.end = Date.now() - 30 * 3600e3; assert.strictEqual(viewKneeCard(), ''); ui.sid = null; assert.doesNotMatch(viewKneeStats(), /Adaptée/);
+
+      // Au but : carte du niveau, rappel, test, puis niveau 1. Lendemain manquant : la carte du jour le demande, pas de second rappel
+      zero(); db.daily[Y] = { iso: full({ post: undefined }) }; assert.strictEqual(viewPlanHome(), ''); assert.match(viewKnees(), /Bilan incomplet.*Genou gauche le lendemain/s); tap('kp-level', '1'); put('ex', '', 'gobletsquat'); type('s', 2, 'gobletsquat'); put('slots', 2); knee('l', 1); tap('kp-view'); assert.match(viewKnees(), /Critères manquants.*Genou gauche le lendemain/s); tap('kp-cancel');
+      db.daily[Y].iso = full(); assert.match(viewPlanHome(), /Progression possible/); assert.match(viewKnees(), /À vérifier au test.*Test du genou gauche.*data-a="kp-level" data-v="1">Faire le test du niveau 1<.*Garder les réglages actuels/s); tap('kp-level', '1'); knee('l', 1); put('ex', '', 'gobletsquat'); type('s', 2, 'gobletsquat'); put('slots', 2); tap('kp-view'); assert.doesNotMatch(viewKnees(), /Critères manquants/); tap('kp-ok', 'ok'); same([plan().level, last().manual, plan().dose[0]], [1, undefined, [want]]);
+      // Interruption : prises comptées, reprise à confirmer
+      zero({ at: addDays(T, -20), stepAt: addDays(T, -20) }); db.daily[addDays(T, -15)] = { iso: full() }; assert.match(viewPlanHome(), /Reprise à réévaluer.*15 jours sans prise/s); tap('kp-resume'); assert.doesNotMatch(viewPlanHome(), /Reprise/);
+      // Progrès : la journée a sa ligne, ses noms sont échappés
+      zero(); db.daily[Y] = { iso: full({ pre: { ref: '<b>x', l: 1 }, post: undefined }) }; h = viewKneeStats(); assert.match(h, new RegExp('data-a="knee-edit" data-k="' + Y + '".*Isométrie', 's')); assert.ok(!(h + card()).includes('<b>x')); ui.kneeM = 'ex'; assert.match(viewKneeStats(), /Chaise/); ui.kneeM = undefined; }
   }`, ctx);
 }
 
@@ -2857,7 +2897,7 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
   assert.strictEqual(show(R(), log, []), started.before);
   assert.strictEqual(show(undefined, { ...JSON.parse(JSON.stringify(log)), knees: L.cleanKnees(log.knees), done: true }), started.before, 'séance rechargée');
   assert.deepStrictEqual(begin('b', L3).knees.plan, { level: 2, step: 2, role: 'force', ids: ['squat'], max: 3 }, 'niveau des exercices faits');
-  assert.deepStrictEqual(begin('a', { level: 0 }).knees, { phase: 0, adj: { hack: { off: true }, legext: { off: true } } }, 'aucun exercice du niveau : pas de plan dans la séance');
+  assert.deepStrictEqual(begin('a', { level: 0 }).knees, { phase: 0, adj: { hack: { off: true }, legext: { off: true } }, iso: true }, 'aucun exercice du niveau : pas de plan dans la séance');
   // Commencée avant l'activation : réglages de ce jour-là
   assert.deepStrictEqual(L.kneeExs(ses('a'), { ex: {}, start: 5 }, R(), LIB, [], ['a']), ses('a').ex);
   assert.deepStrictEqual(rows(L.kneeExs(ses('a'), { ex: {}, start: 5, knees: { adj: { hack: { s: 1 } } } }, R(), LIB, [], ['a'])).map(x => x[0]), ['hack', 'legext', 'legcurlassis']);
@@ -3181,6 +3221,73 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
   // Relevés : réponses des sauts gardées, valeur inconnue retirée
   const knees = jump(0)[1].knees; assert.deepStrictEqual(L.cleanKnees(clone(knees)), knees); assert.strictEqual(L.cleanKnees({ ...knees, ex: { snapdown: { ok: false } } }).ex.snapdown.ok, false);
   for (const v of ['oui', true, null]) assert.ok(!('sport' in L.cleanKnees({ ...knees, sport: v }))); for (const v of ['oui', 1, null]) assert.ok(!('ok' in L.cleanKnees({ ...knees, ex: { snapdown: { l: 1, ok: v } } }).ex.snapdown));
+}
+
+// Rééducation genou, niveau 0 : journées de prises. Dates, doses et notes fictives
+{
+  const start = '2027-01-04', on = d => L.addDays(start, d), at = d => Date.parse(on(d) + 'T08:00:00'), want = { id: 'chaise_hold', s: 3, sec: 30, n: 2 };
+  const plan = { on: true, level: 0, step: 0, at: start, stepAt: start, sides: 'b', slots: 2, jumps: 1, delay: 2, dose: { 0: [want] } }, R = ({ max = 3, ...p } = {}) => kneeRehab({ max, plan: { ...plan, ...p } });
+  // Journée tolérée et au but. takes = nombre de prises, t = ce qui change dans chacune, valeur undefined = absente
+  const iso = ({ takes = 2, t, pre, peak, ...o } = {}) => clone({ max: 3, pre: { ref: 'Marche', l: 1, r: 1, ...pre }, peak: { l: 2, r: 1, ...peak }, takes: Array.from({ length: takes }, (_, i) => ({ at: at(0) + i, id: 'chaise_hold', s: 3, sec: 30, ...t })), post: { ref: 'Marche', l: 1, r: 1, at: at(1) }, ...o });
+  const days = list => Object.fromEntries(list.map(([n, o]) => [on(n), { oiseau: true, iso: iso(o) }])), state = (list, d = 7, p) => L.isoState(days(list), R(p), on(d)), S = (o, p) => state([[6, o]], 7, p), quiet = { post: undefined };
+
+  // Au but après 7 jours : niveau 1 proposé, jamais avant
+  const go = S(); assert.deepStrictEqual([go.state, go.todo, go.next, 'ask' in go], ['go', [], { level: 1 }, false]);
+  const six = state([[5]], 6); assert.deepStrictEqual([six.state, six.next, six.todo], ['hold', null, ['7 jours à ce niveau']]);
+  assert.strictEqual(S({ peak: { l: 0, r: 0 } }).state, 'go', 'zéro est une réponse'); assert.strictEqual(S({ takes: 3, t: { s: 4, sec: 40 } }).state, 'go', 'plus que convenu');
+  // À revoir : côté nommé même si l'autre manque, lendemain rattaché à la journée, pic d'aujourd'hui sans attendre
+  const left = S({ peak: { l: 5, r: undefined } }); assert.strictEqual(left.state, 'review'); assert.match(left.text, /^Genou gauche à 5\/10 .*seuil 3.*professionnel de santé\.$/); assert.deepStrictEqual([left.todo, left.next, left.ask], [['pic du genou droit'], null, on(6)]);
+  const worse = S({ post: { ref: 'marche', l: 2, r: 1, at: 9 } }); assert.strictEqual(worse.state, 'review'); assert.match(worse.text, /^Genou gauche de 1 à 2\/10 .*dernière journée/);
+  const now = state([[6], [7, { ...quiet, peak: { l: 5 } }]]); assert.strictEqual(now.state, 'review'); assert.match(now.text, /^Aujourd'hui, genou gauche à 5\/10/); assert.strictEqual(state([[6], [7, quiet]]).state, 'go', 'journée en cours sans signal');
+  assert.strictEqual(state([[7, { ...quiet, peak: { l: 5 } }]]).state, 'review', 'dès le premier jour'); assert.strictEqual(state([[5, { peak: { l: 5 } }], [6]]).state, 'go', 'journée tolérée depuis');
+  // Seuil figé à la première prise, sinon le seuil actuel ; genou non suivi ignoré
+  assert.deepStrictEqual([S({ max: 5, peak: { l: 5 } }).state, S({ max: 2, peak: { l: 3 } }).state, S({ max: undefined, peak: { l: 4 } }).state, S({ peak: { l: 3, r: 3 } }).state], ['go', 'review', 'review', 'go']);
+  assert.strictEqual(S({ pre: { r: undefined }, peak: { r: undefined }, post: { l: 1, at: 9 } }, { sides: 'l' }).state, 'go'); assert.strictEqual(S({ peak: { r: 9 } }, { sides: 'l' }).state, 'go');
+  // Incomplet : ce qui manque. ask = journée à compléter, jamais pour le lendemain, déjà demandé par la carte
+  for (const [o, re, ask] of [[quiet, /genou gauche le lendemain, genou droit le lendemain/, false], [{ pre: { l: undefined } }, /genou gauche avant/, true], [{ peak: { r: undefined } }, /pic du genou droit/, true], [{ post: { ref: 'Escalier', l: 1, r: 1, at: 9 } }, /geste différent/, false], [{ post: { at: 9 } }, /geste non refait/, false]]) { const x = S(o); assert.deepStrictEqual([x.state, x.next, x.ask], ['missing', null, ask ? on(6) : undefined], String(re)); assert.match(x.text, re); }
+  assert.match(state([]).text, /première journée de prises/); assert.match(state([[7, quiet]]).text, /première journée de prises/, 'la journée en cours n\'est pas encore jugée'); assert.match(state([[6]], 7, { dose: {} }).text, /dose/); assert.strictEqual(state([[6]], 7, { at: on(7) }).state, 'missing', 'journée d\'avant ce niveau');
+  // À maintenir : prises, durée, séries, exercice
+  for (const [o, t] of [[{ takes: 1 }, '2 prises dans la journée'], [{ t: { sec: 29 } }, '3 × 30 s à chaque prise'], [{ t: { s: 2 } }, '3 × 30 s à chaque prise'], [{ t: { id: 'spanish_hold' } }, 'première journée entière avec cet exercice']]) { const x = S(o); assert.deepStrictEqual([x.state, x.todo, x.next], ['hold', [t], null]); }
+  // Interruption : 14 jours sans prise, une prise du jour compte ; tout repart du retour, confirmé ou non
+  const off = state([[6]], 20); assert.strictEqual(off.state, 'hold'); assert.match(off.text, /^Reprise à réévaluer : 14 jours sans prise/); assert.strictEqual(off.todo[0], 'reprise à confirmer'); assert.strictEqual(state([[6]], 19).state, 'go');
+  const back = state([[6], [20], [21]], 22); assert.deepStrictEqual([back.state, back.todo], ['hold', ['7 jours depuis la reprise']]); assert.strictEqual(state([[6], [20, quiet]], 20).state, 'missing', 'jour du retour : ancienne réussite inutilisable'); assert.strictEqual(state([[6], [20], [26]], 27).state, 'go');
+  assert.strictEqual(state([[6]], 20, { resumeAt: on(20) }).state, 'missing'); assert.deepStrictEqual(state([[6], [21]], 22, { resumeAt: on(20) }).todo, ['7 jours depuis la reprise']); assert.strictEqual(state([[1], [21], [26]], 27, { at: on(20) }).state, 'go', 'prises d\'un ancien passage au niveau 0 : pas une interruption');
+  const brk = (list, p, d) => L.kneeBreak({}, { ...plan, ...p }, at(d), days(list)); assert.deepStrictEqual([brk([], {}, 14), brk([[6]], {}, 14), brk([[6]], {}, 20), brk([[6]], { at: on(20) }, 21)], [14, 0, 14, 0]); assert.strictEqual(L.kneeBreak({ '2027-01-04|a': { done: true, date: on(0), ex: {}, knees: { plan: {} } } }, { ...plan, level: 1, at: on(20) }, at(20), days([[19]])), 0, 'remontée au niveau 1 après des tenues : pas d\'interruption');
+  // Une seule entrée pour les écrans
+  assert.deepStrictEqual(L.planState({}, R(), at(7), { lib: LIB, daily: days([[6]]) }), go);
+
+  // Lendemain : dernière journée de prises avant aujourd'hui, même en retard, jamais une plus ancienne
+  const P = (list, d) => L.isoPending(days(list), on(d));
+  assert.deepStrictEqual([P([[6, quiet]], 7), P([[6, quiet]], 12), P([[6, quiet], [7, quiet]], 7), P([[6, quiet]], 6), P([[6]], 7), P([[5, quiet], [6]], 7), P([[5, quiet], [6, { ...quiet, takes: 0 }]], 7), P([], 7)], [on(6), on(6), on(6), null, null, null, on(5), null]);
+  assert.strictEqual(L.isoPending({ [on(5)]: null, [on(6)]: { oiseau: true } }, on(7)), null);
+
+  // Sauvegardes : rien ne bouge sans prise ; journée illisible retirée, le reste du jour gardé
+  const load = daily => L.migrate({ v: 2, logs: {}, daily }, DEF, on(7), LIB).daily, plain = { [on(1)]: { oiseau: true, trainTime: 'soir' }, [on(2)]: { trainingOverride: false }, [on(3)]: null, libre: 4 };
+  assert.strictEqual(JSON.stringify(load(clone(plain))), JSON.stringify(plain)); assert.deepStrictEqual(load(days([[6]])), days([[6]]));
+  for (const bad of ['x', null, [], 4, {}, { takes: 'x' }, { takes: [{ s: 3 }] }]) assert.deepStrictEqual(load({ [on(1)]: { oiseau: true, iso: bad } }), { [on(1)]: { oiseau: true } }, JSON.stringify(bad)); assert.deepStrictEqual(load({ hier: { iso: iso() } }), { hier: {} });
+  const C = o => L.cleanIso(iso(o)); assert.deepStrictEqual([C({ peak: { l: 11, r: '2' } }).peak, C({ pre: { l: 1.5 } }).pre, C({ max: -1 }).max, C({ post: { l: 1 } }).post], [undefined, { ref: 'Marche', r: 1 }, undefined, undefined], 'note refusée = absente, jamais 0');
+  assert.strictEqual(C({ takes: 25 }).takes.length, 20); for (const t of [{ s: 0 }, { s: 11 }, { sec: 0 }, { sec: 601 }, { sec: 2.5 }, { id: 'a b' }, { at: 'x' }]) assert.strictEqual(C({ t }).takes.length, 0, JSON.stringify(t)); assert.deepStrictEqual(L.cleanIso({ pre: { l: 2 }, x: 1 }), { pre: { l: 2 }, takes: [] }, 'note avant, sans prise');
+
+  // Dose du niveau 0 : séries, secondes et prises. Absentes = dose à régler, sans perdre le plan ; refusées = plan illisible
+  const D = (o, p) => L.cleanPlan({ ...plan, dose: { 0: [{ ...want, ...o }] }, ...p }, LIB); assert.deepStrictEqual(D({ x: 1 }).dose, { 0: [want] });
+  for (const o of [{ sec: undefined }, { n: undefined }, { sec: undefined, n: undefined }]) assert.deepStrictEqual(D(o).dose, {}); for (const o of [{ sec: 4 }, { sec: 121 }, { sec: 30.5 }, { n: 0 }, { n: 6 }, { s: 0 }]) assert.strictEqual(D(o), null, JSON.stringify(o));
+  assert.strictEqual(L.cleanPlan({ ...plan, dose: { 0: [want, { ...want, id: 'spanish_hold' }] } }, LIB), null, 'un seul exercice'); assert.deepStrictEqual(L.cleanPlan({ ...plan, level: 1, dose: { 1: [{ id: 'hack', s: 2, sec: 30, n: 2 }] } }, LIB).dose[1], [{ id: 'hack', s: 2 }]);
+  const up = L.planMove(R(), { level: 1 }, { today: on(7), why: 'x', lib: LIB, dose: [{ id: 'hack', s: 2 }] }).plan; assert.deepStrictEqual([up.level, up.at, up.dose[0]], [1, on(7), [want]]);
+
+  // Séance jambes : exercices de côté, ni note avant ni lendemain ; la charge est à retrouver au niveau 1
+  const ex = id => ({ id, n: id, s: 3, r: [8, 12], rest: 90, inc: 5, muscles: { quadriceps: 1 }, joints: ['genoux'] }), log = { ex: {} }, day = L.kneeDay('a', log, R(), LIB, ['a']); assert.strictEqual(day.iso, true); assert.ok(!('plan' in day));
+  L.kneeStart(log, R(), 'a', ['hack', 'mollets'], day); assert.deepStrictEqual(log.knees, { phase: 0, adj: { hack: { off: true } }, iso: true }); assert.deepStrictEqual(L.cleanKnees(clone(log.knees)), log.knees);
+  Object.assign(log, { done: true, start: at(7), date: on(7) }); log.knees.end = at(7); const free = clone(log); delete free.knees.iso;
+  assert.deepStrictEqual([L.kneePending({ '2027-01-11|a': log }, at(9)), L.kneePending({ '2027-01-11|a': free }, at(9))], [null, '2027-01-11|a'], 'suivi libre : comme avant');
+  // Retour au suivi libre : la séance du niveau 0 ne demande rien, la dernière séance notée compte
+  { const set = [{ kg: 60, reps: 12, rir: 3, done: true }], noted = { done: true, start: at(0), date: on(0), ex: { hack: set }, knees: { adj: { hack: { s: 2 } }, pre: { l: 1, r: 1 }, ex: { hack: { l: 1, r: 1 } }, post: { l: 1, r: 1, at: at(1) } } }; assert.strictEqual(L.kneeVerdict({ '2027-01-04|a': noted, '2027-01-11|a': log }, kneeRehab(), { id: 'hack', rehab: {} }, 'a', '2027-01-18', at(14)).state, 'ok'); }
+  assert.ok(!L.kneeDay('a', { ex: {} }, R({ pause: 'orig' }), LIB, ['a']).iso); assert.ok(!L.kneeDay('a', { ex: {} }, R({ level: 1, dose: { 1: [{ id: 'hack', s: 2 }] } }), LIB, ['a']).iso);
+  const set = [1, 2].map(() => ({ kg: 60, reps: 15, rir: 3, done: true })), old = { done: true, start: at(0), date: on(0), ex: { hack: set }, knees: { adj: { hack: { s: 2 } }, plan: { level: 1, step: 0, role: 'level', ids: ['hack'], max: 3 }, ex: { hack: { l: 1, r: 1 } } } }, one = R({ level: 1, at: on(8), stepAt: on(8), dose: { 1: [{ id: 'hack', s: 2 }] } });
+  const ref = logs => { const e = { ...ex('hack'), plan: true, level: 1, step: 0, rehab: { s: 2, r: [12, 15] } }; return L.kneePast(L.pastTimes(logs, e, 'a', '2027-01-18', at(14)), logs, e, 'a', one, '2027-01-18', at(14)).length; };
+  const near = { ...old, start: at(3), date: on(3) }; assert.deepStrictEqual([ref({ '2027-01-04|a': near }), ref({ '2027-01-04|a': near, '2027-01-11|a': log })], [1, 0]);
+
+  // Progrès : une ligne par journée de prises, aucune pour une séance où rien n'était demandé
+  const rows = L.kneeRows({ '2027-01-11|a': log, '2027-01-04|a': old }, days([[6], [5, { takes: 0 }]])); assert.deepStrictEqual(rows.map(r => [r.k, r.date, !!r.iso]), [['2027-01-04|a', on(0), false], [on(6), on(6), true]]); assert.deepStrictEqual([rows[1].pre.l, rows[1].ex, rows[1].post.r], [1, { chaise_hold: { l: 2, r: 1 } }, 1]);
 }
 
 (async () => {
