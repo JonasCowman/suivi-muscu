@@ -389,7 +389,7 @@ function cleanVolume(v) {
 function blockRecommendations(r) {
   const advice=[];
   const add=(title,text,items=[])=>advice.push({title,text,items:items.map(x=>({id:x.id,sid:x.sid,name:x.name,session:x.session}))});
-  if (!r.sessions) return advice;
+  if (!r.sessions && !r.sets) return advice;
   const flagged=r.exercises.filter(x=>x.flagged);
   if (r.red || r.orange || flagged.length) add('Vérifier les alertes articulaires',
     'Relis les alertes du bloc avant de modifier les objectifs. Le mode protection en séance reste prioritaire.',flagged);
@@ -439,8 +439,8 @@ function cycleReport(db, from, date) {
   for (const [k,l] of logs) {
     const [day,sid]=k.split('|'), slot=weeks.get(day);
     if (Number.isInteger(l.plannedCount) && l.plannedCount>0) slot.planned=l.plannedCount;
-    report.sessions++;
-    if (l.light) report.light++;
+    // Séance facultative du genou : ni prévue ni faite, seuls ses séries et son volume comptent
+    if (sid!==KNEE_SID) { report.sessions++; if (l.light) report.light++; }
     const answers=Object.values(l.checkin || {});
     if (answers.length) report.checks++;
     report.red+=answers.filter(v=>v===2).length;
@@ -474,7 +474,7 @@ function cycleReport(db, from, date) {
     }
   }
   for(const slot of weeks.values()) {
-    report.planned+=slot.planned || P.sessions.length;
+    report.planned+=slot.planned || P.sessions.filter(s=>s.id!==KNEE_SID).length;
     if (!slot.planned) report.estimated=true;
   }
   for(const {history,...g} of groups.values()) {
@@ -1174,7 +1174,7 @@ function kneeSids(program, rehab) {
   const p = rehab?.plan;
   if (!p) return [];
   const own = kneeOwn(program, rehab).map(s => s.id), room = own.length && own.length < p.slots && program.sessions.filter(s => s.id !== KNEE_SID).length < 7;
-  // En dernier, donc séance de force au niveau 3 (kneeRole)
+  // En dernier, donc séance de force au niveau 3 (kneeRole). Dose non relue ici : cleanPlan() a déjà écarté tout exercice inconnu, que withKneeSession() n'afficherait pas
   const extra = room && rehab.on && p.on && !p.pause && p.level && (p.level === 3 ? p.force : p.dose[p.level]);
   return [...own.slice(0, p.slots), ...(extra ? [KNEE_SID] : [])];
 }
@@ -1206,9 +1206,9 @@ function bestDow(program, rehab) {
   return [1, 2, 3, 4, 5, 6, 7].map(n => (last + n) % 7).filter(d => !used.includes(d) && !dayGaps([...list, slot(KNEE_SID, d)]).some(g => g.a === KNEE_SID || g.b === KNEE_SID))
     .sort((a, b) => far(b) - far(a))[0] ?? null;
 }
-// Séance trop proche de la précédente, en heures réelles : 48 h, et 72 h entre deux séances de sauts (jump). null : rien à signaler
-function kneeSoon(logs, now, jump) {
-  const since = role => (now - Math.max(...Object.values(logs).filter(l => l.start <= now && l.knees?.plan && (!role || l.knees.plan.role === role)).map(l => l.start))) / 3600e3;
+// Séance trop proche de la précédente, en heures réelles : 48 h, et 72 h entre deux séances de sauts (jump). open : clé de la séance ouverte, ignorée. null : rien à signaler
+function kneeSoon(logs, now, jump, open) {
+  const since = role => (now - Math.max(...Object.entries(logs).filter(([k, l]) => k !== open && l.start <= now && l.knees?.plan && (!role || l.knees.plan.role === role)).map(([, l]) => l.start))) / 3600e3;
   const [near] = [{ what: 'genou', h: since(), need: 48 }, ...(jump ? [{ what: 'de sauts', h: since('jump'), need: 72 }] : [])].filter(x => x.h < x.need).sort((a, b) => b.need - b.h - (a.need - a.h));
   return near ? `Dernière séance ${near.what} il y a ${Math.floor(near.h)} h. Laisse au moins ${near.need} h.` : null;
 }

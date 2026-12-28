@@ -337,8 +337,9 @@ const oddOf = (w, log, exs) => oddSets(exs.map(e => ({ e, range: rangeFor(w, e),
 
 // Vue d'ensemble de la séance : un exercice par ligne, on touche pour ouvrir la page séance
 const TREND_NAMES = { up: 'Progression', build: 'Consolidation', steady: 'Maintien', plateau: 'Plateau potentiel', down: 'Régression', protect: 'Protection', none: 'Historique insuffisant' };
-function captureTrendMeta({log, exs, key, w, f}) {
-  log.plannedCount=P.sessions.length;
+function captureTrendMeta({s, log, exs, key, w, f}) {
+  if (s.id === KNEE_SID) log.recorded ||= { ...s, ex: exsOf(s, log) }; // terminée sans avoir commencé
+  log.plannedCount=baseProgram().sessions.length;
   log.trendMeta = Object.fromEntries(exs.map(e => [e.id, {
     n: plannedSets(key,e), range: rangeFor(w,e).join('-'), target: rirFor(w,e,f)
   }]));
@@ -3277,7 +3278,7 @@ document.addEventListener('click', ev => {
     const date=today();
     if (a==='advance-week') {
       if (!canAdvanceWeek(db,date) || t.dataset.key!==addDays(key,7)) return render();
-      const remaining=P.sessions.filter(s=>!sessionDone(key,s.id)).map(s=>s.name);
+      const remaining=baseProgram().sessions.filter(s=>!sessionDone(key,s.id)).map(s=>s.name);
       const warning=remaining.length?'\nSéances non terminées : '+remaining.join(', ')+'.':'';
       if (!confirm('Commencer la semaine '+progWeek(t.dataset.key)+' aujourd’hui ?\nLa semaine actuelle sera clôturée. Tes données seront conservées.'+warning+(db.pendingEdit?'\nLes modifications de lundi seront appliquées immédiatement.':'')+'\nLes séances faites en avance compteront lundi. Tu peux annuler avant de commencer une séance ou de remplir le nouveau bilan, jusqu’à lundi.')) return;
     }

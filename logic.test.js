@@ -2520,6 +2520,29 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     { const { exs, s, log } = sessionState(), e = exs.find(x => !x.plan && swapOptions(x, s, log, week())?.length), c = swapOptions(e, s, log, week())[0]; P.sessions.find(s => s.id === K).ex.push({ id: c.id, n: c.n, muscles: c.muscles }); ui.swap = e.id; ui.swapPick = c.id; doSwap(false); assert.strictEqual(db.oldEx[c.id].n, c.n); }
     // Séance ajoutée ouverte mais pas commencée, puis plus aucun exercice suivi au programme : retour aux séances du programme, sans erreur
     db.logs = {}; applyProgram(); ui.sid = K; viewWork(); db.program = JSON.parse(before); for (const s of db.program.sessions) s.ex = s.ex.filter(e => !db.rehab.ids.includes(e.id)); applyProgram(); assert.strictEqual(ui.sid, null); assert.doesNotMatch(viewDash() + viewWork() + viewNextWeek(), /Rééducation genou/);
+
+    // Bilan de bloc, 7 semaines : la séance facultative ne compte ni prévue ni faite, ses séries si. Dernière semaine allégée
+    const click = data => on.click({ target: { closest: () => ({ dataset: data }) } }), last = addDays(wk(), -42); db.program = JSON.parse(before);
+    const bloc = (extra, missed) => { db.logs = {}; db.fatigue = { [wk()]: { count: 0, pain: 0 } }; db.rehab.on = extra !== null; db.profile.start = last; applyProgram();
+      for (let n = 0; n < 7; n++) for (const id of [...db.program.sessions.map(s => s.id), ...(extra ? [K] : [])]) { const key = addDays(last, 7 * n), log = { done: true, light: n === 6, ex: { x: [{ kg: 20, reps: 10, rir: 3, done: true }] } }; if (id === missed && n === 2) continue;
+        captureTrendMeta({ s: P.sessions.find(s => s.id === id), log, exs: [], key, w: progWeek(key), f: 0 }); db.logs[key + '|' + id] = log; }
+      const r = cycleReport(db, 1, today()); return { count: [r.sessions, r.planned, r.light, r.estimated], sets: r.sets, choice: JSON.stringify(blockOptions(db, r, today())) }; };
+    const without = bloc(null); assert.deepEqual([without.count, without.sets], [[28, 28, 4, false], 28]); assert.match(without.choice, /Conserve le programme prévu/);
+    for (const [extra, sets] of [[true, 35], [false, 28]]) assert.deepEqual(bloc(extra), { ...without, sets }, 'séance facultative ' + (extra ? 'faite' : 'jamais faite'));
+    // Nombre prévu inconnu : programme actuel, sans elle
+    for (const l of Object.values(db.logs)) delete l.plannedCount; assert.deepEqual([cycleReport(db, 1, today()).planned, P.sessions.length], [28, 5]);
+    const short = bloc(true, 'jeudi'); assert.deepEqual(short.count, [27, 28, 4, false], 'elle ne remplace pas une séance manquée'); assert.match(short.choice, /Termine les séances prévues/);
+    for (const key of Object.keys(db.logs)) if (!key.endsWith(K)) delete db.logs[key]; db.logs[k].checkin = { g: 2 }; const alone = cycleReport(db, 1, today()); assert.deepEqual([alone.sessions, alone.recommendations[0]?.title], [0, 'Vérifier les alertes articulaires'], 'douleur notée après elle seule : alerte gardée');
+
+    // Terminée sans avoir commencé, par les deux boutons : nom et exercices gardés après l'arrêt
+    showSessionEnd = () => {};
+    for (const a of ['finish', 'next-ex']) { db.logs = {}; db.rehab.on = true; applyProgram(); ui.sid = K; ui.open = sessionState().exs.at(-1).id; click({ a });
+      const l = db.logs[k]; assert.deepEqual([l.done, l.start], [true, undefined]); db.rehab.on = false; applyProgram(); assert.strictEqual(calendarName(k), 'Rééducation genou', a); assert.deepEqual(l.recorded.ex.map(e => e.id), ['fentes']); }
+    // Rouverte puis commencée à un autre réglage : c'est la séance commencée qui est gardée
+    db.logs[k].done = false; plan.dose[1] = [{ id: 'gobletsquat', s: 2 }]; db.rehab.on = true; applyProgram(); ui.sid = K; beginLog(db.logs[k]); assert.deepEqual(db.logs[k].recorded.ex.map(e => e.id), ['gobletsquat']);
+
+    // Semaine commencée en avance : seules les séances du programme sont dites non terminées
+    let asked = ''; confirm = text => { asked = text; return false; }; db.logs = {}; click({ a: 'advance-week', key: addDays(wk(), 7) }); assert.match(asked, /Séances non terminées : .*Jambes A/); assert.doesNotMatch(asked, /Rééducation genou/);
   }`, ctx);
 }
 
@@ -2744,6 +2767,9 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
   assert.strictEqual(soon([at(60, 'jump')], true), 'Dernière séance de sauts il y a 60 h. Laisse au moins 72 h.'); assert.deepStrictEqual([soon([at(72, 'jump')], true), soon([at(60, 'force')], true)], [null, null]);
   assert.match(soon([at(40, 'jump'), at(30, 'force')], true), /sauts il y a 40 h.*72 h/, 'attente la plus longue'); assert.match(soon([at(70, 'jump'), at(10, 'force')], true), /genou il y a 10 h.*48 h/);
   assert.match(soon([at(20, 'level', { done: false })]), /20 h/, 'commencée et pas terminée : compte aussi'); assert.strictEqual(soon([{ start: now - h, done: true, ex: {} }, { ex: {}, knees: at(1).knees }]), null, 'hors plan ou jamais commencée'); assert.strictEqual(soon([at(-5)]), null, 'horloge changée');
+  // Séance ouverte (clé de son journal) : jamais comparée à elle-même
+  const opened = (list, jump) => L.kneeSoon(Object.fromEntries(list.map((l, i) => ['k|' + i, l])), now, jump, 'k|0'); assert.deepStrictEqual([opened([at(0)]), opened([at(1, 'jump')], true)], [null, null]);
+  assert.match(opened([at(0), at(30)]), /genou il y a 30 h/); assert.match(opened([at(0, 'jump'), at(60, 'jump')], true), /sauts il y a 60 h/);
 
   // Volume : séries dont le quadriceps est le muscle principal, exercices gardés compris. Réceptions à part
   const V = (o, p = prog) => L.planVolume(p, R(o), LIB), vol = ({ s, ...o }) => V({ dose: { 1: [{ id: 'gobletsquat', s }, { id: 'legext', s }] }, ...o });
