@@ -80,7 +80,7 @@ const guardOf = (e, sid, key = wk()) => guard(db.logs, kneeZones(db.profile.trac
 
 // Objectif de l'exercice pour la semaine key (par défaut la semaine en cours ; semaine prochaine dans l'aperçu)
 function hintFor(e, sid, key = wk()) {
-  const found = pastTimes(db.logs, e, sid, key, Date.now()), kept = kneePast(found, db.logs, e, sid, db.rehab, key, Date.now()), all = kept.filter(t=>{
+  const found = pastTimes(db.logs, e, sid, key, Date.now()), kept = kneePast(found, db.logs, e, sid, db.rehab, key, Date.now(), db.daily), all = kept.filter(t=>{
     if (!e.big || e.noFail || e.plan) return true;
     const now=progWeek(key), then=progWeek(t.key);
     if (![now,then].some(w=>mesoOf(w).adapt?.kind==='force')) return true;
@@ -113,7 +113,7 @@ function hintFor(e, sid, key = wk()) {
   hint.blockAdvice = ease || light(key) || alert.state !== 'ok' || alert.exit;
   // Suivi des genoux, en dernier : objectif retenu si une règle plus prudente ne le retient pas déjà. Aucune série ajoutée ni étalonnage
   if (e.rehab) {
-    const knee = kneeVerdict(db.logs, db.rehab, e, sid, key, Date.now()), only = !hint.blockAdvice;
+    const knee = kneeVerdict(db.logs, db.rehab, e, sid, key, Date.now(), db.daily), only = !hint.blockAdvice;
     // Semaine allégée ou reprise progressive : leur charge ne lit pas last.stopped
     if (e.plan && hint.kg > last?.stopped) Object.assign(hint, { kg: last.stopped, target: null, text: `Pas plus de ${kneeKg(last.stopped)}, charge de ta dernière séance arrêtée ou douloureuse. Aucune hausse.` });
     const step = e.plan && (e.jump || (only && knee.state !== 'review')) && planHint(e, last, db.logs[last?.k]);
@@ -1146,53 +1146,61 @@ function viewKneeCard() {
 }
 
 // ---- Isométrie du jour (niveau 0) : même carte et mêmes données sur l'accueil et en haut des séances jambes ----
-// ui.iso = { s, sec } : formulaire d'une prise ouvert
+// ui.iso = { day, s, sec } : formulaire d'une prise ouvert. data-day : jour affiché, où va la saisie même si minuit est passé
 const isoDose = ({ s, sec, n }) => `${s} × ${sec} s, ${n} fois par jour`;
 function viewIso() {
-  const p = planOn(), day = p && !p.pause && isoPending(db.daily, today()), dose = p?.dose[0]?.[0], card = (html, title = 'Isométrie du jour') => `<div class="card knee" id="iso"><div class="disp">${title}</div>${html}</div>`;
-  if (!p || p.pause || (p.level && !day)) return '';
-  // Lendemain d'abord, encore demandé après le passage au niveau 1
-  if (day) return card(`<div class="mut">Tes prises du ${esc(frDate(day))}.${p.level ? '' : ' À noter avant ta prochaine prise.'}</div>${askMorrow(day, db.daily[day].iso, 'douleur après les prises')}`, 'Comment vont tes genoux ?');
+  const p = planOn(), t = today(), day = p && isoPending(db.daily, t), dose = p?.dose[0]?.[0], card = (html, title = 'Isométrie du jour') => `<div class="card knee" id="iso"><div class="disp">${title}</div>${html}</div>`;
+  if (!p || (!day && (p.pause || p.level))) return '';
+  // Lendemain d'abord, encore demandé pendant une pause et après le passage au niveau 1
+  if (day) return card(`<div class="mut">Tes prises du ${esc(frDate(day))}.${p.level || p.pause ? '' : ' À noter avant ta prochaine prise.'}</div>${askMorrow(day, db.daily[day].iso, 'douleur après les prises')}`, 'Comment vont tes genoux ?');
   if (!dose) return card(`<div style="margin-top:6px">Règle ta dose : séries, secondes et prises par jour.</div>${wideBtn('kp-open', 'Ouvrir le programme guidé ›')}`);
-  const { max = db.rehab.max, pre = {}, peak = {}, takes = [] } = db.daily[today()]?.iso || {}, e = planDef(dose.id, LIBRARY), n = takes.length, f = ui.iso;
+  const { max = db.rehab.max, pre = {}, peak = {}, takes = [] } = db.daily[t]?.iso || {}, e = planDef(dose.id, LIBRARY), n = takes.length, f = ui.iso?.day === t ? ui.iso : null;
   const num = (k, label, top) => `<label class="mut">${label}<input type="number" inputmode="numeric" min="1" max="${top}" data-iso="${k}" value="${esc(f[k] ?? '')}"></label>`;
   let h = `<div style="margin-top:6px"><b>${esc(e.n)}</b> · ${isoDose(dose)}</div><div class="mut">${esc(e.cue)}. Repos repère : ${e.rest / 60} min.</div>
-    <div class="row" style="margin-top:10px"><b id="isoDone">${!n ? `Aucune prise faite sur ${dose.n}` : n > dose.n ? `${n} prises faites, ${dose.n} prévue${dose.n > 1 ? 's' : ''}` : `Prise ${n} sur ${dose.n} faite`}</b><span aria-hidden="true" style="letter-spacing:4px">${'✓'.repeat(n)}${'○'.repeat(Math.max(0, dose.n - n))}</span></div>`;
-  if (!n) h += `<div style="margin-top:10px">Douleur avant la première prise · geste : <b>${esc(pre.ref || db.rehab.ref)}</b></div>${kneePair(pre, 'data-iso="pre"', 'douleur avant la première prise')}`;
+    <div class="row" style="margin-top:10px"><b id="isoDone">${!n ? `Aucune prise faite sur ${dose.n}` : n > dose.n ? `${n} prises faites, ${dose.n} prévue${dose.n > 1 ? 's' : ''}` : `Prise ${n} sur ${dose.n} faite`}</b><span aria-hidden="true" style="letter-spacing:4px">${'✓'.repeat(Math.min(n, dose.n))}${'○'.repeat(Math.max(0, dose.n - n))}</span></div>`;
+  if (!n) h += `<div style="margin-top:10px">Douleur avant la première prise · geste : <b>${esc(pre.ref || db.rehab.ref)}</b></div>${kneePair(pre, `data-iso="pre" data-day="${t}"`, 'douleur avant la première prise')}`;
   if (f) h += `<fieldset id="isoForm"><legend>Nouvelle prise</legend><div class="grid2">${num('s', 'Séries', 10)}${num('sec', 'Secondes tenues', 600)}</div><div class="err" role="alert" id="err-iso"></div><div class="row" style="margin-top:10px"><button class="primary" style="flex:1" data-a="iso-save">Enregistrer la prise</button><button class="ghost" data-a="iso-cancel">Annuler</button></div></fieldset>`;
   else h += n < ISO_MAX ? `<button class="${n < dose.n ? 'primary' : ''}" style="width:100%;margin-top:10px" data-a="iso-add" aria-describedby="isoDone">Noter une prise</button>` : `<div class="mut">${ISO_MAX} prises au plus par jour.</div>`;
-  if (n) h += `<div style="margin-top:12px">Pic de douleur pendant les prises du jour</div>${kneePair(peak, 'data-iso="peak"', 'pic pendant les prises du jour')}${kneeSidesOf(p).some(([k]) => peak[k] > max) ? `<div class="err" role="alert">⚠ Au-dessus de ton seuil (${max}/10).</div>` : ''}${f ? '' : wideBtn('iso-del', 'Retirer la dernière prise', undefined, 'ghost')}`;
+  if (n) h += `<div style="margin-top:12px">Pic de douleur pendant les prises du jour</div>${kneePair(peak, `data-iso="peak" data-day="${t}"`, 'pic pendant les prises du jour')}${kneeSidesOf(p).some(([k]) => peak[k] > max) ? `<div class="err" role="alert">⚠ Au-dessus de ton seuil (${max}/10).</div>` : ''}${f ? '' : `<button class="ghost" style="width:100%;margin-top:8px" data-a="iso-del" data-day="${t}">Retirer la dernière prise</button>`}`;
   return card(h);
 }
-// Prises et notes du jour, contrôlées avant d'être gardées
-function isoPut(v) {
-  const d = db.daily[today()] || (db.daily[today()] = {}), iso = cleanIso(v);
+// Prises et notes d'une journée, contrôlées avant d'être gardées
+function isoPut(day, v) {
+  const d = db.daily[day] || (db.daily[day] = {}), iso = cleanIso(v);
   if (iso) d.iso = iso; else delete d.iso;
   save();
 }
-// Après un rendu : bouton ou titre de la carte, sinon titre de la page
-function isoShow(sel) { render(); const el = $(sel) || $('#view h1'); if (el) { if (el.tabIndex < 0) el.tabIndex = -1; el.focus({ preventScroll: true }); } }
+// Après un rendu : bouton demandé, sinon titre de la carte, sinon titre de la page
+function isoShow(sel) { render(); const el = $(sel) || $('#iso .disp') || $('#view h1'); if (el) { if (el.tabIndex < 0) el.tabIndex = -1; el.focus({ preventScroll: true }); } }
 // Note choisie, ou champ du formulaire
 function isoSet(i) {
-  const { iso: k, side } = i.dataset, v = i.value === '' ? undefined : +i.value, old = db.daily[today()]?.iso;
+  const { iso: k, side, day } = i.dataset, v = i.value === '' ? undefined : +i.value, old = db.daily[day]?.iso;
   if (!side) { ui.iso[k] = v; return; }
-  isoPut({ ...old, [k]: { ...(k === 'pre' && { ref: db.rehab.ref }), ...old?.[k], [side]: v } }); render();
+  isoPut(day, { ...old, [k]: { ...(k === 'pre' && { ref: db.rehab.ref }), ...old?.[k], [side]: v } });
+  if (day === today()) render(); else isoShow('#iso .disp');
 }
-function isoClick(a) {
-  const old = db.daily[today()]?.iso || {}, takes = old.takes || [], dose = planOn()?.dose[0]?.[0], f = ui.iso, last = takes.at(-1);
+function isoClick(a, t) {
+  const dose = planOn()?.dose[0]?.[0], f = ui.iso, day = a === 'iso-del' ? t.dataset.day : f?.day, old = db.daily[day]?.iso || {}, takes = old.takes || [], last = takes.at(-1);
   ui.err.iso = '';
-  if (a === 'iso-add') { ui.iso = { s: dose.s, sec: dose.sec }; return isoShow('#isoForm'); }
+  // Rien n'est encore noté : le jour du toucher. S'il a changé, la question de la veille passe avant le formulaire
+  if (a === 'iso-add') { ui.iso = { day: today(), s: dose.s, sec: dose.sec }; return isoShow('#isoForm'); }
   if (a === 'iso-save') {
     const bad = !isInt(f.s, 1, 10) ? ['s', 'Séries : un nombre entier de 1 à 10.'] : !isInt(f.sec, 1, 600) && ['sec', 'Secondes tenues : un nombre entier de 1 à 600.'];
     if (bad) { ui.err.iso = bad[1]; showErr('iso'); return $(`[data-iso="${bad[0]}"]`)?.focus(); }
-    isoPut({ max: db.rehab.max, ...old, takes: [...takes, { at: Date.now(), id: dose.id, s: f.s, sec: f.sec }] });
+    isoPut(day, { max: db.rehab.max, ...old, takes: [...takes, { at: Date.now(), id: dose.id, s: f.s, sec: f.sec }] });
   }
   if (a === 'iso-del') {
+    if (!last) return render();
     const only = takes.length < 2;
     if (!confirm(`Retirer la dernière prise, ${last.s} × ${last.sec} s ?${only && old.peak ? ' Le pic de douleur du jour sera retiré aussi.' : ''}`)) return;
-    isoPut(only ? { pre: old.pre } : { ...old, takes: takes.slice(0, -1) });
+    isoPut(day, only ? { pre: old.pre } : { ...old, takes: takes.slice(0, -1) });
   }
   ui.iso = null; isoShow('[data-a="iso-add"]');
+}
+// Appli rouverte un autre jour (ui.drawn = jour du dernier rendu) : les écrans qui portent la carte sont redessinés, sauf pendant une saisie
+function newDay() {
+  const typing = ui.iso?.day === ui.drawn || document.activeElement?.matches('input,textarea') || [...document.querySelectorAll('#view [data-post]')].some(s => s.value !== '');
+  if (!document.hidden && planOn() && ui.drawn !== today() && (ui.tab === 'dash' || (ui.tab === 'work' && !ui.focus)) && !typing) render();
 }
 
 // Note choisie pendant la séance : une valeur vide retire la note
@@ -1259,11 +1267,13 @@ function editKnees(k) {
   if (!n?.adj) return;
   const ids = Object.keys(n.adj).filter(id => n.ex?.[id] || Object.keys(log.ex).some(x => x === id || x === id + HOLD || x === log.swap?.[id])), name = id => exById(id)?.n || db.oldEx[id]?.n || planName(id, LIBRARY);
   const block = (key, title, v, ref, more = '') => `<fieldset data-block="${esc(key)}"><legend>${esc(title)}</legend>${ref === undefined ? '' : `<label class="mut">Geste<input type="text" maxlength="40" name="ref" value="${esc(ref)}"></label>`}${kneePair(v, '', esc(title), kneeSidesOf())}${more}</fieldset>`;
+  // Lendemain pas encore arrivé : ni note ni réponse vide, sinon la question ne viendrait jamais. Suivi libre : comme avant
+  const early = iso ? k >= today() : !!planOn() && Date.now() - n.end < KNEE_WAIT;
   const dlg = document.createElement('dialog');
   dlg.className = 'hist-dialog knee';
   dlg.setAttribute('aria-labelledby', 'knee-title');
   dlg.innerHTML = `<form><h2 id="knee-title">Corriger le relevé</h2><b>${iso ? 'Isométrie du jour' : esc(calendarName(k))}</b><div class="mut">${esc(frDate(calendarDate(log) || k.slice(0, 10)))}</div>
-    ${block('pre', iso ? 'Avant la première prise' : 'Avant la séance', n.pre || {}, n.pre?.ref || db.rehab?.ref || '', n.plan?.role === 'jump' ? askSport('name="sport"', n.sport) : '')}${ids.map(id => block('ex:' + id, 'Pic · ' + name(id), n.ex?.[id] || {}, undefined, isJump(id) ? askLand('name="ok"', n.ex?.[id]?.ok) : '')).join('')}${block('post', 'Le lendemain', n.post || {}, n.post?.ref || n.pre?.ref || db.rehab?.ref || '')}
+    ${block('pre', iso ? 'Avant la première prise' : 'Avant la séance', n.pre || {}, n.pre?.ref || db.rehab?.ref || '', n.plan?.role === 'jump' ? askSport('name="sport"', n.sport) : '')}${ids.map(id => block('ex:' + id, 'Pic · ' + name(id), n.ex?.[id] || {}, undefined, isJump(id) ? askLand('name="ok"', n.ex?.[id]?.ok) : '')).join('')}${early ? '<div class="mut" style="margin-top:12px">La note du lendemain te sera demandée plus tard.</div>' : block('post', 'Le lendemain', n.post || {}, n.post?.ref || n.pre?.ref || db.rehab?.ref || '')}
     ${n.post && n.end ? `<div class="mut">Relevé noté ${Math.round((n.post.at - n.end) / 3600e3)} h après la séance.</div>` : ''}<p role="alert" class="err"></p>
     <div class="row"><button type="button" class="ghost" data-cancel>Annuler</button><button class="primary">Enregistrer</button></div><button type="button" class="ghost" style="width:100%;margin-top:8px;color:var(--danger)" data-del>Supprimer ce relevé</button></form>`;
   const put = knees => {
@@ -1274,7 +1284,7 @@ function editKnees(k) {
   };
   dlg.querySelector('[data-cancel]').onclick = () => dlg.close();
   // Réponse vide gardée : la carte du lendemain ne revient pas pour un relevé supprimé
-  dlg.querySelector('[data-del]').onclick = () => { if (confirm(`Supprimer toutes les notes de genoux de cette ${iso ? 'journée ? Les prises' : 'séance ? Les séries'} sont conservées.`)) put({ phase: n.phase, adj: n.adj, plan: n.plan, end: n.end, post: { at: Date.now() } }); };
+  dlg.querySelector('[data-del]').onclick = () => { if (confirm(`Supprimer toutes les notes de genoux de cette ${iso ? 'journée ? Les prises' : 'séance ? Les séries'} sont conservées.`)) put({ phase: n.phase, adj: n.adj, plan: n.plan, end: n.end, ...(!early && { post: { at: Date.now() } }) }); };
   dlg.querySelector('form').onsubmit = ev => {
     ev.preventDefault();
     const out = { ...n, ex: { ...n.ex } };
@@ -1492,7 +1502,7 @@ function planDraft(to) {
 // Exercices du niveau selon planChoices(). can : à cocher. Celui en place au niveau en cours reste modifiable, même déconseillé depuis
 function planPicks(d) {
   const prof = db.profile, kept = d.to ? [] : (planOn()?.dose[d.level] || []).map(x => x.id);
-  return planChoices(d.level, LIBRARY, { tags: profTags(), equipment: prof.equipment, refused: prof.refused || [], seen: kneeSeen(db.logs, { ...db.rehab, plan: { sides: d.sides || 'b' } }) })
+  return planChoices(d.level, LIBRARY, { tags: profTags(), equipment: prof.equipment, refused: prof.refused || [], seen: kneeSeen(db.logs, { ...db.rehab, plan: { sides: d.sides || 'b' } }, db.daily) })
     .map(c => { const off = ['out', 'hidden'].includes(c.group), can = !off || kept.includes(c.id); return { ...c, can, group: off && can ? 'out' : c.group }; });
 }
 // Retire un exercice devenu impossible à cocher (refusé dans « Mon corps », autre genou suivi)
@@ -1810,7 +1820,7 @@ async function keepAwake() {
     if (now !== want) keepAwake();
   }
 }
-document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); tick(); keepAwake(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopScan(); newDay(); tick(); keepAwake(); });
 setInterval(tick, 500);
 
 // ---------- Nutrition ----------
@@ -3603,6 +3613,7 @@ function curPage() { const { pages } = sessionState(); return (pages.find(p => p
 function render() {
   if(ui.pe?.manual) saveManualDraft(ui.pe);
   applyNext();
+  ui.drawn = today();
   if (trial) ui.tab = 'work';
   // Chronomètre de série oublié : arrêté (600 s au plus) dès qu'on quitte l'exercice
   if (ui.hold && (ui.tab !== 'work' || !ui.focus || ui.sid !== ui.hold.sid || !curPage().includes(ui.hold.ex))) stopHold();
@@ -3763,7 +3774,7 @@ document.addEventListener('click', ev => {
   }
   if (a.startsWith('knee-')) return kneeClick(a, t);
   if (a.startsWith('kp-')) return planClick(a, t);
-  if (a.startsWith('iso-')) return isoClick(a);
+  if (a.startsWith('iso-')) return isoClick(a, t);
   if (a === 'prof-sec') { ui.kn = ui.kp = ui.kneeMode = ui.kneeSign = null; delete ui.err.knee; ui.profSec = t.dataset.v; window.scrollTo(0, 0); render(); return $('#view h1').focus(); }
   if (a === 'prof-back') { ui.profSec = null; ui.profDraft = null; ui.nutri.calc = null; delete ui.err.prof; delete ui.err.calc; delete ui.err.goals; window.scrollTo(0, 0); return render(); }
   if (a === 'oiseau') { const d = db.daily[today()] || (db.daily[today()] = {}); d.oiseau = !d.oiseau; save(); render(); }
