@@ -1032,8 +1032,7 @@ function toggleWarm(id, i) {
   while (arr.length <= i) arr.push(false);
   arr[i] = !arr[i];
   if (arr[i]) {
-    // Hors programme guidé : l'échauffement ne fige pas le suivi, comme en V120
-    if (!log.start) { if (db.rehab?.on && db.rehab.plan?.on) beginLog(log); else log.start = Date.now(); }
+    if (!log.start) beginLog(log);
     const rest=warmupFor(exs,idx,log)[i].rest;
     if (rest) startRest(rest);
     else ui.rest=null;

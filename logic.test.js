@@ -2369,8 +2369,13 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
       plan.step = 2; assert.strictEqual(JSON.stringify(on()), was); plan.on = false; assert.strictEqual(JSON.stringify(on()), was); plan.on = true;
       ui.open = 'gobletsquat'; kneeSet({ dataset: { knee: 'ex', kx: 'gobletsquat', side: 'l' }, value: '2' }); assert.deepEqual(log.knees.plan.ids, ['gobletsquat', 'legext'], 'note saisie : plan gardé');
     }
-    // Suivi libre : échauffement comme en V120
-    plan.on = false; db.logs = {}; toggleWarm('mollets', 0); assert.strictEqual(db.logs[k0].knees, undefined);
+    // Suivi libre : échauffement coché d'abord, les adaptations de la phase restent, avant et après la première série
+    plan.on = false; db.logs = {}; db.oldEx = {}; const free = JSON.stringify(on()), adapted = { s: 2, r: [12, 12], rir: 4 };
+    toggleWarm('presse', 0); assert.deepEqual(db.logs[k0].knees.adj, { presse: adapted, legext: { hold: true, s: 3, r: [30, 30] }, hack: { off: true } });
+    assert.ok(db.logs[k0].start > 0 && !('plan' in db.logs[k0].knees)); assert.deepEqual(get('presse').rehab, adapted); assert.strictEqual(JSON.stringify(on()), free); assert.ok(db.oldEx.legext_hold);
+    db.logs[k0].ex.presse = [{ kg: 40, reps: 12 }]; toggleSet('presse', 0); assert.strictEqual(JSON.stringify(on()), free);
+    // Sans suivi : l'échauffement ne note que l'heure
+    db.logs = {}; db.oldEx = {}; db.rehab.on = false; toggleWarm('presse', 0); assert.deepEqual([db.logs[k0].start > 0, 'knees' in db.logs[k0], Object.keys(db.oldEx).length], [true, false, 0]);
     // Arrêt : programme et objectifs d'origine
     db.logs = {}; db.rehab.on = false;
     assert.strictEqual(JSON.stringify(db.program), before); assert.strictEqual(JSON.stringify(ses.ex.map(e => hintFor(e, sid))), plain);
