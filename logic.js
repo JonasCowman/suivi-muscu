@@ -401,14 +401,14 @@ function blockRecommendations(r) {
     ['down','Revoir les baisses','Compare les deux dernières baisses avec tes temps de repos et le RIR noté.'],
     ['plateau','Examiner les plateaux',tired?'Réévalue la tendance après le bilan de fatigue.':'Ouvre la fiche en séance pour comparer les options avant la première série.'],
     ['build','Confirmer la progression','Vérifie si tu peux répéter la performance au RIR cible.'],
-    ['up','Conserver les mouvements en progression','Garde les réglages qui fonctionnent. Le moteur recalculera la cible à la prochaine séance.'],
-    ['steady','Maintenir le cap','Poursuis les objectifs actuels et compare les répétitions à charge égale.']
+    ['up','Conserver les mouvements en progression','Garde les réglages qui fonctionnent. La cible sera recalculée à la prochaine séance.'],
+    ['steady','Garder les objectifs actuels','Compare tes répétitions à charge égale.']
   ];
   for(const [state,title,text] of groups) {
     const items=available.filter(x=>x.state===state);
     if(items.length) add(title,text,items);
   }
-  if(!available.some(x=>x.state!=='none')) add('Compléter les références','Les séries comparables manquent pour conclure sur la progression. Valide les séries et renseigne le RIR si possible.');
+  if(!available.some(x=>x.state!=='none')) add('Compléter les références','Pas assez de séries comparables pour juger la progression. Valide tes séries et note le RIR si possible.');
   return advice;
 }
 
@@ -521,7 +521,7 @@ function blockOptions(db,r,date) {
       r.exercises.some(x=>x.ready && x.state==='up' && exercises.some(e=>e.id===x.id && e.big && !e.noFail)))
     plan.choices.push({kind:'force'});
   plan.reason=plan.choices.length?'Choisis un seul ajustement selon ta priorité. Sans validation, le programme reste identique.':
-    'Conserve le programme prévu. Aucun ajustement justifié par les séries comparables et le RIR.';
+    'Garde le programme prévu : tes séries comparables et ton RIR ne justifient aucun ajustement.';
   return plan;
 }
 
@@ -779,7 +779,7 @@ function exerciseTrend(history, { protection = 'ok', fatigue = 0, light = false 
     reference = b;
     if (!b || b.kg === null) {
       rows = b ? [b] : []; count = 0; state = 'none';
-      reason = b ? 'Charges variables. Volume et 1RM seuls sont interprétables.' : 'Nouvelle référence nécessaire.';
+      reason = b ? 'Charges différentes selon les séries : regarde seulement le volume et le 1RM estimé.' : 'Nouvelle référence nécessaire.';
       continue;
     }
     // Après une hausse partielle, comparer à la dernière séance uniforme.
@@ -1356,7 +1356,7 @@ function kneeVerdict(logs, rehab, e, sid, curKey, now, daily) {
   const id = e.orig || e.id, plan = rehab?.plan?.on && rehab.plan, sides = kneeSidesOf(plan), all = kneeBefore(logs, sid, curKey, now, plan);
   const list = all.filter(l => l.done), mine = list.findLast(l => l.knees.adj[id] && kneeSets(l, id).length), any = list.at(-1), open = ref => all.slice(all.indexOf(ref) + 1).filter(l => !l.done);
   const read = [...(mine ? [kneePain(mine, id, sides, rehab)] : []), ...(any ? [kneeMorrow(any, sides)] : [])], why = [...[...read, ...open(mine).map(l => kneePain(l, id, sides, rehab))].flatMap(x => x.why), ...(plan?.level && !plan.pause ? isoWhy(logs, rehab, daily, now) : [])];
-  const miss = [...(rehab ? [] : ['seuil de douleur (Profil → Suivi des genoux)']), ...read.flatMap(x => x.miss)], unfinished = open(any).some(l => planOpen(l, now));
+  const miss = [...(rehab ? [] : ['seuil de douleur (Profil › Suivi des genoux)']), ...read.flatMap(x => x.miss)], unfinished = open(any).some(l => planOpen(l, now));
   if (why.length) return { state: 'review', text: why.join(' · ').replace(/^./, c => c.toUpperCase()) + '. Revois la charge, l\'amplitude ou le volume.' };
   if (!mine) return { state: 'missing', text: 'Premier relevé sur cet exercice. Hausse différée.' };
   if (miss.length || unfinished) return { state: 'missing', text: missText(miss, unfinished) + ' Hausse différée.' };

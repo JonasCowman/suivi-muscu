@@ -25,7 +25,7 @@ Avec `customCycles: true`, la durée totale couvre 1 à 104 semaines. Chaque blo
 
 ## Importer un programme
 
-Un programme est un fichier JSON. Le plus simple : dans l'appli, onglet **Profile › Programme › Télécharger (modèle)**. Modifie ce fichier, puis importe-le avec **Importer**. Si le fichier contient une erreur, l'appli la signale et garde l'ancien programme.
+Un programme est un fichier JSON. Le plus simple : dans l'appli, onglet **Profil › Programme › Télécharger (modèle)**. Modifie ce fichier, puis importe-le avec **Importer**. Si le fichier contient une erreur, l'appli la signale et garde l'ancien programme.
 
 ## Structure générale
 
@@ -50,11 +50,11 @@ Un programme est un fichier JSON. Le plus simple : dans l'appli, onglet **Profil
 | `name` | oui | Nom affiché dans l'appli |
 | `start` | oui | Date de début (AAAA-MM-JJ), de préférence un lundi : les semaines vont du lundi au dimanche. Le profil peut la remplacer. Garde la même date si tu retouches un programme en cours |
 | `weeks` | oui | Nombre de semaines (1 à 104) |
-| `daily` | non | Tâche quotidienne cochable sur le Dashboard (supprime le champ si inutile) |
+| `daily` | non | Tâche quotidienne cochable sur l'Accueil (supprime le champ si inutile) |
 | `keyLifts` | non | Identifiants des exercices suivis dans « Objectifs de charge » |
 | `linked` | non | Exercices à progression commune : l'objectif part de la dernière séance de l'exercice, quelle que soit la séance (semaine en cours comprise). Chacun doit être dans au moins 2 séances avec les mêmes `s`, `r`, `ranges`, `extra`, `bonus` et `unit`. Réglable dans l'appli (Profil › Modifier le programme) |
 | `rirLight` | non | RIR affiché les semaines allégées (texte, par défaut `"3-4"`) |
-| `advice` | non | Conseils écrits, affichés sur le Dashboard les jours de séance : `[{ "t": "Mobilité de cheville avant la séance", "s": ["jambes"] }]`. `t` : 200 caractères au plus ; `s` : identifiants des séances concernées, facultatif (toutes sinon). 20 conseils au plus |
+| `advice` | non | Conseils écrits, affichés sur l'Accueil les jours de séance : `[{ "t": "Mobilité de cheville avant la séance", "s": ["jambes"] }]`. `t` : 200 caractères au plus ; `s` : identifiants des séances concernées, facultatif (toutes sinon). 20 conseils au plus |
 | `rirWeeks` | non | RIR imposé aux polyarticulaires certaines semaines (ex. `"1": "3"` en semaine 1, même écriture que `rirBig`) |
 
 ## Mésocycles (`mesos`)
@@ -74,7 +74,7 @@ Ils doivent couvrir toutes les semaines, de 1 à `weeks`, sans trou ni chevauche
 | `adapt` | Choix facultatif du bilan, réservé à un bloc de travail. Un seul choix par bloc. |
 | `bigR` | Fourchette de reps des gros mouvements (exercices `"big": true`) |
 | `rirBig` / `rirIso` | RIR des polyarticulaires / de l'isolation (texte : `"2"` ou `"1-2"`). Visé à la dernière série de l'exercice et comparé au RIR noté sur cette série pour décider de la progression : tout autre texte s'affiche, mais le RIR est alors ignoré |
-| `phase`, `kcal` | Textes affichés sur le Dashboard (facultatifs) |
+| `phase`, `kcal` | Textes affichés sur l'Accueil (facultatifs) |
 
 ### Ajustements enregistrés dans le bilan
 

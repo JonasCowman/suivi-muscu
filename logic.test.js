@@ -2531,7 +2531,7 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
       for (let n = 0; n < 7; n++) for (const id of [...db.program.sessions.map(s => s.id), ...(extra ? [K] : [])]) { const key = addDays(last, 7 * n), log = { done: true, light: n === 6, ex: { x: [{ kg: 20, reps: 10, rir: 3, done: true }] } }; if (id === missed && n === 2) continue;
         captureTrendMeta({ s: P.sessions.find(s => s.id === id), log, exs: [], key, w: progWeek(key), f: 0 }); db.logs[key + '|' + id] = log; }
       const r = cycleReport(db, 1, today()); return { count: [r.sessions, r.planned, r.light, r.estimated], sets: r.sets, choice: JSON.stringify(blockOptions(db, r, today())) }; };
-    const without = bloc(null); assert.deepEqual([without.count, without.sets], [[28, 28, 4, false], 28]); assert.match(without.choice, /Conserve le programme prévu/);
+    const without = bloc(null); assert.deepEqual([without.count, without.sets], [[28, 28, 4, false], 28]); assert.match(without.choice, /Garde le programme prévu/);
     for (const [extra, sets] of [[true, 35], [false, 28]]) assert.deepEqual(bloc(extra), { ...without, sets }, 'séance facultative ' + (extra ? 'faite' : 'jamais faite'));
     // Nombre prévu inconnu : programme actuel, sans elle
     for (const l of Object.values(db.logs)) delete l.plannedCount; assert.deepEqual([cycleReport(db, 1, today()).planned, P.sessions.length], [28, 5]);

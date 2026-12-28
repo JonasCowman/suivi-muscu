@@ -501,7 +501,7 @@ function trendCard(e, s, log, w) {
       line('Répétitions', r => r.reps) + line('RIR moyen', r => num(r.rir)) + line('RIR min.', r => num(r.min)) +
       line('RIR cible', r => r.target || '—') + line('Volume (kg)', r => num(r.volume || null)) +
       line('1RM estimé', r => num(r.best || null)) + line('Dernière série vs 1re (rép.)', r => r.gap === null ? '—' : r.gap > 0 ? '+'+r.gap : r.gap) + '</table>';
-    if (rows.some(r => r.rir === null)) h += '<p>RIR incomplet. Comparaison quantitative uniquement pour les séances concernées.</p>';
+    if (rows.some(r => r.rir === null)) h += '<p>RIR incomplet : pour les séances concernées, seules les charges et les répétitions sont comparées.</p>';
     if (rows.some(r => r.calibrated)) h += '<p>Pour comparer les séances, ce tableau s’arrête au point d’estimation de chaque étalonnage. L’historique inclut toutes les répétitions.</p>';
   }
   return h + '</details>' + (actions ? actions + '</div>' : '');
@@ -1326,7 +1326,7 @@ function kneeDraft() {
 // Phase en cours : changée à la main seulement
 function viewKneePhase() {
   const r = db.rehab, days = r.phaseAt ? dayDiff(r.phaseAt, today()) : 0;
-  return `<h2>Phase en cours</h2><div class="card knee"><b>Phase ${r.phase + 1} sur ${r.phases.length} · ${esc(r.phases[r.phase].n)}</b><div class="mut">${days < 1 ? 'Depuis aujourd\'hui' : `Depuis ${days} jour${days > 1 ? 's' : ''}`}. Rien ne change sans toi.</div>
+  return `<h2>Phase en cours</h2><div class="card knee"><b>Phase ${r.phase + 1} sur ${r.phases.length} · ${esc(r.phases[r.phase].n)}</b><div class="mut">${days < 1 ? 'Depuis aujourd\'hui' : `Depuis ${days} jour${days > 1 ? 's' : ''}`}. Tu changes de phase toi-même.</div>
     <label style="display:block;margin-top:10px">Changer ou recommencer<select id="kneePhase">${r.phases.map((p, i) => `<option value="${i}"${i === r.phase ? ' selected' : ''}>${i + 1} · ${esc(p.n)}</option>`).join('')}</select></label><button style="width:100%;margin-top:8px" data-a="knee-phase">Passer à cette phase</button></div>`;
 }
 // Adaptations d'une phase : une ligne par exercice suivi de chaque séance
@@ -1718,7 +1718,7 @@ const planRise = () => kneeSids(P, db.rehab).some(sid => exsOf(P.sessions.find(s
 function viewPlanLevel() {
   const r = db.rehab, p = planOn(), levels = LIBRARY.KNEE_PLAN.levels, lv = levels[p.level], id = stepId(p.level, p.step), stale = planStale(), live = !p.pause && !stale, next = live && planNow().next;
   const since = d => { const n = dayDiff(d, today()); return n < 1 ? 'depuis aujourd\'hui' : `depuis ${n} jour${n > 1 ? 's' : ''}`; }, more = (title, html) => `<details class="more"><summary>${title} ›</summary>${html}</details>`;
-  let h = `<div class="card knee"><div class="disp">Niveau ${p.level} · ${lv.n}</div><div class="mut">Étape ${id} ${since(p.stepAt)}, niveau ${since(p.at)}. Rien ne change sans toi.</div>${planDoses(p)}${planStatus(p)}`;
+  let h = `<div class="card knee"><div class="disp">Niveau ${p.level} · ${lv.n}</div><div class="mut">Étape ${id} ${since(p.stepAt)}, niveau ${since(p.at)}. Tu confirmes chaque étape et chaque niveau.</div>${planDoses(p)}${planStatus(p)}`;
   if (p.pause) h += wideBtn('kp-back', 'Reprendre le programme', undefined, signOf(r) ? '' : 'primary');
   if (live && planGap(p)) h += wideBtn('kp-resume', 'Confirmer la reprise', undefined, 'primary');
   if (next && planKept(r)) h += '<div class="mut" style="margin-top:8px">Suggestion fermée pour aujourd\'hui.</div>';
@@ -2871,7 +2871,7 @@ function openCycles(target) {
     const overlap=active && db.next && date>db.next.start;
     show('Mésocycles · '+plan.weeks+' sem.', '<div>'+esc(p.name)+' · fin le '+frDate(addDays(date,-1))+'</div>'+
       (overlap?'<div class="banner mid">Le programme planifié prendra le relais le '+frDate(db.next.start)+'.</div>':'')+
-      cards+btn('add','＋ Ajouter un bloc')+'<div class="mut">Les exercices à répétitions fixes gardent leurs objectifs. Les protections et adaptations validées restent prioritaires.</div>'+
+      cards+btn('add','+ Ajouter un bloc')+'<div class="mut">Les exercices à répétitions fixes gardent leurs objectifs. Les protections et adaptations validées restent prioritaires.</div>'+
       btn('save',draft?'Enregistrer le brouillon':'Enregistrer les mésocycles','',true)+btn('cancel','Annuler'));
   }
   const input=(key,label,value,num=false)=>'<label>'+label+'<input id="'+key+'" '+(num?'type="number" min="1" max="104" inputmode="numeric"':'maxlength="80"')+' value="'+esc(String(value))+'"></label>';
@@ -3078,7 +3078,7 @@ function pePanel(pe, s) {
   if (pe.panel === 'custom') return close + peCustom();
   if (pe.panel === 'catalog') {
     const muscles = [...new Set(CATALOGUE.map(mainMuscle))];
-    return close + '<h1>Ajouter un exercice</h1><button data-a="pe-custom">＋ Créer un exercice personnel</button><div class="card"><input id="peQuery" type="search" placeholder="Rechercher un exercice" aria-label="Rechercher un exercice" style="width:100%">' +
+    return close + '<h1>Ajouter un exercice</h1><button data-a="pe-custom">+ Créer un exercice personnel</button><div class="card"><input id="peQuery" type="search" placeholder="Rechercher un exercice" aria-label="Rechercher un exercice" style="width:100%">' +
       '<select id="peMuscle" aria-label="Groupe musculaire" style="width:100%;margin-top:10px"><option value="">Tous les muscles</option>' +
       muscles.map(m => '<option value="'+esc(m)+'">'+esc(MUSCLES[m] || m)+'</option>').join('') + '</select></div><div id="peResults">'+peResults(s,'','')+'</div>';
   }
@@ -3148,10 +3148,10 @@ function peStructure(pe,s) {
     <div class="pe-tools"><button data-a="pe-order" data-v="${i}" data-d="-1" aria-label="Monter ${esc(x.name)}" ${i?'':'disabled'}>↑</button>
     <button data-a="pe-order" data-v="${i}" data-d="1" aria-label="Descendre ${esc(x.name)}" ${i+1===pe.p.sessions.length?'disabled':''}>↓</button>
     <button data-a="pe-copy" data-v="${x.id}">Dupliquer</button></div></div>`).join('') +
-    '<button class="primary" data-a="pe-create">＋ Ajouter une séance</button>';
+    '<button class="primary" data-a="pe-create">+ Ajouter une séance</button>';
   return '<div class="pe-tools"><button data-a="pe-rename">Nom et jour</button><button class="ghost" data-a="pe-delete">Supprimer</button></div>' +
     s.ex.map((e,k)=>peExRow(pe.p,s,e,k)).join('') +
-    '<button class="primary" data-a="pe-catalog">＋ Ajouter un exercice</button>';
+    '<button class="primary" data-a="pe-catalog">+ Ajouter un exercice</button>';
 }
 
 function viewProgEdit() {
@@ -4312,7 +4312,7 @@ document.addEventListener('click', ev => {
     // Garde la semaine allégée en cours : le nouveau cycle attend sa date
     const { res, equipment, refused, morpho, start } = ui.gen;
     if (!confirm(`Commencer ce nouveau cycle le ${frDate(start)} ? Ton programme actuel continue jusque-là.`)) return;
-    if (db.pendingEdit && res.program.start <= db.pendingEdit.date) return alert('Annule d’abord la modification prévue dans Profil → Programme.');
+    if (db.pendingEdit && res.program.start <= db.pendingEdit.date) return alert('Annule d’abord la modification prévue dans Profil › Programme.');
     db.next = res.program; Object.assign(db.profile, { equipment, refused, morpho }, keepZones()); ui.gen = null; ui.tab = 'dash'; save(); render(); window.scrollTo(0, 0);
   }
   else if (a === 'gen-accept' && (!db.profile || confirm(`Remplacer ton programme « ${P.name} » ? Tes séances enregistrées sont conservées, et tu pourras revenir à ce programme.`))) {
