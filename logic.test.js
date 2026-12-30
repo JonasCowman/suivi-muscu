@@ -2329,8 +2329,10 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     // deepEqual laisse passer n'importe quel nombre ou texte face à null
     const same = (a, b) => assert.strictEqual(JSON.stringify(a), JSON.stringify(b));
     // Séance du plan terminée il y a n semaines
+    // Séance du jour déjà commencée. Jamais avant minuit : elle passerait à la veille
+    const justNow = () => Math.max(Date.now() - 1e6, new Date().setHours(0, 0, 0, 0));
     const level = (n, id, kg, reps, p, o) => { const k = addDays(wk(), -7 * n) + '|' + (o?.sid || sid);
-      db.logs[k] = { start: n ? Date.parse(k.slice(0, 10)) + 1e8 : Date.now() - 1e6, done: true, light: false, ex: { [id]: sets(kg, reps) }, knees: { ...good, ex: { [id]: { l: 1, r: 1 } }, adj: { hack: { off: true }, [id]: { s: 2, r: [reps, reps] } }, plan: { role: 'level', ids: [id], ...p } }, ...o?.log }; return db.logs[k]; };
+      db.logs[k] = { start: n ? Date.parse(k.slice(0, 10)) + 1e8 : justNow(), done: true, light: false, ex: { [id]: sets(kg, reps) }, knees: { ...good, ex: { [id]: { l: 1, r: 1 } }, adj: { hack: { off: true }, [id]: { s: 2, r: [reps, reps] } }, plan: { role: 'level', ids: [id], ...p } }, ...o?.log }; return db.logs[k]; };
 
     // Exercice ajouté : aucun écran ne le cherche dans le programme
     assert.deepEqual(sessionState().exs.map(e => e.id).filter(id => /goblet|legext|hack|presse/.test(id)), ['gobletsquat', 'legext']);
@@ -2371,7 +2373,7 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     ui.open = 'legext'; assert.match(viewFocus(), /value="" data-in="kg"/, 'champ de charge vide');
     past(1, { knees: { ...good, ex: {}, adj: { legext: { s: 2 } } } }); assert.strictEqual(H('legext').kg, null, 'séance du suivi libre : hors du plan aussi');
     db.logs = {}; past(2);
-    level(1, 'legext', 40, 12, { level: 1, step: 1 }); past(0, { start: Date.now() - 1e6 }); db.logs[wk() + '|vendredi'] = db.logs[k0]; delete db.logs[k0];
+    level(1, 'legext', 40, 12, { level: 1, step: 1 }); past(0, { start: justNow() }); db.logs[wk() + '|vendredi'] = db.logs[k0]; delete db.logs[k0];
     assert.strictEqual(H('legext').kg, 40, 'séance hors plan plus récente et plus lourde : ignorée');
     db.logs[wk() + '|vendredi'].ex.legext[0].stop = true; assert.strictEqual(H('legext').kg, 40, 'même si elle a été arrêtée');
     plan.step = 2; assert.strictEqual(H('legext').text, 'Nouvelle étape : même charge (40 kg), 8-10 reps.'); plan.step = 1;
