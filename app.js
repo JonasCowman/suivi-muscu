@@ -48,7 +48,7 @@ function applyProgram() {
   if (ui.sid && !P.sessions.some(s => s.id === ui.sid)) Object.assign(ui, { sid: null, open: null, focus: false });
 }
 
-const ui = { tab: 'dash', sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] }, nutri: { day: today(), q: '', food: null, grams: '', meal: null, form: null, msg: '', remote: null, searchMsg: '', seed: null, mealView: null, adding: null, edit: null, lib: false, lq: '', recipe: null, recipePick: false } };
+const ui = { tab: 'dash', body: { k: 'poids', per: 'all' }, sid: null, open: null, focus: false, chartEx: null, err: {}, rest: null, restEnd: 0, progErr: [], setup: {}, profDraft: null, zone: { label: '', tags: [] }, nutri: { day: today(), q: '', food: null, grams: '', meal: null, form: null, msg: '', remote: null, searchMsg: '', seed: null, mealView: null, adding: null, edit: null, lib: false, lq: '', recipe: null, recipePick: false } };
 applyProgram();  // après ui : le programme neutre suit le sexe choisi au premier lancement
 const sex = () => (db.profile && db.profile.sexe) || 'h';
 const frDate = d => new Date(d + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
@@ -2121,7 +2121,7 @@ function dayMode(date) {
 // Calcul des cibles depuis le profil (chiffres choisis par l'utilisateur, métabolisme de base : Mifflin-St Jeor)
 function viewNutriCalc() {
   const pr = db.profile, n = ui.nutri, nb = baseProgram().sessions.length, sel = (k, list, v) => `<select data-np="${k}" style="${FIELD}"><option value="">–</option>${Object.entries(list).map(([x, l]) => `<option value="${x}"${x === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
-  let h = `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="disp">Calculer mes cibles</div><div class="mut">D'après ton sexe, ta taille, ton dernier poids (Progrès › Mensurations), ton âge et tes ${nb} séances/semaine.</div>`;
+  let h = `<div style="margin-top:12px;border-top:1px solid var(--line);padding-top:12px"><div class="disp">Calculer mes cibles</div><div class="mut">D'après ton sexe, ta taille, ton poids moyen sur 7 jours (Progrès › Suivi), ton âge et tes ${nb} séances/semaine.</div>`;
   h += `<label class="mut" style="display:block;margin-top:8px">Objectif${sel('goal', NUTRI_GOALS, pr.nutriGoal)}</label><div class="grid2" style="margin-top:8px"><label class="mut">Activité hors muscu${sel('activity', ACTIVITY, pr.activity)}</label><label class="mut">Âge<input type="number" inputmode="numeric" min="14" max="100" data-np="age" value="${pr.age ?? ''}"></label></div><label class="mut" style="display:block;margin-top:8px">Heure habituelle de la séance<select data-np="trainTime" style="${FIELD}">${Object.entries(TRAIN_TIMES).map(([x, l]) => `<option value="${x}"${x === (pr.trainTime || 'soir') ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`;
   h += `<div class="err" id="err-calc" role="alert">${esc(ui.err.calc || '')}</div><button style="width:100%;min-height:44px;margin-top:8px" data-a="nutri-calc">Calculer mes cibles</button>`;
   if (n.calc) {
@@ -2778,29 +2778,137 @@ function viewExerciseStats() {
   return h;
 }
 
+// ---------- Corps ----------
+const BODY = { poids: ['Poids', 'kg'], taille: ['Taille', 'cm'], poitrine: ['Poitrine', 'cm'], hanches: ['Hanches', 'cm'], cuisse: ['Cuisse', 'cm'], bras: ['Bras', 'cm'], cou: ['Cou', 'cm'], gras: ['Masse grasse', '%'] };
+const BODY_PERIODS = { m1: ['1 mois', 30], m3: ['3 mois', 91], all: ['Tout', Infinity] };
+const BW = 315, BH = 150, BR = 44, BT = 12, BB = 22;  // dessin de la courbe : largeur, hauteur, marges droite, haute, basse
+const bodyNum = v => ui.body.k === 'gras' ? String(Math.round(v)) : v.toFixed(1).replace('.', ',');  // masse grasse : estimation, sans décimale
+// Formats préparés une fois : la liste des saisies peut compter des centaines de dates
+const DAY_FMT = [{}, { year: 'numeric' }].map(y => new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', ...y }));
+const dayMonth = d => DAY_FMT[+(+d.slice(0, 4) !== new Date().getFullYear())].format(new Date(d + 'T12:00:00')).replace(/^1 /, '1er ');
+// rows : mesures de la période ; line : points de la courbe (moyenne sur 7 jours pour le poids)
+function bodyData() {
+  const { k, per } = ui.body, all = bodyRows(db.mesures, k, db.profile), line = k === 'poids' ? weekMeans(all) : all;
+  const i = all.findIndex(r => dayDiff(r.date, today()) < BODY_PERIODS[per][1]);
+  return { all, rows: i < 0 ? [] : all.slice(i), line: i < 0 ? [] : line.slice(i) };
+}
+const bodyX = (rows, d) => 5 + (BW - 5 - BR) * dayDiff(rows[0].date, d) / (dayDiff(rows[0].date, rows[rows.length - 1].date) || 1);
+function bodyScale(rows, line) {
+  const v = [...rows, ...line].map(r => r.v);
+  let lo = Math.floor(Math.min(...v) * 2) / 2, hi = Math.ceil(Math.max(...v) * 2) / 2;
+  if (hi - lo < 1) { lo -= .5; hi += .5; }
+  return { lo, hi, Y: x => BT + (BH - BT - BB) * (1 - (x - lo) / (hi - lo)) };
+}
+function bodyChart(rows, line) {
+  const { lo, hi, Y } = bodyScale(rows, line), X = d => bodyX(rows, d).toFixed(1), end = line[line.length - 1], kg = ui.body.k === 'poids', u = BODY[ui.body.k][1], R = BW - BR;
+  let g = [lo, (lo + hi) / 2, hi].map(v => `<line x1="5" x2="${R + 6}" y1="${Y(v)}" y2="${Y(v)}" stroke="#2e323c"/>${Math.abs(Y(v) - Y(end.v)) < 13 ? '' : `<text x="${R + 12}" y="${Y(v) + 4}">${v.toFixed(1).replace('.', ',')}</text>`}`).join('');
+  g += `<text x="5" y="${BH - 5}">${dayMonth(rows[0].date)}</text><text x="${R}" y="${BH - 5}" text-anchor="end">${dayMonth(end.date)}</text>`;
+  if (kg) g += rows.map(r => `<circle cx="${X(r.date)}" cy="${Y(r.v).toFixed(1)}" r="${rows.length > 60 ? 2 : 3}" fill="#9ca3af" opacity=".75"/>`).join('');
+  g += `<polyline points="${line.map(r => X(r.date) + ',' + Y(r.v).toFixed(1)).join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
+  g += (kg || line.length > 30 ? [end] : line).map(r => `<circle cx="${X(r.date)}" cy="${Y(r.v).toFixed(1)}" r="5" fill="#f59e0b" stroke="#1c1e24" stroke-width="2"/>`).join('');
+  g += `<text class="end" x="${R + 10}" y="${Y(end.v) + 5}">${bodyNum(end.v)}</text><circle id="bodySel" r="8" fill="none" stroke="#f3f4f6" stroke-width="1.5" visibility="hidden"/>`;
+  return `<svg class="bodychart" data-a="body-pt" viewBox="0 0 ${BW} ${BH}" role="img" aria-label="${BODY[ui.body.k][0]}, de ${bodyNum(line[0].v)} à ${bodyNum(end.v)} ${u}, du ${dayMonth(rows[0].date)} au ${dayMonth(end.date)}">${g}</svg>
+    <div class="mut" id="bodyRead" aria-live="polite">${kg ? 'Trait : moyenne sur 7 jours. Points : tes pesées.' : 'Touche un point pour lire la mesure.'}</div>`;
+}
+function viewBody() {
+  const { k, per } = ui.body, [name, u] = BODY[k], kg = k === 'poids', { all, rows, line } = bodyData(), end = line[line.length - 1];
+  const chips = (list, on, a, cls) => `<div class="chips ${cls}">${list.map(([v, l]) => `<button class="${v === on ? 'on' : ''}" data-a="${a}" data-v="${v}" aria-pressed="${v === on}">${l}</button>`).join('')}</div>`;
+  let h = `<h2>Corps</h2>${chips(Object.entries(BODY).map(([v, [l]]) => [v, l]), k, 'body-k', 'bodyk')}<div class="card">`;
+  if (!all.length) h += `<div class="mut" style="margin-bottom:12px">${k === 'gras' ? `Pour l'estimer, note le même jour ta taille${sex() === 'f' ? ', tes hanches' : ''} et ton cou.` : 'Aucune mesure pour l\'instant.'}</div>`;
+  else {
+    const last = all[all.length - 1].date, recent = dayDiff(last, today()) < 7;
+    if (end) {
+      const d = bodyNum(Math.abs(end.v - line[0].v)), change = /[1-9]/.test(d) ? (end.v > line[0].v ? '+' : '−') + d + ' ' + u : 'Stable', days = dayDiff(line[0].date, end.date), pace = kg && days >= 7 ? (end.v - line[0].v) / days * 7 : 0, slow = bodyNum(Math.abs(pace));
+      h += `<div class="mut">${kg ? `Poids moyen · ${recent ? '7 derniers jours' : '7 jours jusqu\'au ' + dayMonth(last)}` : `${name} · ${dayMonth(last)}`}</div><div class="bodyval">${k === 'gras' ? '~' : ''}${bodyNum(end.v)} <small>${u}</small></div>`;
+      h += `<div style="margin-top:4px">${rows.length < 2 ? '<span class="mut">Première mesure : la courbe commence à la prochaine.</span>' : `${change} depuis le ${dayMonth(line[0].date)}${/[1-9]/.test(slow) ? `<span class="mut"> · ${pace > 0 ? '+' : '−'}${slow} kg par semaine</span>` : ''}`}</div>`;
+    } else h += `<div class="mut">Aucune mesure sur cette période. Dernière : ${dayMonth(last)}.</div>`;
+    if (all.length > 1) h += chips(Object.entries(BODY_PERIODS).map(([v, [l]]) => [v, l]), per, 'body-per', '');
+    if (rows.length > 1) h += bodyChart(rows, line);
+  }
+  h += `<div class="grid2" style="margin-top:12px"><button class="primary" data-a="body-weigh">+ Mon poids</button><button data-a="body-add">+ Mes mesures</button></div></div>`;
+  if (db.mesures.length) h += `<details class="card fold"><summary><span>Toutes mes saisies</span><span class="mut">${db.mesures.length}</span><span class="chev" aria-hidden="true">›</span></summary>${db.mesures.map((m, i) => `<div class="row foldrow"><div>${esc(dayMonth(m.date))}<div class="mut">${MESURES.filter(x => m[x]).map(x => `${x === 'poids' ? '' : BODY[x][0].toLowerCase() + ' '}${fmt(m[x])} ${BODY[x][1]}`).join(' · ')}</div></div><button class="ghost" data-a="body-edit" data-i="${i}" aria-label="Modifier la saisie du ${esc(dayMonth(m.date))}">Modifier</button></div>`).reverse().join('')}</details>`;
+  return `<section id="corps">${h}<div class="mut">Photos : range-les dans un album dédié de ton téléphone (face, profil, dos), elles ne sont pas stockées dans l'appli.</div></section>`;
+}
+// Redessine le corps seul : un bilan de fatigue coché mais pas encore enregistré n'est pas effacé
+function renderBody() {
+  const old = $('#corps'), open = !!old.querySelector('.fold')?.open, x = old.querySelector('.bodyk').scrollLeft;
+  old.outerHTML = viewBody();
+  if (open && $('#corps .fold')) $('#corps .fold').open = true;
+  // Même défilement, sauf si la mesure choisie n'est plus visible
+  const c = $('#corps .bodyk'), on = c.querySelector('.on'), left = on.offsetLeft - c.offsetLeft;
+  c.scrollLeft = Math.min(Math.max(x, left + on.offsetWidth - c.clientWidth), left);
+  keepFocus();
+}
+// Point le plus proche du doigt : date, valeur et moyenne
+function readBody(svg, clientX) {
+  const { rows, line } = bodyData(), box = svg.getBoundingClientRect(), x = (clientX - box.left) * BW / box.width, u = BODY[ui.body.k][1];
+  const i = rows.reduce((b, r, n) => Math.abs(bodyX(rows, r.date) - x) < Math.abs(bodyX(rows, rows[b].date) - x) ? n : b, 0), sel = $('#bodySel');
+  sel.setAttribute('cx', bodyX(rows, rows[i].date)); sel.setAttribute('cy', bodyScale(rows, line).Y(rows[i].v)); sel.setAttribute('visibility', 'visible');
+  $('#bodyRead').textContent = `${dayMonth(rows[i].date)} : ${bodyNum(rows[i].v)} ${u}${ui.body.k === 'poids' ? ` · moyenne ${bodyNum(line[i].v)}` : ''}`;
+}
+function bodyDialog(title, sub, body) {
+  const dlg = document.createElement('dialog');
+  dlg.className = 'hist-dialog body-dialog'; dlg.setAttribute('aria-labelledby', 'body-title');
+  dlg.innerHTML = `<form novalidate><div class="disp" id="body-title" role="heading" aria-level="2">${title}</div><div class="mut">${sub}</div>${body}<p role="alert" class="err"></p><button class="primary">Enregistrer</button><button type="button" class="ghost" data-cancel>Annuler</button></form>`;
+  dlg.querySelector('[data-cancel]').onclick = () => dlg.close();
+  dlg.onclose = () => dlg.remove();
+  document.body.appendChild(dlg); dlg.showModal();
+  return dlg;
+}
+// next : nouvelle liste ; k : mesure à montrer ensuite
+function storeBody(dlg, next, k) {
+  const previous = db.mesures;
+  db.mesures = next;
+  try { save(); } catch { db.mesures = previous; dlg.querySelector('[role=alert]').textContent = 'Enregistrement impossible. Rien n\'a changé.'; return; }
+  if (k) ui.body.k = k;
+  dlg.close(); renderBody();
+}
+function weighDialog() {
+  const last = bodyRows(db.mesures, 'poids').pop(), kg = v => v.toFixed(1).replace('.', ','), done = last && last.date === today();
+  const dlg = bodyDialog('Mon poids', esc(frDate(today())), `<div class="weigh"><button type="button" data-step="-1" aria-label="Enlever 0,1 kg">−</button><label class="qty"><input type="number" inputmode="decimal" step="0.1" aria-label="Poids en kg" value="${last ? last.v.toFixed(1) : ''}">kg</label><button type="button" data-step="1" aria-label="Ajouter 0,1 kg">+</button></div>
+    <div class="mut" style="text-align:center">${!last ? 'Ta première pesée.' : done ? 'Déjà noté aujourd\'hui : enregistrer remplace.' : `Dernière pesée : ${kg(last.v)} kg, le ${dayMonth(last.date)}`}</div>`), input = dlg.querySelector('input');
+  if (!last) input.focus();
+  dlg.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { if (input.value !== '') input.value = (Math.round(+input.value * 10 + +b.dataset.step) / 10).toFixed(1); });
+  dlg.querySelector('form').onsubmit = ev => {
+    ev.preventDefault();
+    const m = { date: today(), poids: +input.value };
+    if (checkMeasure(m, today())) { dlg.querySelector('[role=alert]').textContent = 'Indique ton poids en kg (entre 30 et 300).'; return; }
+    storeBody(dlg, putMeasure(db.mesures, m), 'poids');
+  };
+}
+// old : saisie à corriger ; sans old, nouvelles mesures
+function measureDialog(old) {
+  const last = k => bodyRows(db.mesures, k).pop()?.v ?? '';
+  const dlg = bodyDialog(old ? 'Modifier la saisie' : 'Mes mesures', old ? 'Vide une case pour retirer la mesure.' : 'Toutes les 4 semaines, le matin à jeun. Laisse vide ce que tu ne mesures pas.',
+    `<div class="grid2" style="margin-top:12px"><label class="mut">Date<input type="date" name="date" max="${today()}" value="${old ? old.date : today()}"></label>${MESURES.map(k => `<label class="mut">${k === 'taille' ? 'Taille au nombril' : BODY[k][0]} (${BODY[k][1]})<input type="number" inputmode="decimal" step="0.1" name="${k}" ${old ? `value="${old[k] ?? ''}"` : `placeholder="${last(k)}"`}></label>`).join('')}</div>`);
+  if (old) {
+    const del = Object.assign(document.createElement('button'), { type: 'button', className: 'ghost', textContent: 'Supprimer cette saisie' });
+    del.style.color = 'var(--danger)';
+    del.onclick = () => { if (confirm(`Supprimer la saisie du ${dayMonth(old.date)} ? Cette action est définitive.`)) storeBody(dlg, db.mesures.filter(m => m !== old)); };
+    dlg.querySelector('form').append(del);
+  }
+  dlg.querySelector('form').onsubmit = ev => {
+    ev.preventDefault();
+    const m = {};
+    dlg.querySelectorAll('input').forEach(i => { if (i.value !== '') m[i.name] = i.type === 'date' ? i.value : +i.value; });
+    const e = checkMeasure(m, today());
+    if (e) { dlg.querySelector('[role=alert]').textContent = e; return; }
+    storeBody(dlg, putMeasure(db.mesures, m, old), old || m[ui.body.k] ? null : MESURES.find(k => m[k]));
+  };
+}
+
 function viewTracking() {
-  const w=week(), key=wk();
-  let h=viewKneeStats();
-  const f = db.fatigue[key] || {};
+  const key=wk(), f = db.fatigue[key] || {}, sunday = new Date().getDay() === 0, noted = f.count !== undefined;
+  let h = viewBody();
   const sig = [['perf', 'Performances en baisse (2 exercices, 2 séances de suite)'], ['motiv', 'Je traîne les pieds pour aller à la salle'], ['sleep', 'Sommeil sous 7 h, ou réveils fatigués 3 nuits ou plus'], ['courb', 'Courbatures encore là après 72 h'], ['poids', 'Perte de poids de plus de 0,7 kg cette semaine (en sèche)']];
-  h += `<h2 id="fatigue">Bilan fatigue · semaine ${w}</h2><div class="card">${sig.map(([k, l]) => `<label class="chk"><span>${l}</span><input type="checkbox" data-fat="${k}" ${f[k] ? 'checked' : ''}></label>`).join('')}`;
+  h += `<h2 id="fatigue">Bilan fatigue</h2><details class="card fold" ${sunday && !noted ? 'open' : ''}><summary><span>Semaine ${week()}</span><span class="mut">${noted ? `${f.count} ${f.count > 1 ? 'signaux' : 'signal'}` : sunday ? 'À faire aujourd\'hui' : 'À faire dimanche'}</span><span class="chev" aria-hidden="true">›</span></summary>${sig.map(([k, l]) => `<label class="chk"><span>${l}</span><input type="checkbox" data-fat="${k}" ${f[k] ? 'checked' : ''}></label>`).join('')}`;
   h += `<div style="padding:10px 0;border-top:1px solid var(--line)"><div class="row"><span>Douleur coudes / genoux</span><b id="painV">${f.pain || 0} / 10</b></div><input type="range" min="0" max="10" step="1" value="${f.pain || 0}" data-fat="pain" aria-label="Douleur coudes et genoux, de 0 à 10"></div>`;
   h += `<button class="primary" style="width:100%" data-a="fat-save">Enregistrer le bilan</button>`;
   if (f.count !== undefined) { const a = fatigueAdvice(f.count,progWeek(addDays(key,7))); h += `<div class="banner ${a.level === 'ok' ? 'info' : a.level}" style="margin:10px 0 0">${f.count} ${f.count > 1 ? 'signaux' : 'signal'} · semaine prochaine : ${esc(a.text)}</div>`; }
-  h += `</div>`;
-
-  const last = db.mesures[db.mesures.length - 1] || {};
-  const fields = [['poids', 'Poids moyen (kg)'], ['poitrine', 'Poitrine (cm)'], ['taille', 'Taille au nombril (cm)'], ['hanches', 'Hanches (cm)'], ['cuisse', 'Cuisse (cm)'], ['bras', 'Bras (cm)'], ['cou', 'Cou (cm)']];
-  h += `<h2>Mensurations</h2><div class="card"><div class="mut" style="margin-bottom:8px">Toutes les 4 semaines, le matin à jeun.${sex() === 'f' ? ' Les hanches servent au calcul de la masse grasse.' : ''}</div><div class="grid2"><label class="mut">Date<input type="date" data-mes="date" value="${today()}"></label>${fields.map(([k, l]) => `<label class="mut">${l}<input type="number" inputmode="decimal" step="0.1" data-mes="${k}" placeholder="${last[k] ?? ''}"></label>`).join('')}</div>`;
-  h += `<div class="err" id="err-mes">${esc(ui.err.mes || '')}</div><button class="primary" style="width:100%;margin-top:10px" data-a="mes-save">Enregistrer les mesures</button></div>`;
-  if (db.mesures.length) {
-    const bf = navyBodyFat(sex(), last.taille, last.cou, db.profile.taille, last.hanches);
-    h += `<div class="grid2" style="margin-bottom:10px"><div class="metric"><span class="mut">Poids</span><b>${last.poids ? fmt(last.poids) + ' kg' : '—'}</b></div><div class="metric"><span class="mut">Taille</span><b>${last.taille ? fmt(last.taille) + ' cm' : '—'}</b></div><div class="metric"><span class="mut">Poitrine</span><b>${last.poitrine ? fmt(last.poitrine) + ' cm' : '—'}</b></div><div class="metric"><span class="mut">Masse grasse (Navy)</span><b>${bf ? '~' + Math.round(bf) + ' %' : '—'}</b></div></div>`;
-    h += `<div class="card">${db.mesures.slice().reverse().map((m, i) => `<div class="row" style="padding:5px 0;border-top:${i ? '1px solid var(--line)' : 'none'}"><span>${esc(m.date)}</span><span class="mut">${[m.poids && fmt(m.poids) + ' kg', m.taille && 'taille ' + fmt(m.taille), m.poitrine && 'poitrine ' + fmt(m.poitrine)].filter(Boolean).join(' · ')}</span></div>`).join('')}</div>`;
-  }
-  h += `<div class="mut">Photos : range-les dans un album dédié de ton téléphone (face, profil, dos), elles ne sont pas stockées dans l'appli.</div>`;
-  return h;
+  return h + '</details>' + viewKneeStats();
 }
+// Bilan de fatigue replié : l'ouvrir, puis y aller
+function showFatigue() { $('#fatigue').nextElementSibling.open = true; $('#fatigue').scrollIntoView(); }
 
 // ---------- Profil et programme ----------
 // Champs du profil (k = préfixe des data-attributs : "p" dans Profile, "s" au premier lancement)
@@ -4034,14 +4142,14 @@ document.addEventListener('click', ev => {
   }
   else if (a === 'split-auto') { db.mealSplit = null; save(); render(); }
   else if (a === 'nutri-calc') {
-    const pr = db.profile, v = k => $(`[data-np=${k}]`).value, age = +v('age'), last = [...db.mesures].reverse().find(m => m.poids);
+    const pr = db.profile, v = k => $(`[data-np=${k}]`).value, age = +v('age'), kg = bodyWeight(db.mesures);
     if (Object.hasOwn(NUTRI_GOALS, v('goal'))) pr.nutriGoal = v('goal');
     if (Object.hasOwn(ACTIVITY, v('activity'))) pr.activity = v('activity');
     if (isInt(age, 14, 100)) pr.age = age;
     save();
-    ui.err.calc = !Object.hasOwn(NUTRI_GOALS, v('goal')) ? 'Choisis ton objectif.' : !Object.hasOwn(ACTIVITY, v('activity')) ? 'Choisis ton activité hors muscu.' : !isInt(age, 14, 100) ? 'Indique ton âge (14 à 100 ans).' : !last ? 'Ajoute ton poids dans Progrès › Mensurations.' : '';
+    ui.err.calc = !Object.hasOwn(NUTRI_GOALS, v('goal')) ? 'Choisis ton objectif.' : !Object.hasOwn(ACTIVITY, v('activity')) ? 'Choisis ton activité hors muscu.' : !isInt(age, 14, 100) ? 'Indique ton âge (14 à 100 ans).' : !kg ? 'Ajoute ton poids dans Progrès › Suivi.' : '';
     if (ui.err.calc) { ui.nutri.calc = null; return render(); }
-    ui.nutri.calc = calcBaseNutrition({ sexe: pr.sexe, poids: last.poids, taille: pr.taille, age, activity: pr.activity, goal: pr.nutriGoal, sessions: baseProgram().sessions.length }); render();
+    ui.nutri.calc = calcBaseNutrition({ sexe: pr.sexe, poids: kg, taille: pr.taille, age, activity: pr.activity, goal: pr.nutriGoal, sessions: baseProgram().sessions.length }); render();
   }
   else if (a === 'nutri-apply') { const c = ui.nutri.calc; db.macroGoal = cleanGoal({ kcal: c.kcal, p: c.p, c: c.c, f: c.f, bmr: c.bmr, tdee: c.tdee }); ui.nutri.calc = null; save(); render(); }
   else if (a === 'goal-save') {
@@ -4217,19 +4325,18 @@ document.addEventListener('click', ev => {
   else if (a === 'rest-add' && ui.rest) { if (ui.rest.pausedMs) ui.rest.pausedMs += 30000; else ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; sayRest(''); tick(); }
   else if (a === 'rest-skip') { ui.rest = null; sayRest(''); tick(); }
   else if (a === 'peek') { ui.peek = t.dataset.v === '1'; render(); window.scrollTo(0, 0); }
-  else if (a === 'go-fatigue') { ui.tab = 'stats'; ui.statsPage='body'; ui.report=false; render(); $('#fatigue').scrollIntoView(); }
+  else if (a === 'go-fatigue') { ui.tab = 'stats'; ui.statsPage='body'; ui.report=false; render(); showFatigue(); }
   else if (a === 'fat-save') {
     const f = { date: today() };
     document.querySelectorAll('[data-fat]').forEach(i => { f[i.dataset.fat] = i.type === 'checkbox' ? i.checked : +i.value; });
-    f.count = countSignals(f); db.fatigue[key] = f; save(); render(); $('#fatigue').scrollIntoView();
+    f.count = countSignals(f); db.fatigue[key] = f; save(); render(); showFatigue();
   }
-  else if (a === 'mes-save') {
-    const m = {};
-    document.querySelectorAll('[data-mes]').forEach(i => { if (i.value !== '') m[i.dataset.mes] = i.type === 'date' ? i.value : +i.value; });
-    ui.err.mes = !m.date ? 'Indique la date.' : Object.keys(m).length < 2 ? 'Saisis au moins une mesure.' : '';
-    if (ui.err.mes) return showErr('mes');
-    db.mesures.push(m); db.mesures.sort((x, y) => x.date.localeCompare(y.date)); save(); render();
-  }
+  else if (a === 'body-k') { ui.body.k = t.dataset.v; renderBody(); }
+  else if (a === 'body-per') { ui.body.per = t.dataset.v; renderBody(); }
+  else if (a === 'body-pt') readBody(t, ev.clientX);
+  else if (a === 'body-weigh') weighDialog();
+  else if (a === 'body-add') measureDialog();
+  else if (a === 'body-edit') measureDialog(db.mesures[+t.dataset.i]);
   else if (a === 'shift') {
     if (+t.dataset.d > 0) db.shifts.push(key > mondayOf(P.start) ? key : mondayOf(P.start));
     else if (shiftCount()) { db.shifts.sort(); db.shifts.pop(); }
@@ -4287,7 +4394,7 @@ document.addEventListener('click', ev => {
     nameOk(p.prenom).then(ok => {
       if (!ok) { ui.blocked = true; return render(); }
       delete ui.err.setup; db.profile = { ...p, trackedZones: [], ...ui.genSaved }; db.program = db.program || neutralProgram(p.sexe);
-      if (w.kg) db.mesures.push({ date: today(), poids: w.kg });
+      if (w.kg) db.mesures = putMeasure(db.mesures, { date: today(), poids: w.kg });
       ui.setup = {}; ui.genSaved = null; ui.progErr = []; ui.progOk = ''; save(); applyProgram(); ui.tab = 'dash'; render(); window.scrollTo(0, 0);
     });
   }

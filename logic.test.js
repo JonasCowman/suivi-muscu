@@ -3709,5 +3709,25 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     assert.strictEqual(L.migrate(clone({...base,saved:'2026-12-23'}),DEF,'2026-12-30').saved,'2026-12-23','date gardée au rechargement et à la restauration');
     for (const saved of ['2026-12-31','<b>',12,null]) assert.ok(!('saved' in L.migrate(clone({...base,saved}),DEF,'2026-12-30')),'date future ou illisible retirée');
   }
+  // Corps : une valeur par jour, moyenne des pesées sur 7 jours, une ligne par jour à l'enregistrement
+  {
+    const pr={sexe:'h',taille:180}, near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,a+' au lieu de '+b);
+    const M=[{date:'2026-12-01',poids:80,taille:85,cou:38},{date:'2026-12-03',poids:81},{date:'2026-12-03',poids:82},{date:'2026-12-08',poids:79},{date:'2027-01-02',bras:35}];
+    const w=L.bodyRows(M,'poids',pr);
+    assert.deepStrictEqual(w,[{date:'2026-12-01',v:80},{date:'2026-12-03',v:82},{date:'2026-12-08',v:79}],'deux saisies le même jour : la dernière');
+    assert.deepStrictEqual(L.bodyRows(M,'hanches',pr),[]);
+    near(L.bodyRows(M,'gras',pr)[0].v,L.navyBodyFat('h',85,38,180)); assert.strictEqual(L.bodyRows(M,'gras',pr).length,1,'pesée seule : pas de masse grasse, l\'ancienne reste');
+    const s=L.weekMeans(w); near(s[0].v,80); near(s[1].v,81); near(s[2].v,80.5); // le 1er décembre est à 7 jours du 8 : hors moyenne
+    assert.strictEqual(L.bodyWeight(M),80.5,'moyenne des 7 jours jusqu\'à la dernière pesée');
+    assert.strictEqual(L.bodyWeight([{date:'2026-12-01',poids:80.04}]),80); assert.strictEqual(L.bodyWeight([{date:'2026-12-01',bras:35}]),null);
+    const a=L.putMeasure(M,{date:'2026-12-01',poids:80.4});
+    assert.deepStrictEqual(a[0],{date:'2026-12-01',poids:80.4,taille:85,cou:38},'pesée du jour remplacée, autres mesures gardées'); assert.strictEqual(a.length,5); assert.strictEqual(M[0].poids,80,'liste d\'origine intacte');
+    const b=L.putMeasure(M,{date:'2026-11-30',poids:79},M[0]);
+    assert.deepStrictEqual(b[0],{date:'2026-11-30',poids:79},'correction : ancienne date et champs vidés retirés'); assert.ok(!b.some(m=>m.date==='2026-12-01'));
+    assert.strictEqual(L.putMeasure(M,{date:'2026-12-03',poids:81.5}).filter(m=>m.date==='2026-12-03').length,1,'doublons d\'avant réunis');
+    const err=m=>L.checkMeasure(m,'2026-12-30');
+    assert.strictEqual(err({date:'2026-12-30',poids:80}),'');
+    for (const m of [{poids:80},{date:'2026-12-31',poids:80},{date:'2026-12-30'},{date:'2026-12-30',bras:0},{date:'2026-12-30',bras:-3},{date:'2026-12-30',poids:800},{date:'2026-12-30',bras:NaN}]) assert.ok(err(m),JSON.stringify(m));
+  }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });
