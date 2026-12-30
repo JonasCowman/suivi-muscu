@@ -524,15 +524,20 @@ function trendCard(e, s, log, w) {
   return h + '</details>' + (actions ? actions + '</div>' : '');
 }
 
-function trendSummary() {
-  const groups = {}, seen = new Set();
+// Tendance de chaque exercice du programme ; une seule fois s'il est commun à plusieurs séances
+function programTrends() {
+  const out = [], seen = new Set();
   for (const s of P.sessions) for (const e of exsOf(s, db.logs[wk()+'|'+s.id] || {ex:{}})) {
     const id = (sharedExercise(P,e) ? '' : s.id+'|') + e.id;
     if (seen.has(id) || e.unit === 's' || !plannedSets(wk(),e)) continue;
     seen.add(id);
-    const {state} = trendFor(e,s.id);
-    (groups[state] ||= []).push(e.n+' · '+s.name);
+    out.push({ e, s, trend: trendFor(e,s.id) });
   }
+  return out;
+}
+function trendSummary() {
+  const groups = {};
+  for (const { e, s, trend } of programTrends()) (groups[trend.state] ||= []).push(e.n+' · '+s.name);
   const count = groups.down?.length || 0, f = db.fatigue[wk()] || db.fatigue[addDays(wk(),-7)];
   const note = !count ? '' : !f ? 'Pense à compléter ton bilan de fatigue.' : count > 1 && f.count >= 2 ? 'Plusieurs exercices en baisse. Consulte les conseils de récupération du bilan de fatigue.' : 'Vérifie la charge, l’exécution et les gênes sur les exercices en baisse.';
   return '<h2>Tendances par exercice</h2><div class="card">' + Object.keys(TREND_NAMES).filter(k => groups[k]).map(k =>
@@ -2882,6 +2887,9 @@ function storeBody(dlg, next, k) {
   try { save(); } catch { db.mesures = previous; dlg.querySelector('[role=alert]').textContent = 'Enregistrement impossible. Rien n\'a changé.'; return; }
   if (k) ui.body.k = k;
   dlg.close(); renderBody();
+  // Pesée ajoutée ou corrigée : signal de poids recalculé, les autres réponses restent
+  const box = $('#fatAuto'), perf = $('[data-fat=perf]')?.checked;
+  if (box) { box.innerHTML = viewFatAuto(); $('[data-fat=perf]').checked = perf; }
 }
 // Date, heure et kilos, sans profil : messages envoyés lors de l'essai réussi sur la vraie balance (30/12/2026)
 async function wakeScale(char) {
@@ -2962,11 +2970,21 @@ function measureDialog(old) {
   };
 }
 
+const fatBox = (k, label, on, why = '') => `<label class="chk"><span>${label}${why && `<span class="why ${on ? 'on' : ''}">${why}</span>`}</span><input type="checkbox" data-fat="${k}" ${on ? 'checked' : ''}></label>`;
+// Deux signaux déduits des séances et des pesées, cochés d'avance. Bilan enregistré : les réponses données l'emportent
+function viewFatAuto() {
+  const key = wk(), f = db.fatigue[key] || {}, noted = f.count !== undefined, trends = programTrends(), cut = db.profile.nutriGoal === 'cut', change = weekChange(db.mesures, today());
+  // Baisse constatée cette semaine : une ancienne, sans séance depuis, ne compte pas
+  const down = [...new Map(trends.filter(x => x.trend.state === 'down' && x.trend.rows.at(-1)?.key === key).map(x => [x.e.id, x.e.n])).values()], more = down.length - 2;
+  const names = esc(more > 0 ? down.slice(0, 2).join(', ') : down.join(' et ')) + (more > 0 ? ` et ${more} autre${more > 1 ? 's' : ''}` : ''), auto = autoSignals({ down: down.length, change, cut });
+  const perf = down.length > 1 ? names + ' : deux baisses de suite.' : down.length ? `Un seul exercice avec deux baisses de suite : ${names}.` : trends.some(x => !['none', 'protect'].includes(x.trend.state)) ? 'Aucun exercice avec deux baisses de suite cette semaine.' : 'Pas assez de séances pour comparer.';
+  const kg = !cut ? 'Ton objectif n\'est pas « Sèche » : pas de calcul.' : change === null ? 'Pas assez de pesées pour comparer : à toi de voir.' : change ? `${change > 0 ? '+' : '−'}${Math.abs(change).toFixed(1).replace('.', ',')} kg par rapport à la semaine dernière.` : 'Poids stable par rapport à la semaine dernière.';
+  return fatBox('perf', 'Performances en baisse', noted ? f.perf : auto.perf, perf) + fatBox('poids', 'Perte de poids de plus de 0,7 kg, en sèche', noted ? f.poids : auto.poids, kg);
+}
 function viewTracking() {
   const key=wk(), f = db.fatigue[key] || {}, sunday = new Date().getDay() === 0, noted = f.count !== undefined;
   let h = viewBody();
-  const sig = [['perf', 'Performances en baisse (2 exercices, 2 séances de suite)'], ['motiv', 'Je traîne les pieds pour aller à la salle'], ['sleep', 'Sommeil sous 7 h, ou réveils fatigués 3 nuits ou plus'], ['courb', 'Courbatures encore là après 72 h'], ['poids', 'Perte de poids de plus de 0,7 kg cette semaine (en sèche)']];
-  h += `<h2 id="fatigue">Bilan fatigue</h2><details class="card fold" ${sunday && !noted ? 'open' : ''}><summary><span>Semaine ${week()}</span><span class="mut">${noted ? `${f.count} ${f.count > 1 ? 'signaux' : 'signal'}` : sunday ? 'À faire aujourd\'hui' : 'À faire dimanche'}</span><span class="chev" aria-hidden="true">›</span></summary>${sig.map(([k, l]) => `<label class="chk"><span>${l}</span><input type="checkbox" data-fat="${k}" ${f[k] ? 'checked' : ''}></label>`).join('')}`;
+  h += `<h2 id="fatigue">Bilan fatigue</h2><details class="card fold" ${sunday && !noted ? 'open' : ''}><summary><span>Semaine ${week()}</span><span class="mut">${noted ? `${f.count} ${f.count > 1 ? 'signaux' : 'signal'}` : sunday ? 'À faire aujourd\'hui' : 'À faire dimanche'}</span><span class="chev" aria-hidden="true">›</span></summary><div class="fgrp">Calculé par l'appli</div><div id="fatAuto">${viewFatAuto()}</div><div class="fgrp">À toi de répondre</div>${[['motiv', 'Je traîne les pieds pour aller à la salle'], ['sleep', 'Sommeil sous 7 h, ou réveils fatigués 3 nuits ou plus'], ['courb', 'Courbatures encore là après 72 h']].map(([k, l]) => fatBox(k, l, f[k])).join('')}`;
   h += `<div style="padding:10px 0;border-top:1px solid var(--line)"><div class="row"><span>Douleur coudes / genoux</span><b id="painV">${f.pain || 0} / 10</b></div><input type="range" min="0" max="10" step="1" value="${f.pain || 0}" data-fat="pain" aria-label="Douleur coudes et genoux, de 0 à 10"></div>`;
   h += `<button class="primary" style="width:100%" data-a="fat-save">Enregistrer le bilan</button>`;
   if (f.count !== undefined) { const a = fatigueAdvice(f.count,progWeek(addDays(key,7))); h += `<div class="banner ${a.level === 'ok' ? 'info' : a.level}" style="margin:10px 0 0">${f.count} ${f.count > 1 ? 'signaux' : 'signal'} · semaine prochaine : ${esc(a.text)}</div>`; }

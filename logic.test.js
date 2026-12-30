@@ -2510,6 +2510,16 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     kneeSave(); assert.deepEqual(ids(), ['lundi', 'mardi', K, 'jeudi', 'vendredi']); ui.sid = K; kneeClick('knee-off', { dataset: {} }); assert.deepEqual([P.sessions, ui.sid], [db.program.sessions, null]);
     Object.assign(db.rehab, { on: true, plan }); applyProgram(); assert.ok(ids().includes(K));
     for (const html of [viewDash(), viewWork(), viewNextWeek()]) assert.match(html, /Rééducation genou/);
+    // Bilan de fatigue : signaux calculés cochés avec leur raison ; un bilan enregistré garde les réponses données
+    {
+      const keep = { fatigue: db.fatigue, mesures: db.mesures, goal: db.profile.nutriGoal }, real = trendFor, box = k => new RegExp('data-fat="' + k + '" checked').test(viewTracking());
+      db.fatigue = {}; db.profile.nutriGoal = 'cut'; db.mesures = [{ date: addDays(today(), -8), poids: 80 }, { date: today(), poids: 79 }];
+      trendFor = () => ({ state: 'down', rows: [{ key: wk() }] }); assert.deepEqual(['perf', 'poids', 'motiv', 'sleep', 'courb'].map(box), [true, true, false, false, false]); assert.match(viewTracking(), /−1,0 kg par rapport à la semaine dernière/); assert.match(viewTracking(), /autres? : deux baisses de suite/);
+      trendFor = () => ({ state: 'down', rows: [{ key: addDays(wk(), -7) }] }); assert.ok(!box('perf'), 'baisse ancienne, pas refaite cette semaine');
+      trendFor = () => ({ state: 'none', rows: [] }); assert.match(viewTracking(), /Pas assez de séances pour comparer/);
+      db.profile.nutriGoal = 'bulk'; assert.ok(!box('poids')); db.profile.nutriGoal = 'cut'; db.fatigue[wk()] = { count: 1, sleep: true }; assert.deepEqual(['poids', 'sleep'].map(box), [false, true]);
+      trendFor = real; db.fatigue = keep.fatigue; db.mesures = keep.mesures; db.profile.nutriGoal = keep.goal;
+    }
     // Bouton de l'Accueil : note de genou à remplir, la page de la séance d'abord ; séance commencée ou sans genou, l'exercice à faire
     {
       const keep = { ...ui }, logs = db.logs, leg = kneeSids(P, db.rehab)[0], free = P.sessions.find(s => !kneeSids(P, db.rehab).includes(s.id) && !exsOf(s).some(e => e.rehab)).id;
@@ -3756,6 +3766,16 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     assert.strictEqual(next(S,{a:done,b:done,c:done}),null,'il ne reste que le genou facultatif'); assert.strictEqual(next(S,{a:done,b:done,c:done,[L.KNEE_SID]:at(wed)}),L.KNEE_SID,'genou commencé : à reprendre');
     assert.strictEqual(next(D,{}),'b','séance du jour'); assert.strictEqual(next(D,{b:done}),'a','séance manquée lundi'); assert.strictEqual(next(D,{a:done,b:done}),'c');
     assert.strictEqual(next(D,{a:done,b:done},'2026-12-31'),L.KNEE_SID,'genou le jour choisi'); assert.strictEqual(next(D,{a:done,b:done,c:done}),null);
+  }
+  // Bilan de fatigue prérempli : moyenne de la semaine contre celle d'avant, seuils existants (plus de 0,7 kg en sèche, 2 exercices)
+  {
+    const D='2026-12-27', at=(n,poids)=>({date:L.addDays(D,-n),poids}), ch=(...m)=>L.weekChange(m.sort((a,b)=>a.date.localeCompare(b.date)),D);
+    assert.strictEqual(ch(at(0,79),at(6,79.2),at(7,80),at(13,80)),-0.9); assert.strictEqual(ch(at(0,80.4),at(8,80)),0.4);
+    for (const m of [[],[at(0,80)],[at(8,80)],[at(0,80),at(14,82)]]) assert.strictEqual(ch(...m),null,'une semaine sans pesée');
+    assert.strictEqual(L.weekChange([{date:L.addDays(D,1),poids:70},at(0,80),at(7,80)],D)+0,0,'pesée après la date ignorée');
+    const sig=(down,change,cut=true)=>L.autoSignals({down,change,cut});
+    assert.deepStrictEqual(sig(2,-0.8),{perf:true,poids:true}); assert.deepStrictEqual(sig(1,-0.7),{perf:false,poids:false},'plus de 0,7 kg, pas 0,7 pile');
+    assert.deepStrictEqual(sig(0,-2,false),{perf:false,poids:false},'hors sèche'); assert.deepStrictEqual(sig(3,null),{perf:true,poids:false}); assert.strictEqual(sig(0,2).poids,false);
   }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });
