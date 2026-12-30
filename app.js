@@ -2383,19 +2383,26 @@ function performanceCard(r, prev) {
     <div class="row"><b>${esc(r.reps)} rép.${change}</b><span class="mut">${r.volume ? fmt(r.volume)+' kg au total':jump?'':'Poids du corps'}</span></div></div>`;
 }
 
+// Écart entre la première et la dernière séance normale (ni allégée ni adaptée) : charge d'abord, répétitions à charge et séries égales. rows : de la plus récente à la plus ancienne
+function performanceChange(rows) {
+  const normal = rows.filter(r => !r.light && !r.adapted), b = normal[0], a = normal[normal.length - 1];
+  if (!b || a === b) return 'Le premier écart s\'affichera à la prochaine séance.';
+  const kg = b.kg - a.kg, reps = b.sets.length === a.sets.length ? b.reps - a.reps : 0, n = kg || reps, sign = n > 0 ? '+' : '−';
+  return `${!n ? 'Stable' : kg ? `${sign}${fmt(Math.abs(kg))} kg` : `${sign}${Math.abs(reps)} répétition${Math.abs(reps) > 1 ? 's' : ''}`} depuis le ${dayMonth(a.date)}${b === rows[0] ? '' : ', sans la dernière séance'}`;
+}
+// Deux étages aux mêmes dates : charge en courbe, répétitions en barres. Une colonne par séance, qui mène à sa carte
 function performanceChart(rows) {
-  const jump = isJump(rows[0].id), metric = (!jump && ui.histMetric) || 'reps';
-  const labels = {reps:'Répétitions',kg:'Charge',volume:'Volume',best:'1RM'};
-  const titles = {reps:'Total des répétitions',kg:'Charge maximale (kg)',volume:'Volume (kg)',best:'1RM estimé (kg)'};
-  const max = Math.max(0,...rows.map(r=>r[metric]));
-  const chips = Object.entries(labels).map(([v,name])=>`<button class="${metric===v?'on':''}" data-a="history-metric" data-v="${v}" aria-pressed="${metric===v}">${name}</button>`).join('');
-  return `${jump?'':`<div class="chips" style="margin-top:12px">${chips}</div>`}<div class="mut">${titles[metric]}</div>` +
-    (!max ? '<p>Aucune donnée pour cet indicateur.</p>' : `<div class="hist-bars">${rows.map(r=>{
-      const charge = jump ? '' : r.low === r.kg ? loadLabel(r.kg) : 'Mixte';
-      return `<button data-a="history-jump" data-k="${esc(r.k)}" aria-label="${esc(historyDate(r))}, ${fmt(r[metric])}${charge && ', '+esc(charge)}">
-      <b>${r[metric] ? fmt(r[metric]) : '—'}</b><i style="height:${Math.round(88*r[metric]/max)}px;${r.light || r.adapted?'background:var(--mut)':''}"></i>
-      <small>${r.date.slice(8)}/${r.date.slice(5,7)}</small><small>${esc(charge)}</small></button>`;
-    }).join('')}</div><div class="mut">Touche une barre pour voir la séance.${rows.some(r=>r.light || r.adapted)?' En gris, les séances allégées ou adaptées.':''}</div>`);
+  const jump = isJump(rows[0].id), last = rows[0], R = [...rows].reverse(), C = 54, W = R.length * C, X = i => i * C + C / 2, num = v => fmt(v), grey = r => r.light || r.adapted, loaded = !jump && R.some(r => r.kg > 0);
+  const at = jump ? '' : !last.kg ? 'au poids du corps' : last.low === last.kg ? `à ${num(last.kg)} kg` : `de ${num(last.low)} à ${num(last.kg)} kg`;
+  let h = `<div class="mut" style="margin-top:12px">Dernière séance · ${dayMonth(last.date)}${last.light ? ' · allégée' : last.adapted ? ' · adaptée' : ''}</div><div class="perfval">${last.sets.map(s => esc(s.reps)).join(', ')}${at && ` <small>${at}</small>`}</div><div>${performanceChange(rows)}</div><div class="perf"><div style="width:${W}px">`;
+  if (loaded) {
+    const kg = R.map(r => r.kg), lo = Math.min(...kg), hi = Math.max(...kg), Y = v => 62 - 34 * (hi === lo ? .5 : (v - lo) / (hi - lo));
+    h += `<div class="perflab">${R.some(r => r.low !== r.kg) ? 'Charge la plus lourde (kg)' : 'Charge (kg)'}</div><svg width="${W}" height="74" aria-hidden="true"><polyline points="${R.map((r, i) => X(i) + ',' + Y(r.kg).toFixed(1)).join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linejoin="round"/>${R.map((r, i) => `<circle cx="${X(i)}" cy="${Y(r.kg).toFixed(1)}" r="5" fill="${grey(r) ? '#9ca3af' : '#f59e0b'}" stroke="#1c1e24" stroke-width="2"/>${!i || i === R.length - 1 || r.kg !== R[i - 1].kg ? `<text class="v" x="${X(i)}" y="${(Y(r.kg) - 10).toFixed(1)}" text-anchor="middle">${num(r.kg)}</text>` : ''}`).join('')}</svg>`;
+  }
+  const max = Math.max(1, ...R.map(r => r.reps)), H = r => Math.round(62 * r.reps / max);
+  h += `<div class="perflab">Répétitions (total)</div><svg width="${W}" height="104" aria-hidden="true">${R.map((r, i) => `<rect x="${X(i) - 13}" y="${82 - H(r)}" width="26" height="${H(r)}" rx="4" fill="${grey(r) ? '#9ca3af' : '#f59e0b'}" opacity="${grey(r) ? 1 : .6}"/><text class="v" x="${X(i)}" y="${76 - H(r)}" text-anchor="middle">${num(r.reps)}</text><text x="${X(i)}" y="98" text-anchor="middle">${shortDate(r.date)}</text>`).join('')}</svg>`;
+  h += R.map((r, i) => `<button data-a="history-jump" data-k="${esc(r.k)}" style="left:${i * C}px;width:${C}px" aria-label="${esc(historyDate(r))}, ${num(r.reps)} répétitions${loaded ? ', ' + esc(loadLabel(r.kg)) : ''}"></button>`).join('');
+  return h + `</div></div><div class="mut">Touche une séance pour la voir en détail.${R.some(grey) ? ' En gris, les séances allégées ou adaptées.' : ''}</div>`;
 }
 
 function jumpToHistory(k) {
@@ -4111,7 +4118,6 @@ document.addEventListener('click', ev => {
   else if (a === 'back') { ui.focus = false; render(); }
   else if (a==='date-edit' || a==='date-review') editSessionDate(t.dataset.k,a==='date-review');
   else if (a === 'history-edit') editHistory(t.dataset.k,ui.chartEx);
-  else if (a === 'history-metric') { ui.histMetric = t.dataset.v; render(); }
   else if (a === 'history-jump') jumpToHistory(t.dataset.k);
   else if (a === 'nday') { const d = +t.dataset.d; ui.nutri.day = d ? addDays(ui.nutri.day, d) : today(); ui.nutri.meal = null; render(); }
   else if (a === 'meal-open') { ui.nutri.mealView = t.dataset.m; window.scrollTo(0, 0); render(); }

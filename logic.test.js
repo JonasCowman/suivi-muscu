@@ -2510,6 +2510,17 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     kneeSave(); assert.deepEqual(ids(), ['lundi', 'mardi', K, 'jeudi', 'vendredi']); ui.sid = K; kneeClick('knee-off', { dataset: {} }); assert.deepEqual([P.sessions, ui.sid], [db.program.sessions, null]);
     Object.assign(db.rehab, { on: true, plan }); applyProgram(); assert.ok(ids().includes(K));
     for (const html of [viewDash(), viewWork(), viewNextWeek()]) assert.match(html, /Rééducation genou/);
+    // Graphique d'un exercice : charge et répétitions ensemble, dernière séance et écart en tête
+    {
+      const row = (n, sets, more = {}) => ({ id: 'dc', k: addDays(wk(), -7 * n) + '|lundi', date: addDays(wk(), -7 * n), dated: true, light: false, adapted: false, sets: sets.map(([kg, reps]) => ({ kg, reps, done: true })), reps: sets.reduce((t, [, r]) => t + r, 0), kg: Math.max(...sets.map(x => x[0])), low: Math.min(...sets.map(x => x[0])), ...more });
+      const up = performanceChart([row(0, [[25, 9], [25, 8], [25, 8]]), row(1, [[22.5, 9], [22.5, 9]]), row(2, [[20, 8], [20, 8], [20, 8]])]);
+      assert.match(up, /9, 8, 8 <small>à 25 kg/); assert.match(up, /\\+5 kg depuis/); assert.match(up, /Charge \\(kg\\)/); assert.match(up, />22,5</); assert.ok(up.indexOf('>20<') < up.indexOf('>25<'), 'de la plus ancienne à la plus récente'); assert.strictEqual(up.split('data-a="history-jump"').length, 4); assert.doesNotMatch(up, /1RM|Volume|history-metric/);
+      assert.match(performanceChart([row(0, [[60, 9], [60, 8]]), row(1, [[60, 8], [60, 8]])]), /\\+1 répétition depuis/); assert.match(performanceChart([row(0, [[60, 9]]), row(1, [[60, 9]])]), /Stable depuis/); assert.match(performanceChart([row(0, [[57.5, 8]]), row(1, [[60, 8]])]), /−2,5 kg depuis/);
+      const free = performanceChart([row(0, [[0, 9], [0, 7]]), row(1, [[0, 8], [0, 7]])]); assert.match(free, /9, 7 <small>au poids du corps/); assert.doesNotMatch(free, /Charge/);
+      assert.match(performanceChart([row(0, [[20, 10], [25, 8]]), row(1, [[20, 10], [20, 8]])]), /de 20 à 25 kg.*Charge la plus lourde/s);
+      // Séance allégée : en gris, jamais prise comme point de comparaison
+      const light = performanceChart([row(0, [[15, 8]], { light: true }), row(1, [[25, 8]]), row(2, [[20, 8]])]); assert.match(light, /allégée.*\\+5 kg depuis[^<]*, sans la dernière séance<.*En gris/s); assert.doesNotMatch(up, /sans la dernière/); assert.match(performanceChart([row(0, [[20, 8]])]), /à la prochaine séance/);
+    }
     // Bilan de fatigue : signaux calculés cochés avec leur raison ; un bilan enregistré garde les réponses données
     {
       const keep = { fatigue: db.fatigue, mesures: db.mesures, goal: db.profile.nutriGoal }, real = trendFor, box = k => new RegExp('data-fat="' + k + '" checked').test(viewTracking());
@@ -2709,11 +2720,11 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     assert.match(open('snapdown'), propre); const ok = v => { pickKnee({ knee: 'ex', kx: 'snapdown', f: 'ok' }, v); return knees().ex?.snapdown; }; assert.strictEqual(ok('false').ok, false); assert.match(open('snapdown'), /value="false" selected/); assert.strictEqual(ok('true').ok, true); pickKnee({ knee: 'ex', kx: 'snapdown', side: 'l' }, '2'); same(knees().ex.snapdown, { l: 2, ok: true }); same(ok(''), { l: 2 }); ok('true'); pickKnee({ knee: 'sport' }, ''); assert.ok(!('sport' in knees()));
     same(migrate(JSON.parse(JSON.stringify(db)), DEFAULT_PROGRAM, today(), LIBRARY).logs[wk() + '|mardi'].knees.ex, { snapdown: { l: 2, ok: true } });
     // Progrès et corrections : ni RIR ni charge pour les sauts, étape affichée près de « Adaptée »
-    Object.assign(db.logs[wk() + '|mardi'], { done: true, date: today(), ex: { snapdown: [{ kg: 0, reps: 6, done: true }, { kg: 0, reps: 3, done: true, stop: true, why: 'pain' }] } }); db.oldEx.snapdown = { n: 'Snap down', muscles: { quadriceps: 1 } }; ui.chartEx = 'snapdown'; ui.histMetric = 'best';
-    const perf = performanceCard(performanceRows(db.logs, 'snapdown')[0]) + performanceChart(performanceRows(db.logs, 'snapdown')); assert.doesNotMatch(perf, /RIR|PDC| kg|1RM|Poids du corps|undefined/); assert.match(perf, /Adaptée · étape 3a/); assert.match(perf, /Arrêt/); assert.match(perf, /<b>9<\\/b>/); assert.match(viewExerciseStats(), /Snap down/); assert.match(decisionJournal('snapdown'), /étape 3a/); assert.doesNotMatch(calendarDetail({ k: wk() + '|mardi', sid: 'mardi', done: true }), /PDC| kg/);
+    Object.assign(db.logs[wk() + '|mardi'], { done: true, date: today(), ex: { snapdown: [{ kg: 0, reps: 6, done: true }, { kg: 0, reps: 3, done: true, stop: true, why: 'pain' }] } }); db.oldEx.snapdown = { n: 'Snap down', muscles: { quadriceps: 1 } }; ui.chartEx = 'snapdown';
+    const perf = performanceCard(performanceRows(db.logs, 'snapdown')[0]) + performanceChart(performanceRows(db.logs, 'snapdown')); assert.doesNotMatch(perf, /RIR|PDC| kg|1RM|Poids du corps|undefined/); assert.match(perf, /Adaptée · étape 3a/); assert.match(perf, /Arrêt/); assert.match(perf, /9 rép\\./); assert.match(perf, />9<\\/text>/); assert.match(viewExerciseStats(), /Snap down/); assert.match(decisionJournal('snapdown'), /étape 3a/); assert.doesNotMatch(calendarDetail({ k: wk() + '|mardi', sid: 'mardi', done: true }), /PDC| kg/);
     ui.kneeM = 'ex'; assert.match(viewKneeStats(), /Seuil actuel 3/); assert.match(viewKneeStats(), /Adaptée<\\/div><div>Étape 3a/); ui.kneeM = undefined;
     // Exercice chargé, et séance sans programme guidé : comme avant
-    const load = session(8, 1); load.ex.gobletsquat[0].rir = 2; const was = performanceRows(db.logs, 'gobletsquat'); assert.match(performanceCard(was[0]), /RIR 2.*Adaptée · étape 1b|Adaptée · étape 1b.*RIR 2/s); assert.match(performanceChart(was), /1RM/); delete load.knees.plan; assert.doesNotMatch(performanceCard(performanceRows(db.logs, 'gobletsquat')[0]) + decisionJournal('gobletsquat'), /étape/);
+    const load = session(8, 1); load.ex.gobletsquat[0].rir = 2; const was = performanceRows(db.logs, 'gobletsquat'); assert.match(performanceCard(was[0]), /RIR 2.*Adaptée · étape 1b|Adaptée · étape 1b.*RIR 2/s); assert.match(performanceChart(was), /Charge/); delete load.knees.plan; assert.doesNotMatch(performanceCard(performanceRows(db.logs, 'gobletsquat')[0]) + decisionJournal('gobletsquat'), /étape/);
     delete db.rehab; assert.doesNotMatch(day('mardi') + open('presse'), /Rééducation ·|Autre sport|Réceptions propres|trop proche/);
 
     // Historique : texte entier après une sauvegarde relue. Test d'abord, puis critères manquants
