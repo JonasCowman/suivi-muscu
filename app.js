@@ -4,6 +4,7 @@ const KEY = 'muscu-v1';
 // profile.equipment, profile.refused : réponses du générateur ; prev = { program, start } : programme remplacé, pour y revenir
 // next : nouveau cycle accepté, appliqué à sa date de début (applyNext)
 // oldEx : exercices déjà faits, sortis du programme : { id: { n, muscles } }
+// saved : date du dernier export, absente si aucun (backupDue)
 // logs et fatigue : rangés par lundi de la semaine ("2026-11-23|lundi") ; shifts : lundis où le programme a été décalé
 const blank = () => ({ v: 2, logs: {}, daily: {}, fatigue: {}, mesures: [], shifts: [], profile: null, program: null, oldEx: {}, prev: null, next: null, notes: {}, foods: {}, foodLogs: {}, macroGoal: null, mealSplit: null });
 const today = () => new Date().toLocaleDateString('sv-SE');
@@ -276,6 +277,8 @@ function viewDash() {
     if (choice)
       h+='<button class="cal-shortcut" data-a="adapt-open" data-from="'+choice.from+'">Bilan et adaptation du prochain bloc <span>›</span></button>';
   }
+  const late = backupDue(db, t);
+  if (late) h += `<button class="banner info row rowbtn" data-a="export"><span>${late.days === null ? 'Aucune sauvegarde notée' : `Dernière sauvegarde il y a ${late.days} jours`}<br>Toucher pour exporter</span><span class="chev" aria-hidden="true">›</span></button>`;
   { const nd = nutriDay(t); h += `<div class="card"><div class="row"><h2 style="margin:0">Nutrition du jour${nd.goal && nd.base.kcal ? ` · ${nd.day.light ? 'semaine allégée' : nd.day.training ? 'jour ON' : 'jour OFF'}` : ''}</h2><button class="ghost" style="min-height:44px" data-tab="nutri">Ouvrir ›</button></div>${renderMacroRings(nd.t, nd.g)}</div>`; }
   if (m.deload) h += `<div class="banner info">Semaine allégée : suis les séries indiquées et ajuste la charge au RIR cible de ${esc(lightTarget(w))}.</div>`;
   const end = (P.generated || P.manual) ? cycleState(key, db.shifts) : null;
@@ -3652,7 +3655,7 @@ function viewProf() {
     zones: viewZones, knees: viewKnees, prog: viewProgramCard,
     nutri: () => `<div class="card">${viewNutriGoals(db.macroGoal || {}, pr.nutriGoal)}</div>`,
     cal: () => `<div class="card"><div class="row"><span>Décalage</span><b>${shiftCount()} semaine${shiftCount() > 1 ? 's' : ''}</b></div><div class="mut" style="margin:6px 0 10px">Après des séances ratées (fêtes) ou une semaine allégée anticipée, décale d'une semaine : le programme reprend la semaine précédente, tes séances déjà faites ne bougent pas.</div><div class="row"><button data-a="shift" data-d="-1" style="flex:1">Annuler le dernier</button><button data-a="shift" data-d="1" style="flex:1">+ 1 semaine</button></div></div>`,
-    save: () => `<div class="card"><div class="mut" style="margin-bottom:10px">Tes données restent sur ce téléphone. Exporte-les chaque semaine : si l'appli est supprimée, elles sont perdues.${db.rehab ? ' Le fichier contient tes notes de douleur, des données de santé : range-le dans un espace personnel.' : ''}</div><div class="row"><button data-a="export" style="flex:1">Exporter</button><button style="flex:1" data-a="import-btn">Importer</button><input type="file" accept="application/json" id="importFile" hidden></div>${ui.err.imp ? `<div class="err">${esc(ui.err.imp)}</div>` : ''}</div>`
+    save: () => `<div class="card"><div class="mut" style="margin-bottom:10px">Tes données restent sur ce téléphone. Exporte-les chaque semaine : si l'appli est supprimée, elles sont perdues.${db.rehab ? ' Le fichier contient tes notes de douleur, des données de santé : range-le dans un espace personnel.' : ''}</div><div style="margin-bottom:10px">Dernier export : ${db.saved ? esc(frDate(db.saved)) : 'aucun noté'}</div><div class="row"><button data-a="export" style="flex:1">Exporter</button><button style="flex:1" data-a="import-btn">Importer</button><input type="file" accept="application/json" id="importFile" hidden></div>${ui.err.imp ? `<div class="err">${esc(ui.err.imp)}</div>` : ''}</div>`
   }[ui.profSec]();
   // Le titre de la sous-page remplace le <h2> des cartes partagées avec le premier lancement
   return `<div class="row" style="margin-bottom:8px"><button class="ghost" data-a="prof-back" aria-label="Retour au profil" style="padding:4px 10px;font-size:22px;min-width:44px">‹</button><h1 tabindex="-1" style="flex:1;margin:0">${sec.t}</h1></div>${body.replace(/^<h2>[^<]*<\/h2>/, '')}`;
@@ -4340,7 +4343,8 @@ document.addEventListener('click', ev => {
     if (db.profile) { Object.assign(db.profile, { start: null, equipment, refused, morpho }, zones); save(); applyProgram(); } else ui.genSaved = { equipment, refused, morpho, ...zones };
     ui.progOk = `Programme « ${P.name} » créé · début le ${frDate(P.start)}${db.profile ? `, semaine ${week()}` : ''}.`; ui.progErr = []; render(); window.scrollTo(0, 0);
   }
-  else if (a === 'export') downloadJson(db, `muscu-${today()}.json`);
+  // Fichier d'abord : si la mémoire du téléphone est pleine, save() échoue mais la sauvegarde est déjà partie
+  else if (a === 'export') { db.saved = today(); downloadJson(db, `muscu-${today()}.json`); save(); render(); }
   else if (a === 'secours') { const url = URL.createObjectURL(new Blob([localStorage.getItem(KEY + '-secours')], { type: 'application/json' })), l = document.createElement('a'); l.href = url; l.download = `muscu-secours-${today()}.json`; l.click(); URL.revokeObjectURL(url); }
   else if (a === 'import-btn') $('#importFile').click();
   else if (a === 'reset' && confirm('Effacer ton profil, tes programmes, tes séances, bilans et mesures ? Cette action est définitive. Exporte d\'abord si besoin.')) { db = blank(); save(); applyProgram(); ui.tab = 'dash'; ui.profSec = null; ui.sid = null; ui.focus = false; ui.setup = {}; ui.genSaved = null; ui.progOk = ''; ui.profDraft = null; ui.zone = { label: '', tags: [] }; render(); }

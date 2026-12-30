@@ -3697,5 +3697,17 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
   }
   // Séance annulée : le journal vide recréé à l'affichage ne compte pas comme commencé
   { const p=L.getProgram(); assert.deepStrictEqual(L.editorWeek({['2026-12-21|'+p.sessions[0].id]:{ex:{}}},'2026-12-21',p,p),{started:false,locked:false}); }
+  // Rappel de sauvegarde : 7 jours après le dernier export, dès la première séance terminée si aucun export n'est noté
+  {
+    const done={'2026-12-21|a':{done:true,ex:{}}}, base={v:2,logs:done,program:DEF,profile:{}};
+    assert.strictEqual(L.backupDue({logs:{}},'2026-12-30'),null,'rien à sauvegarder');
+    assert.strictEqual(L.backupDue({logs:{'2026-12-21|a':{ex:{}}}},'2026-12-30'),null,'séance pas terminée');
+    assert.deepStrictEqual(L.backupDue({logs:done},'2026-12-30'),{days:null},'jamais exporté');
+    assert.strictEqual(L.backupDue({logs:done,saved:'2026-12-24'},'2026-12-30'),null,'6 jours');
+    assert.deepStrictEqual(L.backupDue({logs:done,saved:'2026-12-23'},'2026-12-30'),{days:7},'7 jours, changement de mois compris');
+    assert.deepStrictEqual(L.backupDue({logs:done,saved:'2026-12-28'},'2027-01-04'),{days:7},'changement d\'année');
+    assert.strictEqual(L.migrate(clone({...base,saved:'2026-12-23'}),DEF,'2026-12-30').saved,'2026-12-23','date gardée au rechargement et à la restauration');
+    for (const saved of ['2026-12-31','<b>',12,null]) assert.ok(!('saved' in L.migrate(clone({...base,saved}),DEF,'2026-12-30')),'date future ou illisible retirée');
+  }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });

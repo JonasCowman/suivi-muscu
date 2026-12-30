@@ -2,7 +2,7 @@
 
 Application web installable (PWA) pour suivre un programme de musculation, créé dans l'application selon la morphologie, les antécédents et le matériel, ou importé : séances avec chrono de repos, progression, bilan de fatigue, mensurations et carte musculaire.
 
-Chaque utilisateur crée son profil (prénom, sexe, taille, date de début) au premier lancement. Les données restent sur son téléphone (localStorage) : penser à exporter régulièrement depuis l'onglet Profil.
+Chaque utilisateur crée son profil (prénom, sexe, taille, date de début) au premier lancement. Les données restent sur son téléphone (localStorage) : penser à exporter régulièrement depuis l'onglet Profil. L'Accueil le rappelle après 7 jours sans export.
 
 Un programme personnalisé s'importe depuis Profil › Programme. Format décrit dans [FORMAT-PROGRAMME.md](FORMAT-PROGRAMME.md).
 
