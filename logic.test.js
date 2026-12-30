@@ -3725,6 +3725,15 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     const b=L.putMeasure(M,{date:'2026-11-30',poids:79},M[0]);
     assert.deepStrictEqual(b[0],{date:'2026-11-30',poids:79},'correction : ancienne date et champs vidés retirés'); assert.ok(!b.some(m=>m.date==='2026-12-01'));
     assert.strictEqual(L.putMeasure(M,{date:'2026-12-03',poids:81.5}).filter(m=>m.date==='2026-12-03').length,1,'doublons d\'avant réunis');
+    // Balance Fitdays : poids fictifs, même forme que les messages de la vraie balance (30/12/2026)
+    const frame=(h,z,type,k)=>Uint8Array.from([0xAC,0x27,...h,...Array(z).fill(0),7,type,k]);
+    const live=frame([0x06,0x8D,0x1B,0x34],11,0xD5,0x1E);
+    assert.deepStrictEqual(L.scaleFrame(live),{kg:72.5,done:false},'pesée en cours');
+    assert.deepStrictEqual(L.scaleFrame(frame([0x86,0x8D,0x1B,0x34],11,0xD5,0x1E)),{kg:72.5,done:true},'poids figé');
+    assert.deepStrictEqual(L.scaleFrame(frame([0x80,0x8D,0x1B,0x34],11,0xD5,0x18)),{kg:72.5,done:true},'poids figé, autre modèle');
+    assert.strictEqual(L.scaleFrame(frame([0x06,0x8D,0x1B,0x35],11,0xD5,0x1E)),null,'somme de contrôle fausse');
+    assert.strictEqual(L.scaleFrame(frame([0x01,0,0x10,0x5E],11,0xD6,0x0C)),null,'impédance ignorée');
+    assert.strictEqual(L.scaleFrame(live.slice(0,8)),null,'message coupé');
     const err=m=>L.checkMeasure(m,'2026-12-30');
     assert.strictEqual(err({date:'2026-12-30',poids:80}),'');
     for (const m of [{poids:80},{date:'2026-12-31',poids:80},{date:'2026-12-30'},{date:'2026-12-30',bras:0},{date:'2026-12-30',bras:-3},{date:'2026-12-30',poids:800},{date:'2026-12-30',bras:NaN}]) assert.ok(err(m),JSON.stringify(m));

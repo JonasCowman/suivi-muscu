@@ -2863,10 +2863,55 @@ function storeBody(dlg, next, k) {
   if (k) ui.body.k = k;
   dlg.close(); renderBody();
 }
+// Date, heure et kilos, sans profil : messages envoyés lors de l'essai réussi sur la vraie balance (30/12/2026)
+async function wakeScale(char) {
+  const d = new Date();
+  for (const p of [[0xF7, 0, 0, 0], [0xFA, 0, 0, 0], [0xFD, d.getFullYear() - 2000, d.getMonth() + 1, d.getDate()], [0xFC, d.getHours(), d.getMinutes(), d.getSeconds()], [0xFE, 6, 1, 0]]) {
+    const body = [...p, 0xCC];
+    await char.writeValueWithResponse(Uint8Array.from([0xAC, 2, ...body, body.reduce((s, x) => s + x, 0) & 255]));
+  }
+}
+// Lecture de la balance en Bluetooth (Chrome sur Android) : remplit la case, l'utilisateur enregistre lui-même
+function scaleButton(dlg, input) {
+  const btn = dlg.querySelector('[data-scale]'), info = dlg.querySelector('[data-info]'), ok = dlg.querySelector('.primary');
+  let device = null, before = '';
+  // Sans poids figé, la case reprend sa valeur : jamais une pesée à moitié faite
+  const stop = (text, kg) => {
+    if (!device) return;
+    const d = device;
+    device = null; d.gatt.disconnect();
+    input.value = kg ?? before; ok.disabled = false; btn.textContent = 'Lire ma balance'; info.textContent = text;
+  };
+  dlg.addEventListener('close', () => stop(''));
+  btn.onclick = async () => {
+    if (device) return stop('Lecture arrêtée.');
+    let d;
+    try { d = await navigator.bluetooth.requestDevice({ filters: [{ name: 'Balance' }, { services: [0xFFB0] }], optionalServices: [0xFFB0] }); }
+    catch (e) { info.textContent = e.name === 'NotFoundError' ? 'Aucune balance choisie. Rallume-la du pied et recommence.' : 'Recherche impossible. Vérifie le Bluetooth et la localisation.'; return; }
+    if (!dlg.open) return;
+    device = d; before = input.value; ok.disabled = true; btn.textContent = 'Arrêter'; info.textContent = 'Connexion…';
+    d.addEventListener('gattserverdisconnected', () => { if (device === d) stop('La balance s\'est éteinte avant la fin. Recommence.'); }, { once: true });
+    try {
+      const gatt = await d.gatt.connect().catch(e => { if (device !== d) throw e; return d.gatt.connect(); }), service = await gatt.getPrimaryService(0xFFB0);
+      const data = await service.getCharacteristic(0xFFB2), conf = await service.getCharacteristic(0xFFB1);
+      if (device !== d) return d.gatt.disconnect();
+      info.textContent = 'Monte sur la balance.';
+      data.addEventListener('characteristicvaluechanged', () => {
+        const v = data.value, f = scaleFrame(new Uint8Array(v.buffer, v.byteOffset, v.byteLength));
+        if (device !== d || !f?.kg) return;
+        if (f.done) return stop('Lu sur la balance.', f.kg.toFixed(1));
+        input.value = f.kg.toFixed(1); info.textContent = 'Reste dessus, pesée en cours…';
+      });
+      await data.startNotifications();
+      await wakeScale(conf);
+    } catch { if (device === d) stop('Connexion impossible. Ferme Fitdays, rallume la balance et recommence.'); }
+  };
+}
 function weighDialog() {
   const last = bodyRows(db.mesures, 'poids').pop(), kg = v => v.toFixed(1).replace('.', ','), done = last && last.date === today();
-  const dlg = bodyDialog('Mon poids', esc(frDate(today())), `<div class="weigh"><button type="button" data-step="-1" aria-label="Enlever 0,1 kg">−</button><label class="qty"><input type="number" inputmode="decimal" step="0.1" aria-label="Poids en kg" value="${last ? last.v.toFixed(1) : ''}">kg</label><button type="button" data-step="1" aria-label="Ajouter 0,1 kg">+</button></div>
-    <div class="mut" style="text-align:center">${!last ? 'Ta première pesée.' : done ? 'Déjà noté aujourd\'hui : enregistrer remplace.' : `Dernière pesée : ${kg(last.v)} kg, le ${dayMonth(last.date)}`}</div>`), input = dlg.querySelector('input');
+  const dlg = bodyDialog('Mon poids', esc(frDate(today())), `${navigator.bluetooth ? '<button type="button" class="swapbtn" data-scale>Lire ma balance</button>' : ''}<div class="weigh"><button type="button" data-step="-1" aria-label="Enlever 0,1 kg">−</button><label class="qty"><input type="number" inputmode="decimal" step="0.1" aria-label="Poids en kg" value="${last ? last.v.toFixed(1) : ''}">kg</label><button type="button" data-step="1" aria-label="Ajouter 0,1 kg">+</button></div>
+    <div class="mut" style="text-align:center" role="status" data-info>${!last ? 'Ta première pesée.' : done ? 'Déjà noté aujourd\'hui : enregistrer remplace.' : `Dernière pesée : ${kg(last.v)} kg, le ${dayMonth(last.date)}`}</div>`), input = dlg.querySelector('input');
+  if (navigator.bluetooth) scaleButton(dlg, input);
   if (!last) input.focus();
   dlg.querySelectorAll('[data-step]').forEach(b => b.onclick = () => { if (input.value !== '') input.value = (Math.round(+input.value * 10 + +b.dataset.step) / 10).toFixed(1); });
   dlg.querySelector('form').onsubmit = ev => {
