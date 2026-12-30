@@ -201,7 +201,8 @@ table.sets.ss-a{border-left:3px solid var(--acc)}table.sets.ss-b{border-left:3px
 #rest{position:fixed;left:0;right:0;bottom:calc(62px + env(safe-area-inset-bottom));display:none;justify-content:center;padding:8px}
 #rest .in{background:var(--card);border:1px solid var(--acc-d);border-radius:16px;padding:10px 14px;display:flex;align-items:center;gap:14px;max-width:488px;width:100%}
 #rest svg{flex:none}#rest button{white-space:nowrap}@media(max-width:359px){#rest .in{gap:8px;padding:10px}#rest button{padding:10px}}
-#rest .t{font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
+#rest .body{flex:1;min-width:0}#rest .top{display:flex;align-items:center;gap:8px}#restL{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#bigL{max-width:118px;text-align:center;font-size:13px;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}@media(max-width:359px){#bigL{max-width:104px}}
+#rest .t{flex:1;font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
 .warnchip{display:inline-block;margin-top:8px;font-size:13px;padding:4px 9px;border-radius:7px;border:1px solid var(--acc-d);color:var(--acc);background:#2a2213}
 .timer{display:flex;align-items:center;justify-content:space-between;margin:18px 0}
 .ring{position:relative;width:180px;height:180px}
@@ -246,6 +247,10 @@ nav svg{width:22px;height:22px}
 .hist-dialog::backdrop{background:#000b}
 .bodyval{font:700 38px/1.1 'Barlow Condensed',Barlow,sans-serif;font-variant-numeric:tabular-nums}.bodyval small{font-size:20px;font-weight:600;color:var(--mut)}
 .bodychart{display:block;width:100%;cursor:pointer}.bodychart text{fill:var(--mut);font-size:11px}.bodychart .end{fill:var(--txt);font:700 14px 'Barlow Condensed',Barlow,sans-serif}
+.lex{position:relative;display:inline;min-height:0;padding:0;border:0;border-radius:0;background:none;color:inherit;font:inherit;text-decoration:underline dotted;text-underline-offset:3px}.lex::after{content:'';position:absolute;inset:-9px -4px}.lex.tag{display:inline-block;padding:2px 8px;border:1px solid var(--acc-d);border-radius:7px;color:var(--acc);font-size:13px}
+.nwday{width:100%;min-height:48px;border:0;border-radius:0;padding:6px 0;text-align:left}
+.recs{margin-top:10px;padding:4px 12px;border-radius:12px;background:var(--card2)}.recs .row{padding:8px 0}.recs .row+.row{border-top:1px solid var(--line)}.recs b{font-size:20px;white-space:nowrap}
+.late-dialog fieldset{border:0;border-top:1px solid var(--line);padding:10px 0;margin:0}.late-dialog legend{padding:0;font-weight:600;float:left;width:100%;margin-bottom:8px}.late-row{clear:both;display:grid;grid-template-columns:26px 1fr 1fr 82px;gap:6px;align-items:center;margin-bottom:6px}.late-row.one{grid-template-columns:26px 1fr}.late-row input{min-width:0}.late-row select{min-height:44px;width:100%;font:inherit;color:var(--txt);background:var(--card2);border:1px solid var(--field);border-radius:12px;padding:4px}@media(max-width:359px){.late-row{grid-template-columns:22px 1fr 1fr 64px;gap:5px}.late-row input,.late-row select{padding:4px 5px;font-size:15px}}.late-dialog form>.row{position:sticky;bottom:-16px;background:var(--card);padding:10px 0}
 .fold{padding:0 14px}.fold[open]{padding-bottom:14px}.fold>summary{display:flex;align-items:center;gap:10px;min-height:52px;cursor:pointer;list-style:none}.fold>summary::-webkit-details-marker{display:none}.fold>summary span:first-child{flex:1}.fold[open]>summary .chev{transform:rotate(90deg)}
 .fgrp{padding:12px 0 2px;border-top:1px solid var(--line);color:var(--mut);font:600 13px 'Barlow Condensed',Barlow,sans-serif;letter-spacing:.06em;text-transform:uppercase}.fgrp+label.chk,#fatAuto>label.chk:first-child{border-top:0}label.chk>span:first-child{flex:1;padding-right:12px}.why{display:block;margin-top:2px;font-size:14px;color:var(--mut)}.why.on{color:var(--acc)}
 .foldrow{padding:6px 0;border-top:1px solid var(--line)}.foldrow button{flex:none}
@@ -359,8 +364,7 @@ nav svg{width:22px;height:22px}
 <main id="view"></main>
 <div id="rest"><div class="in">
   <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" fill="none" stroke="#2e323c" stroke-width="5"/><circle id="ring" cx="32" cy="32" r="28" fill="none" stroke="#f59e0b" stroke-width="5" stroke-linecap="round" stroke-dasharray="175.9" stroke-dashoffset="0" transform="rotate(-90 32 32)"/></svg>
-  <div style="flex:1"><div class="t" id="restT">0:00</div><div class="mut">Repos</div></div>
-  <button data-a="rest-add">+30 s</button><button data-a="rest-skip">Passer</button>
+  <div class="body"><div class="top"><div class="t" id="restT">0:00</div><button data-a="rest-add">+30 s</button><button data-a="rest-skip">Passer</button></div><div class="mut" id="restL">Repos</div></div>
 </div></div>
 <div id="restSr" class="sr" role="status"></div>
 <nav>
@@ -370,12 +374,12 @@ nav svg{width:22px;height:22px}
   <button data-tab="stats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Progrès</button>
   <button data-tab="prof"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Profil</button>
 </nav>
-<script src="ciqual.js?v=141"></script>
-<script src="logic.js?v=141"></script>
-<script src="programme-defaut.js?v=141"></script>
-<script src="catalogue.js?v=141"></script>
-<script src="body-data.js?v=141"></script>
-<script src="body.js?v=141"></script>
-<script src="app.js?v=141"></script>
+<script src="ciqual.js?v=148"></script>
+<script src="logic.js?v=148"></script>
+<script src="programme-defaut.js?v=148"></script>
+<script src="catalogue.js?v=148"></script>
+<script src="body-data.js?v=148"></script>
+<script src="body.js?v=148"></script>
+<script src="app.js?v=148"></script>
 </body>
 </html>

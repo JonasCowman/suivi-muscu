@@ -6,6 +6,8 @@ Chaque utilisateur crée son profil (prénom, sexe, taille, date de début) au p
 
 Un programme personnalisé s'importe depuis Profil › Programme. Format décrit dans [FORMAT-PROGRAMME.md](FORMAT-PROGRAMME.md).
 
+Les mots soulignés en pointillé (RIR, 1RM, mésocycle, PDC, Arrêt) ouvrent leur explication. Progrès › Exercices donne accès aux fiches d'exercice et aux records. Progrès › Calendrier permet de noter une séance oubliée. Progrès › Suivi accepte un poids cible facultatif. Nutrition affiche un jour ou la moyenne de la semaine.
+
 - Tests de la logique : `node logic.test.js`
 
 ### RIR et étalonnage

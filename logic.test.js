@@ -3788,5 +3788,50 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     assert.deepStrictEqual(sig(2,-0.8),{perf:true,poids:true}); assert.deepStrictEqual(sig(1,-0.7),{perf:false,poids:false},'plus de 0,7 kg, pas 0,7 pile');
     assert.deepStrictEqual(sig(0,-2,false),{perf:false,poids:false},'hors sèche'); assert.deepStrictEqual(sig(3,null),{perf:true,poids:false}); assert.strictEqual(sig(0,2).poids,false);
   }
+  // Suite annoncée pendant le repos (V142) : série, série W, superset, exercice suivant, fin. Données fictives
+  {
+    const ok={done:true,reps:8,kg:20}, a={id:'a'}, b={id:'b'}, c={id:'c'}, d={id:'d'}, pages=[[a],[b,c],[d]], N={a:3,b:2,c:3,d:1}, W={a:[1,2],b:[1],c:[1]};
+    const up=(open,ex,warm)=>{ const u=L.nextUp(pages,e=>N[e.id],e=>W[e.id]||[],{ex,warm},open); return u && (u.page ? u.page.map(e=>e.id).join('+') : u.tag+u.e.id+(u.w!==undefined?' W'+(u.w+1):' '+(u.i+1))); };
+    assert.strictEqual(up('a',{a:[ok]}),'a 2'); assert.strictEqual(up('a',{a:[ok,{},ok]}),'a 2','série sautée');
+    assert.strictEqual(up('a',{},{a:[true]}),'a W2'); assert.strictEqual(up('a',{},{a:[false,true]}),'a 1'); assert.strictEqual(up('a',{},{}),'a 1','échauffement passé'); assert.strictEqual(up('a',{a:[ok]},{a:[true]}),'a 2','série de travail faite : plus d\'échauffement');
+    assert.strictEqual(up('b',{},{b:[true]}),'Bc W1'); assert.strictEqual(up('b',{b:[ok],c:[ok]}),'Ab 2'); assert.strictEqual(up('c',{b:[ok,ok],c:[ok,ok]}),'Bc 3','B continue seul');
+    const A=[ok,ok,ok]; assert.strictEqual(up('a',{a:A}),'b+c'); assert.strictEqual(up('a',{a:A,b:[ok,ok],c:A}),'d','page déjà finie sautée');
+    assert.strictEqual(up('d',{d:[ok]}),'a','dernière page : retour à un exercice oublié'); assert.strictEqual(up('d',{a:A,b:[ok,ok],c:A,d:[ok]}),null);
+    assert.strictEqual(L.nextUp([],()=>0,()=>[],{ex:{}},null),null,'séance vide');
+  }
+  // Poids cible (V144) : ligne droite, rythme, écart. Poids fictifs
+  {
+    const g={poids:75,date:'2027-03-11',from:{date:'2026-12-31',poids:80}}, near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,a+' au lieu de '+b);
+    near(L.goalAt(g,'2026-12-31'),80); near(L.goalAt(g,'2027-02-04'),77.5); near(L.goalAt(g,'2027-05-01'),75); near(L.goalAt(g,'2026-12-01'),80);
+    near(L.goalGap(g,78,'2027-02-04').gap,.5); near(L.goalGap(g,78,'2027-02-04').pace,-.6); assert.strictEqual(L.goalGap(g,75,'2027-03-11').pace,null,'date atteinte');
+    const base={v:2,logs:{},profile:{taille:180}};
+    assert.deepStrictEqual(L.migrate(clone({...base,bodyGoal:{...g,x:1}}),DEF,'2026-12-31').bodyGoal,g,'gardé au rechargement et à la restauration');
+    for (const bad of [null,{},{...g,poids:'<b>'},{...g,poids:5},{...g,date:'2026-12-31'},{...g,date:'x'},{...g,from:null},{...g,from:{date:'2026-12-31',poids:900}}]) assert.ok(!('bodyGoal' in L.migrate(clone({...base,bodyGoal:bad}),DEF,'2026-12-31')),JSON.stringify(bad));
+  }
+  // Nutrition de la semaine (V145) : seuls les jours notés comptent
+  {
+    const it=(kcal,p)=>({meal:'midi',kcal,p,c:100,f:50}), logs={'2026-12-28':[it(1000,60),it(1000,60)],'2026-12-30':[it(2600,160)],'2026-12-31':[],'2027-01-04':[it(9000,900)]};
+    const w=L.weekNutrition(logs,'2026-12-28',d=>({kcal:d==='2026-12-28'?2200:2400,p:150}));
+    assert.strictEqual(w.n,2); assert.strictEqual(w.mean.kcal,2300); assert.strictEqual(w.mean.p,140); assert.strictEqual(w.goal.kcal,2300,'cible des seuls jours notés'); assert.strictEqual(w.goal.c,null,'pas de cible'); assert.strictEqual(w.days.length,7);
+    const none=L.weekNutrition({},'2026-12-28',()=>({})); assert.strictEqual(none.n,0); assert.strictEqual(none.mean,null);
+  }
+  // Records (V147) : premier jour atteint, séries interrompues exclues
+  {
+    const row=(date,...sets)=>({date,sets:sets.map(([kg,reps,stop])=>({kg,reps,stop}))}), r=L.exRecords([row('2026-12-20',[60,9],[70,12,true]),row('2026-12-13',[60,9],[60,8]),row('2026-12-06',[60,6],[50,15])]);
+    assert.deepStrictEqual([r.kg,r.reps,r.first.date,r.best.date],[60,9,'2026-12-06','2026-12-13']);
+    assert.strictEqual(L.exRecords([]),null); assert.strictEqual(L.exRecords([row('2026-12-06',[60,5,true])]),null); assert.strictEqual(L.exRecords([row('2026-12-06',[0,12])]).reps,12,'poids du corps');
+  }
+  // Séance oubliée (V146) : saisie, séances proposées
+  {
+    const r=(kg,reps,rir='')=>({kg,reps,rir});
+    assert.deepStrictEqual(L.lateSets([r('20','10'),r('','9','2'),r('','')]).sets,[{kg:20,reps:10,done:true},{kg:20,reps:9,done:true,rir:2}],'charge reprise, série vide ignorée');
+    assert.deepStrictEqual(L.lateSets([r('0','8','4+'),r('','5','stop')]).sets,[{kg:0,reps:8,done:true,rir:4,rirPlus:true},{kg:0,reps:5,done:true,stop:true}]);
+    assert.deepStrictEqual(L.lateSets([{reps:'45'}],true,true).sets,[{kg:0,reps:45,done:true}]);
+    for (const bad of [[r('','8')],[r('20','0')],[r('20','8.5')],[r('-5','8')],[r('2000','8')],[r('x','8')]]) assert.ok(L.lateSets(bad).error,JSON.stringify(bad)); assert.ok(L.lateSets([{reps:'700'}],true,true).error);
+    const p=clone(DEF); L.setProgram(p,null); const day=L.addDays(L.mondayOf(p.start),8), key=L.mondayOf(day), ids=(logs,d=day,t=L.addDays(day,3))=>L.lateSessions({logs,shifts:[]},d,t).map(s=>s.id), all=p.sessions.map(s=>s.id);
+    assert.deepStrictEqual(ids({}),all); assert.deepStrictEqual(ids({[key+'|'+all[0]]:{done:true,ex:{}},[key+'|'+all[1]]:{ex:{}}}),all.slice(1),'seulement ouverte : encore proposée');
+    assert.deepStrictEqual(ids({},L.addDays(p.start,-1)),[],'avant le programme'); assert.deepStrictEqual(ids({},day,L.addDays(day,-1)),[],'jour à venir');
+    assert.deepStrictEqual(L.lateSessions({logs:{},shifts:[key]},day,L.addDays(day,3)),[],'semaine en pause');
+  }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });

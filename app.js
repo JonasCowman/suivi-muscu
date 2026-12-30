@@ -341,6 +341,25 @@ function sessionState() {
 // Séries non faites : accord demandé avant de clore la séance (échauffement non compté)
 const okToFinish = ({ total, done }) => total === done || confirm(`Il reste ${total - done} ${total - done > 1 ? 'séries' : 'série'} sur ${total}. Terminer quand même ?`);
 
+// ---------- Lexique ----------
+// Mots de l'appli expliqués en deux phrases (choix de l'utilisateur, 30/12/2026). Le mot touché s'ouvre, les autres restent repliés
+const LEXIQUE = {
+  rir: ['RIR', 'Répétitions en réserve : combien tu aurais encore pu en faire, proprement, à la fin de la série. RIR 2 : il en restait deux. Celui de la dernière série décide de la suite.'],
+  rm: ['1RM et e1RM', 'La charge la plus lourde que tu pourrais soulever une seule fois. L\'appli l\'estime (e1RM) avec ta charge et tes répétitions, sans test.'],
+  meso: ['Mésocycle', 'Une étape de ton programme, de quelques semaines, avec ses répétitions et son RIR visé. Les étapes se suivent pour varier le travail.'],
+  pdc: ['PDC', 'Poids du corps : la série est faite sans charge ajoutée.'],
+  stop: ['Arrêt', 'Série interrompue : douleur, crampe ou imprévu. Ses répétitions sont gardées, mais elle ne fait pas monter ton objectif, et la fois suivante l\'appli ne propose pas plus lourd.']
+};
+const lex = (k, label, cls = '') => `<button type="button" class="lex ${cls}" data-a="lex" data-v="${k}" aria-haspopup="dialog" aria-label="${esc(label)}, explication">${esc(label)}</button>`;
+function openLex(k) {
+  const dlg = document.createElement('dialog'), [name, text] = LEXIQUE[k];
+  dlg.className = 'hist-dialog'; dlg.setAttribute('aria-labelledby', 'lex-title');
+  dlg.innerHTML = `<div class="row"><h1 id="lex-title">${name}</h1><button class="ghost" data-cancel>Fermer</button></div><p>${text}</p>${Object.entries(LEXIQUE).filter(([x]) => x !== k).map(([, [n, t]]) => `<details class="more"><summary>${n}</summary><p style="margin:0 0 8px">${t}</p></details>`).join('')}`;
+  dlg.querySelector('[data-cancel]').onclick = () => dlg.close();
+  dlg.onclose = () => dlg.remove();
+  document.body.appendChild(dlg); dlg.showModal();
+}
+
 const rangeTxt = r => [...new Set(r)].join('-'); // fourchette, ou un seul nombre si les deux bornes sont égales
 const mmss = sec => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, '0')}`;
 
@@ -517,7 +536,7 @@ function trendCard(e, s, log, w) {
       line('Charge (kg)', r => r.kg === null ? 'Mixte' : r.kg ? num(r.kg) : 'Corps') +
       line('Répétitions', r => r.reps) + line('RIR moyen', r => num(r.rir)) + line('RIR min.', r => num(r.min)) +
       line('RIR cible', r => r.target || '—') + line('Volume (kg)', r => num(r.volume || null)) +
-      line('1RM estimé', r => num(r.best || null)) + line('Dernière série vs 1re (rép.)', r => r.gap === null ? '—' : r.gap > 0 ? '+'+r.gap : r.gap) + '</table>';
+      line(lex('rm','1RM estimé'), r => num(r.best || null)) + line('Dernière série vs 1re (rép.)', r => r.gap === null ? '—' : r.gap > 0 ? '+'+r.gap : r.gap) + '</table>';
     if (rows.some(r => r.rir === null)) h += '<p>RIR incomplet : pour les séances concernées, seules les charges et les répétitions sont comparées.</p>';
     if (rows.some(r => r.calibrated)) h += '<p>Pour comparer les séances, ce tableau s’arrête au point d’estimation de chaque étalonnage. L’historique inclut toutes les répétitions.</p>';
   }
@@ -615,7 +634,7 @@ function viewFocus() {
   h += `<div id="holdsr" class="sr" aria-live="polite"></div>`;
   for (const x of info) {
     const st = setStats(x.sets.slice(0, x.n), x.e.unit);
-    h += `${ui.err[x.e.id] ? `<div class="err">${x.tag ? x.tag + ' · ' : ''}${esc(ui.err[x.e.id])}</div>` : ''}${x.e.unit === 's' || x.e.jump ? '' : `<div class="exsum">${x.tag ? `<span class="ssb ssb-${x.tag.toLowerCase()}" aria-hidden="true">${x.tag}</span> ` : ''}Volume total : <b>${fmt(st.volume)} kg</b> · e1RM max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`}`;
+    h += `${ui.err[x.e.id] ? `<div class="err">${x.tag ? x.tag + ' · ' : ''}${esc(ui.err[x.e.id])}</div>` : ''}${x.e.unit === 's' || x.e.jump ? '' : `<div class="exsum">${x.tag ? `<span class="ssb ssb-${x.tag.toLowerCase()}" aria-hidden="true">${x.tag}</span> ` : ''}Volume total : <b>${fmt(st.volume)} kg</b> · ${lex('rm', 'e1RM')} max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`}`;
   }
   for (const x of info) h += exFoot(x, { s, log, w, two });
   // Muscles de la page : le plus fort coefficient de chaque muscle
@@ -639,7 +658,7 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, two, ssr }) {
   const al = guardOf(e, sid), names = esc(al.labels.join(', '));
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
-  h += `<div><span class="tag c">${n} x ${rangeTxt(r)}${sec ? ' s' : ''}</span>${sec || e.jump ? '' : `<span class="tag c">RIR visé ${esc(rirFor(w, e, f))} · dernière série</span>`}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${e.plan ? `<span class="tag">Rééducation · étape ${stepId(e.level, e.step)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
+  h += `<div><span class="tag c">${n} x ${rangeTxt(r)}${sec ? ' s' : ''}</span>${sec || e.jump ? '' : lex('rir', `RIR visé ${rirFor(w, e, f)} · dernière série`, 'tag c')}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${e.plan ? `<span class="tag">Rééducation · étape ${stepId(e.level, e.step)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
   if (hint.knee && !log.done) h += `<div class="banner ${PLAN_STATES[hint.knee.state][0]}" style="margin:10px 0 0"><b>${PLAN_STATES[hint.knee.state][1]}</b><br>${esc(hint.knee.text)}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
   if (hint.noRir && !hint.blockAdvice && !log.done && !isRir((log.ex[e.id] || [])[n - 1]?.rir)) h += `<div class="banner mid" style="margin:10px 0 0"><b>⚠ Hausse de charge en attente</b><br>Tu as atteint le haut de la fourchette, mais le RIR de la dernière série n’a pas été noté. Refais l’objectif et note-le aujourd’hui : la hausse sera proposée si l’effort est dans la cible.</div>`;
@@ -860,12 +879,15 @@ function showRir(id,i,startTest=false) {
   document.body.appendChild(dlg); dlg.showModal();
 }
 
+// Charge et reps attendues pour la série i : saisies, sinon charge de la série d'avant et objectif
+const setKg = (sets, hint, i) => sets[i]?.kg ?? sets.slice(0, i).reverse().find(p => p && p.kg != null)?.kg ?? hint.kg ?? '';
+const setGoal = (hint, r, i) => hint.target?.[i] ?? rangeTxt(r);
 function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
   const x = sets[i] || {}, sec = e.unit === 's', who = two ? `, ${esc(e.n)}` : '';
   let h = `<div class="set-row${sec ? ' t' : e.jump ? ' j' : ''}${isCur ? ' cur' : ''}${two ? ' ss-' + tag.toLowerCase() : ''}">`;
   if (two) h += `<div class="sr-cap" aria-hidden="true"><span class="ssb ssb-${tag.toLowerCase()}">${tag}</span> S${i + 1} · ${esc(e.n)} · ${sec ? 'secondes' : 'kg × reps · RIR'}</div>`;
   h += `<div class="sr-top"><span class="sr-n">${two ? tag + (i + 1) : 'S' + (i + 1)}</span>`;
-  const ph = hint.target ? hint.target[i] : rangeTxt(r);
+  const ph = setGoal(hint, r, i);
   // Durée, ou saut (e.jump) : ni charge ni RIR
   if (sec || e.jump) {
     const on = !!ui.hold && ui.hold.ex === e.id && ui.hold.i === i;
@@ -877,7 +899,7 @@ function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
     if (on) h += `<div class="holdbig" aria-hidden="true" id="holdT">${mmss(holdSec())}</div>`;
     return h + `</div>`;
   }
-  const kg = x.kg ?? sets.slice(0, i).reverse().find(p => p && p.kg != null)?.kg ?? hint.kg ?? '';
+  const kg = setKg(sets, hint, i);
   h += `<input ${x.calibration?'readonly':''} type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, série ${i + 1}${who}"><span class="x" aria-hidden="true">×</span><input ${x.calibration?'readonly':''} type="number" inputmode="numeric" min="0" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}${who}"><button class="rir-pick${isRir(x.rir)?' rir-'+x.rir:''}" data-a="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR série ${i+1}${who} · ${rirLabel(x)}" aria-haspopup="dialog">${rirLabel(x)}</button><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}${who}">${x.done ? '✓' : ''}</button></div>`;
   return h + `</div>`;
 }
@@ -1846,7 +1868,17 @@ function planClick(a, t) {
 // ---------- Minuteur de repos ----------
 // Repos lu par le lecteur d'écran, dans une zone hors de #view (jamais redessinée)
 const sayRest = txt => { $('#restSr').textContent = txt; };
-function startRest(sec) { ui.rest = { end: Date.now() + sec * 1000, total: sec }; ui.restEnd = 0; sayRest(''); tick(); }
+function startRest(sec) { ui.rest = { end: Date.now() + sec * 1000, total: sec, sid: ui.sid }; ui.restEnd = 0; ui.rest.next = restNext(); sayRest(ui.rest.next); tick(); }
+// « Ensuite : série 2 · 25 kg × 9 ». Calculé au départ du repos, à chaque rendu et à chaque saisie, jamais dans tick(). '' : autre séance affichée
+function restNext() {
+  if (!ui.rest || ui.rest.sid !== ui.sid || !db.logs[wk() + '|' + ui.sid]?.start) return '';
+  const { key, w, log, exs, pages } = sessionState(), up = nextUp(pages, e => plannedSets(key, e), e => warmupFor(exs, exs.indexOf(e), log), log, ui.open);
+  if (!up) return 'Ensuite : fin de la séance';
+  if (up.page) return 'Ensuite : ' + up.page.map(e => e.n).join(' + ');
+  const { e, i, tag } = up, sets = log.ex[e.id] || [], hint = hintFor(e, ui.sid), load = (kg, n, unit) => kg > 0 ? `${String(kg).replace('.', ',')}\u00a0kg\u00a0×\u00a0${n}${unit === 's' ? '\u00a0s' : ''}` : `${n}\u00a0${unit === 's' ? 's' : +n === 1 ? 'rep' : 'reps'}`;
+  if (up.w !== undefined) { const x = warmupFor(exs, exs.indexOf(e), log)[up.w]; return `Ensuite : ${tag}W${up.w + 1} · ${load(warmKg(sets[0]?.kg ?? hint.kg, x.pct, incFor(e)), x.reps)}`; }
+  return `Ensuite : ${tag ? tag + (i + 1) : 'série ' + (i + 1)} · ${load(e.unit === 's' && !e.rehab?.hold || e.jump ? 0 : setKg(sets, hint, i), sets[i]?.reps ?? setGoal(hint, rangeFor(w, e), i), e.unit)}`;
+}
 function tick() {
   const el = $('#rest'), since = $('#since');
   if (since && since.textContent !== sinceTxt(+since.dataset.start)) since.textContent = sinceTxt(+since.dataset.start);
@@ -1865,7 +1897,7 @@ function tick() {
   const over = !ui.rest && Date.now() - ui.restEnd < 15000; // "C'est reparti" reste affiché 15 s
   if (big) {
     big.textContent = ui.rest ? mmss(left) : over ? 'GO' : mmss(+big.dataset.rest);
-    $('#bigL').textContent = over ? 'C\'est reparti' : ui.rest?.pausedMs ? 'Repos en pause' : 'Temps de repos';
+    $('#bigL').textContent = over ? 'C\'est reparti' : ui.rest?.pausedMs ? 'Repos en pause' : ui.rest?.next || 'Temps de repos';
     $('#bigRing').setAttribute('stroke', over ? '#10b981' : '#f59e0b');
     $('#bigRing').setAttribute('stroke-dashoffset', ui.rest ? (502.7 * (1 - left / ui.rest.total)).toFixed(1) : '0');
   }
@@ -1874,6 +1906,7 @@ function tick() {
   el.style.display = ui.rest && !seen ? 'flex' : 'none';
   if (ui.rest) {
     $('#restT').textContent = (ui.rest.pausedMs ? 'Ⅱ ' : '') + mmss(left);
+    $('#restL').textContent = ui.rest.next || 'Repos';
     $('#ring').setAttribute('stroke-dashoffset', (175.9 * (1 - left / ui.rest.total)).toFixed(1));
   }
 }
@@ -2007,8 +2040,10 @@ function viewNutri() {
   if (n.adding) return viewNutriAdd();
   if (n.edit) return `<div class="row" style="justify-content:flex-start;margin-bottom:10px"><button class="ghost" style="min-width:44px;min-height:44px;font-size:20px" data-a="edit-cancel" aria-label="Retour">←</button><h1 style="margin:0">Modifier${n.edit.quick ? '' : ' · ' + mealSelect(n.meal || n.edit.meal)}</h1></div><div class="card">${n.edit.quick ? viewQuick() : viewFoodSheet()}</div>`;
   if (n.mealView) return viewMeal(n.mealView);
+  const seg = `<div class="seg unit" role="group" aria-label="Période">${[['', 'Jour'], ['1', 'Semaine']].map(([v, l]) => `<button${!!v === !!n.week ? ' class="on-sel" aria-pressed="true"' : ' aria-pressed="false"'} data-a="nweek" data-v="${v}">${l}</button>`).join('')}</div>`;
+  if (n.week) return `<h1>Nutrition</h1>${seg}${viewNutriWeek()}`;
   const { t, base, goal, day, trainTime, g, budgets } = nutriDay(n.day);
-  let h = `<h1>Nutrition</h1><div class="row" style="margin:6px 0 10px"><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="-1" aria-label="Jour précédent">‹</button><b style="text-align:center">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</b><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="1" aria-label="Jour suivant">›</button></div>`;
+  let h = `<h1>Nutrition</h1>${seg}<div class="row" style="margin:6px 0 10px"><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="-1" aria-label="Jour précédent">‹</button><b style="text-align:center">${n.day === today() ? 'Aujourd\'hui' : esc(frDate(n.day))}</b><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="1" aria-label="Jour suivant">›</button></div>`;
   if (n.day !== today()) h += `<button class="ghost" style="width:100%;min-height:44px;margin-bottom:10px" data-a="nday" data-d="0">Revenir à aujourd'hui</button>`;
   const cyc = goal && base.kcal;
   // Réglage de la diète : seulement dans Profil › Nutrition, sans lien depuis cet onglet (choix de l'utilisateur, 13/12/2026)
@@ -2023,6 +2058,20 @@ function viewNutri() {
   h += `<h2>Alimentation</h2><div class="card" style="padding:4px 14px">${Object.entries(MEALS).map(([m, l], i) => `<div class="mealrow"${i ? ' style="border-top:1px solid var(--line)"' : ''}>${mealIcon(m)}<button class="ghost mopen" data-a="meal-open" data-m="${m}"><b>${l} →</b><span class="mut">${t.meals[m].kcal}${budgets[m].kcal ? ` / ${budgets[m].kcal}` : ''} kcal</span></button><button class="madd" data-a="meal-add" data-m="${m}" aria-label="Ajouter : ${l}">+</button></div>`).join('')}</div>`;
   h += `<button style="width:100%;min-height:44px;margin-top:4px" data-a="lib-open">Mes aliments et recettes ›</button>`;
   h += `<div class="mut" style="margin:16px 0 8px;font-size:13px">Données nutritionnelles : Open Food Facts (ODbL). Ton journal reste sur ce téléphone ; seuls le code-barres ou les mots que tu cherches partent chez Open Food Facts.</div>`;
+  return h;
+}
+
+// Moyenne de la semaine (choix de l'utilisateur, 30/12/2026) : seuls les jours notés comptent. Toucher un jour l'ouvre
+function viewNutriWeek() {
+  const mon = mondayOf(ui.nutri.day), cur = mondayOf(today()), { days, n, mean, goal } = weekNutrition(db.foodLogs, mon, d => nutriDay(d).g), now = days.some(d => d.date === today() && d.noted);
+  let h = `<div class="row" style="margin:6px 0 10px"><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="-7" aria-label="Semaine précédente">‹</button><b style="text-align:center">${mon === cur ? 'Cette semaine' : `Du ${dayMonth(mon)} au ${dayMonth(addDays(mon, 6))}`}</b><button class="ghost" style="min-height:44px;min-width:44px" data-a="nday" data-d="7" aria-label="Semaine suivante" ${mon >= cur ? 'disabled' : ''}>›</button></div><div class="card">`;
+  if (!n) h += '<div class="mut">Aucun aliment noté cette semaine.</div>';
+  else {
+    h += `<div class="mut">Moyenne par jour · ${n} jour${n > 1 ? 's' : ''} noté${n > 1 ? 's' : ''} sur 7</div><div class="bodyval">${Math.round(mean.kcal)} <small>${goal.kcal ? `/ ${Math.round(goal.kcal)} ` : ''}kcal</small></div>${hbar(mean.kcal, goal.kcal)}`;
+    h += `<div class="grid3" style="margin-top:12px">${[['p', 'Protéines', 'var(--ok)'], ['c', 'Glucides', 'var(--acc)'], ['f', 'Lipides', 'var(--macro-f)']].map(([k, l, col]) => `<div><div class="mut">${l}</div>${hbar(mean[k], goal[k], col)}<div style="font-size:14px;margin-top:4px">${Math.round(mean[k])}${goal[k] ? ` / ${Math.round(goal[k])}` : ''} g</div></div>`).join('')}</div>`;
+    h += `<div class="mut" style="margin-top:12px">Les jours sans aliment noté ne comptent pas.${now ? ' Aujourd\'hui est compris, même si la journée n\'est pas finie.' : ''}</div>`;
+  }
+  h += `</div><h2>Jour par jour</h2><div class="card" style="padding:4px 14px">${days.map((d, i) => { const name = new Date(d.date + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long', day: 'numeric' }), later = d.date > today(); return `<button class="ghost row nwday"${i ? ' style="border-top:1px solid var(--line)"' : ''} data-a="nweek" data-day="${d.date}" ${later ? 'disabled' : ''}><span>${name[0].toUpperCase() + name.slice(1)}</span><span class="mut">${d.noted ? `${d.t.kcal} kcal · P ${Math.round(d.t.p)} g` : later ? '' : 'Rien de noté'}</span></button>`; }).join('')}</div>`;
   return h;
 }
 
@@ -2378,7 +2427,7 @@ function performanceCard(r, prev) {
   return `<div class="card" data-history="${esc(r.k)}">
     <div class="row"><div><b>${esc(historyDate(r))}</b><div class="mut">${esc(session)}${db.logs[r.k].plateau?.[r.id]?.action==='ease'?' · Décharge ponctuelle':''}${r.light?' · Allégée':''}${r.adapted?' · Adaptée':''}${r.adapted && step?' · étape '+step:''}${r.edited?' · Corrigée':''}</div></div>
     </div><div class="pe-tools"><button class="ghost" data-a="date-edit" data-k="${esc(r.k)}">Modifier la date</button><button class="ghost" data-a="history-edit" data-k="${esc(r.k)}">Modifier les séries</button></div>
-    <div class="hist-sets">${r.sets.map((s,i)=>`<div class="hist-set"><small>Série ${i+1}</small><strong>${esc(s.reps)}</strong>${jump?'':esc(loadLabel(s.kg))}<small>${s.stop?'Arrêt':jump?'rép.':'RIR '+rirLabel(s)}</small></div>`).join('')}</div>
+    <div class="hist-sets">${r.sets.map((s,i)=>`<div class="hist-set"><small>Série ${i+1}</small><strong>${esc(s.reps)}</strong>${jump?'':s.kg===0?lex('pdc','PDC'):esc(loadLabel(s.kg))}<small>${s.stop?lex('stop','Arrêt'):jump?'rép.':'RIR '+rirLabel(s)}</small></div>`).join('')}</div>
     ${r.sets.filter(s=>s.calibration).map(s=>`<p class="mut">Étalonnage après ${s.calibration.mark} reps · RIR estimé ${s.calibration.guess} · observé ${s.reps-s.calibration.mark}</p>`).join('')}
     <div class="row"><b>${esc(r.reps)} rép.${change}</b><span class="mut">${r.volume ? fmt(r.volume)+' kg au total':jump?'':'Poids du corps'}</span></div></div>`;
 }
@@ -2420,8 +2469,9 @@ function calendarDetail(row) {
   const s=l.recorded || P.sessions.find(x=>x.id===sid);
   const title=calendarName(k);
   const exercises=Object.entries(l.ex).filter(([,a])=>doneSets(a).length);
+  const late=l.late?`<button class="ghost" style="color:var(--danger)" data-a="cal-late-del" data-k="${esc(k)}">Supprimer cette séance ajoutée</button>`:'';
   let h=`<article class="card cal-detail" style="--tone:${calendarColor(sid)}">
-    <h2>${esc(title)}</h2><p class="mut">${done?'Terminée':'En cours'} · ${exercises.length} exercice(s) · ${exercises.reduce((n,[,a])=>n+doneSets(a).length,0)} séries validées</p>
+    <h2>${esc(title)}</h2><p class="mut">${done?'Terminée':'En cours'}${l.late?' · Ajoutée après coup':''} · ${exercises.length} exercice(s) · ${exercises.reduce((n,[,a])=>n+doneSets(a).length,0)} séries validées</p>
     ${warning?'<p class="cal-alert">⚠ Début enregistré le '+esc(frDate(sessionStartDay(l)))+'</p>':''}
     <button data-a="cal-move" data-k="${esc(k)}">Déplacer la séance</button>`;
   for(const [id,a] of exercises) {
@@ -2429,7 +2479,46 @@ function calendarDetail(row) {
     const text=doneSets(a).map(x=>isHold(id)?x.reps+' s'+(x.kg?' · '+loadLabel(x.kg):''):e?.unit==='s'?x.reps+' s':isJump(id)?x.reps+' rép.':x.reps+' × '+loadLabel(x.kg)).join('  ·  ');
     h+=`<button class="cal-ex" data-a="cal-edit" data-k="${esc(k)}" data-ex="${esc(id)}"><span><b>${esc(e?.n || id)}</b><span class="mut">${esc(text)}</span></span><span>Modifier ›</span></button>`;
   }
-  return h+'</article>';
+  return h+late+'</article>';
+}
+
+// Séance oubliée (choix de l'utilisateur, 30/12/2026) : prévue la semaine de ce jour, jamais commencée. Boutons sous le jour choisi
+const viewLate = day => { const list = lateSessions(db,day,today()); return list.length ? `<div class="card"><b>Séance oubliée ?</b><p class="mut">Note une séance faite ce jour-là, prévue cette semaine-là.</p>${list.map(s=>`<button style="width:100%;min-height:44px;margin-top:8px" data-a="cal-late" data-sid="${esc(s.id)}" data-v="${day}">+ ${esc(s.name)}</button>`).join('')}</div>` : ''; };
+// Exercices suivis pour les genoux laissés de côté : sans notes de douleur, ils fausseraient le suivi
+function lateDialog(sid, day) {
+  // Séance en cours : son objectif changerait sous les yeux
+  if (Object.values(db.logs).some(l => l.start && !l.done && sessionStartDay(l) === today())) return alert('Termine d\'abord ta séance en cours.');
+  const key = trainingMonday(db,day), s = P.sessions.find(x => x.id === sid), w = progWeek(key), all = exsOf(s,{}), exs = all.filter(e => !e.rehab && !e.plan && plannedSets(key,e) > 0);
+  if (!exs.length) return alert('Les exercices de cette séance sont suivis pour tes genoux : ils ne se notent pas après coup.');
+  const dlg = document.createElement('dialog'), kind = e => ({ timed: e.unit === 's', noLoad: e.unit === 's' || !!e.jump });
+  dlg.className = 'hist-dialog late-dialog'; dlg.setAttribute('aria-labelledby','late-title');
+  dlg.innerHTML = `<form novalidate><h2 id="late-title">${esc(s.name)}</h2><p>${esc(frDate(day))}</p><p class="mut">Laisse vides les séries pas faites. Charge vide : la même qu'à la série d'avant. Sans RIR à la dernière série, la charge ne montera pas.${all.some(e => e.rehab || e.plan) ? ' Les exercices suivis pour tes genoux ne se notent pas après coup.' : ''}</p>
+    ${exs.map(e => { const { timed, noLoad } = kind(e), r = rangeFor(w,e); return `<fieldset data-late="${esc(e.id)}"><legend>${esc(e.n)}</legend>${[...Array(plannedSets(key,e)).keys()].map(i => `<div class="late-row${noLoad ? ' one' : ''}"><span class="mut">S${i+1}</span>${noLoad ? '' : `<input name="kg" type="number" inputmode="decimal" min="0" step="any" placeholder="kg" aria-label="Charge en kg, série ${i+1}, ${esc(e.n)}">`}<input name="reps" type="number" inputmode="numeric" min="1" placeholder="${rangeTxt(r)}${timed ? ' s' : ''}" aria-label="${timed ? 'Secondes' : 'Répétitions'}, série ${i+1}, ${esc(e.n)}">${noLoad ? '' : `<select name="rir" aria-label="RIR, série ${i+1}, ${esc(e.n)}"><option value="">RIR</option>${['0','1','2','3','4+'].map(v => `<option>${v}</option>`).join('')}<option value="stop">Arrêt</option></select>`}</div>`).join('')}</fieldset>`; }).join('')}
+    <p role="alert" class="err"></p><div class="row"><button type="button" class="ghost" data-cancel>Annuler</button><button class="primary">Ajouter la séance</button></div></form>`;
+  const err = dlg.querySelector('[role=alert]');
+  dlg.querySelector('[data-cancel]').onclick = () => dlg.close();
+  dlg.onclose = () => dlg.remove();
+  dlg.querySelector('form').onsubmit = ev => {
+    ev.preventDefault();
+    const ex = {};
+    for (const e of exs) {
+      const { timed, noLoad } = kind(e), box = dlg.querySelector(`[data-late="${e.id}"]`);
+      const { sets, error } = lateSets([...box.querySelectorAll('.late-row')].map(r => ({ kg: r.querySelector('[name=kg]')?.value, reps: r.querySelector('[name=reps]').value, rir: r.querySelector('[name=rir]')?.value })), noLoad, timed);
+      if (error) { err.textContent = `${e.n} : ${error}.`; box.scrollIntoView({ block: 'center' }); return; }
+      if (sets.length) ex[e.id] = sets;
+    }
+    if (!Object.keys(ex).length) { err.textContent = 'Saisis au moins une série.'; return; }
+    addLate(s, day, key, ex, exs);
+    try { save(); } catch { delete db.logs[key+'|'+sid]; err.textContent = 'Enregistrement impossible. Rien n\'a changé.'; return; }
+    dlg.close(); ui.calDay = day; ui.dateMessage = 'Séance ajoutée au '+frDate(day)+'.'; render(); $('#calSelection')?.scrollIntoView({ block: 'start' });
+  };
+  document.body.appendChild(dlg); dlg.showModal();
+}
+// Heure inconnue : midi, ou maintenant si midi n'est pas passé. Conseils des autres séances déjà enregistrés : inchangés
+function addLate(s, day, key, ex, exs) {
+  const log = db.logs[key+'|'+s.id] = { start: Math.min(Date.now(), Date.parse(day+'T12:00:00')), date: day, done: true, late: true, light: light(key), ex };
+  const state = { s, log, exs, sid: s.id, key, w: progWeek(key), f: prevFatigue(key) };
+  captureTrendMeta(state); finishJournal(state);
 }
 
 const shortDay = d => new Date(d+'T12:00:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short'});
@@ -2463,7 +2552,7 @@ function viewCalendar() {
       if(d===first) h+='<span></span>'.repeat(dayDiff(mondayOf(first),first));
     }
     const list=days[d] || [], warning=list.some(x=>x.warning);
-    const enabled=move?d<=now && d!==calendarDate(move):list.length>0;
+    const enabled=move?d<=now && d!==calendarDate(move):list.length>0 || lateSessions(db,d,now).length>0;
     const desc=[frDate(d),...list.map(x=>calendarName(x.k)+(x.done?'':' en cours')),warning?'Date à vérifier':''].join(' ');
     h+=`<button class="cal-day" data-a="cal-day" data-v="${d}" aria-label="${esc(desc)}" ${enabled?'':'disabled'} ${now===d?'aria-current="date"':''} aria-pressed="${ui.calDay===d}">
       <span>${Number(d.slice(8))}${warning?'<b class="cal-alert">⚠</b>':''}</span>
@@ -2475,7 +2564,7 @@ function viewCalendar() {
   if(events.some(x=>!x.done)) h+='<p class="mut">Contour coloré · séance en cours</p>';
   if(events.some(x=>x.warning)) h+='<p class="cal-alert">⚠ Date à vérifier</p>';
   h+='</section>';
-  if(!move && days[ui.calDay]) h+='<section id="calSelection"><h2>'+esc(frDate(ui.calDay))+'</h2>'+days[ui.calDay].map(calendarDetail).join('')+'</section>';
+  if(!move && ui.calDay?.startsWith(month) && (days[ui.calDay] || lateSessions(db,ui.calDay,now).length)) h+='<section id="calSelection"><h2>'+esc(frDate(ui.calDay))+'</h2>'+(days[ui.calDay] || []).map(calendarDetail).join('')+viewLate(ui.calDay)+'</section>';
   return h;
 }
 
@@ -2485,6 +2574,13 @@ function calendarClick(action,t) {
   if(action==='cal-day') {
     if(ui.calMove) return editSessionDate(ui.calMove,false,day);
     ui.calDay=ui.calDay===day?null:day;
+  } else if(action==='cal-late') return lateDialog(t.dataset.sid,day);
+  else if(action==='cal-late-del') {
+    const old=db.logs[k];
+    if(!old?.late || !confirm('Supprimer cette séance ajoutée après coup ? Cette action est définitive.')) return;
+    delete db.logs[k];
+    try { save(); } catch { db.logs[k]=old; return alert('Suppression impossible.'); }
+    ui.dateMessage='Séance supprimée.'; return render();
   } else if(action==='cal-edit') return editHistory(k,t.dataset.ex,true);
   else if(action==='cal-move') ui.calMove=k;
   else if(action==='cal-cancel') {
@@ -2750,9 +2846,9 @@ function viewCycleReport() {
     ${r.fatigue.length?'<p>Signaux de fatigue · '+r.fatigue.map(x=>'S'+x.week+' ('+x.count+')').join(' · ')+'</p>':''}
     </details>
     <details class="card"><summary><span>Comment lire ce bilan ?</span></summary>
-    <p>Le bilan porte sur une étape de ton programme (un mésocycle), semaine allégée comprise. Il se met à jour après chaque séance terminée.</p>
+    <p>Le bilan porte sur une étape de ton programme (un ${lex('meso','mésocycle')}), semaine allégée comprise. Il se met à jour après chaque séance terminée.</p>
     <p><b>Séances</b> · Le total prévu inclut toute la semaine dès le lundi. Une séance déplacée reste dans sa semaine de programme. ${r.estimated?'Si le nombre prévu manque, on utilise le programme actuel.':''}</p>
-    <p><b>Charges</b> · Ta meilleure série au début de l’étape, puis à ta dernière séance comparable. PDC : poids du corps. Un exercice fait dans deux séances compte deux fois.</p>
+    <p><b>Charges</b> · Ta meilleure série au début de l’étape, puis à ta dernière séance comparable. ${lex('pdc','PDC')} : poids du corps. Un exercice fait dans deux séances compte deux fois.</p>
     <p><b>Pastilles</b> · Elles comparent tes dernières séances, hors semaines allégées.</p>
     ${[['up','plus de charge ou de répétitions que la fois d’avant.'],['build','un gain à confirmer à la prochaine séance.'],['steady','pas de changement net, garde ton objectif.'],['plateau','trois séances sans hausse.'],['down','deux baisses de suite.'],['protect','gêne ou douleur signalée pendant l’étape.'],['none','pas assez de séances comparables.']]
       .map(([k,t])=>`<div style="padding:4px 0"><span class="trend t-${k}">${trendSign(k)}${TREND_NAMES[k]}</span><span class="mut">${t}</span></div>`).join('')}
@@ -2762,6 +2858,7 @@ function viewCycleReport() {
 
 function viewStats() {
   if(ui.report) return viewCycleReport();
+  if(ui.fiche) return viewFiche();
   const page=ui.statsPage || 'calendar';
   const tabs=[['calendar','Calendrier'],['ex','Exercices'],['map','Muscles'],['body','Suivi']];
   let h=`<h1>Progrès</h1><div class="progress-nav">${tabs.map(([id,label])=>`<button data-a="stats-page" data-v="${id}" aria-pressed="${page===id}">${label}</button>`).join('')}</div>
@@ -2772,6 +2869,42 @@ function viewStats() {
   }
   if(page==='map') return h+viewMuscleMap();
   return h+(page==='body'?viewTracking():viewExerciseStats());
+}
+
+// Records (choix de l'utilisateur, 30/12/2026) : dans Progrès seulement, jamais en séance
+function viewRecords(rows) {
+  const r = exRecords(rows), on = x => x.dated ? 'le ' + dayMonth(x.date) : 'semaine du ' + dayMonth(x.date), rep = n => `${n} rép.`;
+  if (!r) return '';
+  const lines = r.kg > 0 ? [['Charge la plus lourde', loadLabel(r.kg), r.first], ['Meilleures reps à cette charge', rep(r.reps), r.best]] : [[isJump(rows[0].id) ? 'Meilleures reps' : 'Meilleures reps au poids du corps', rep(r.reps), r.best]];
+  return `<div class="recs">${lines.map(([l, v, row]) => `<div class="row"><span>${l}<span class="mut" style="display:block">${on(row)}</span></span><b>${v}</b></div>`).join('')}</div>`;
+}
+
+// ---------- Fiches d'exercice ----------
+// Catalogue, puis exercices du programme qui n'y sont pas (personnels, programme importé)
+function ficheList() {
+  const items = new Map(CATALOGUE.map(c => [c.id, c]));
+  for (const s of baseProgram().sessions) for (const e of s.ex) if (!items.has(e.id)) items.set(e.id, e);
+  return [...items.values()].sort((a, b) => a.n.localeCompare(b.n, 'fr'));
+}
+function ficheResults() {
+  const { q, m } = ui.fiche, words = normName(q).split(/\s+/).filter(Boolean);
+  return ficheList().filter(e => (!m || e.muscles?.[m]) && words.every(x => normName(e.n).includes(x))).map(e => `<button class="card pe-ses" data-a="fiche-show" data-ex="${esc(e.id)}"><span>${esc(e.n)}</span><span class="mut">${esc(MUSCLES[mainMuscle({ muscles: e.muscles || {} })] || '')}\u00a0›</span></button>`).join('') || '<p class="mut">Aucun exercice trouvé.</p>';
+}
+function viewFiche() {
+  const f = ui.fiche, back = (a, label) => `<button class="ghost" style="min-height:44px" data-a="${a}">‹ ${label}</button>`;
+  const e = f.id && ficheList().find(x => x.id === f.id);
+  if (!e) return `${back('fiche-close', 'Progrès')}<h1>Exercices</h1><div class="pe-panel"><input id="ficheQuery" type="search" placeholder="Rechercher un exercice" aria-label="Rechercher un exercice" value="${esc(f.q)}"><select id="ficheMuscle" aria-label="Muscle" style="margin:8px 0 12px"><option value="">Tous les muscles</option>${Object.entries(MUSCLES).filter(([m]) => ficheList().some(x => x.muscles?.[m])).map(([m, l]) => `<option value="${m}"${m === f.m ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select></div><div id="ficheRes">${ficheResults()}</div>`;
+  const c = CATALOGUE.find(x => x.id === e.id), tags = profTags(), muscles = e.muscles || exMuscles(e.id), w = week();
+  const cues = c ? [c.cue, ...Object.entries(c.conditionalCues || {}).filter(([t]) => tags.includes(t)).map(([, v]) => v)].filter(Boolean) : [e.note].filter(Boolean);
+  const used = baseProgram().sessions.flatMap(s => s.ex.filter(x => x.id === e.id).map(x => `${s.name} · ${plannedSets(wk(), x)} x ${rangeTxt(rangeFor(w, x))}${x.unit === 's' ? ' s' : ''}`));
+  const swaps = c && variantsFor(c.id, [], { equipment: db.profile.equipment, refused: db.profile.refused || [], tags }, w, LIBRARY) || [], rows = performanceRows(db.logs, e.id), jump = isJump(e.id);
+  let h = `${f.direct ? back('fiche-close', 'Progrès') : back('fiche-back', 'Exercices')}<h1>${esc(e.n)}</h1><div class="card"><div class="row"><div style="display:flex;gap:4px">${bodySvg(sex(), 'front', muscles, null, 70)}${bodySvg(sex(), 'back', muscles, null, 70)}</div><div style="flex:1"><div class="mut">Muscles travaillés</div>${Object.entries(muscles).sort((a, b) => b[1] - a[1]).map(([m, k]) => `<div${k < 1 ? ' class="mut"' : ''}>${esc(MUSCLES[m])}${k < 1 ? ' (secondaire)' : ''}</div>`).join('')}</div></div>`;
+  if (c) h += `<div style="margin-top:10px">${(c.equipment || []).map(a => `<span class="tag">${esc(a.map(q => EQUIPMENT[q] || q).join(' + '))}</span>`).join('')}${c.rest ? `<span class="tag">Repos ${mmss(c.rest)}</span>` : ''}${c.tempo ? `<span class="tag">Tempo ${esc(c.tempo)}</span>` : ''}</div>`;
+  h += `</div><h2>Consigne</h2><div class="card">${cues.length ? cues.map(t => `<div>${esc(t)}</div>`).join('') : '<span class="mut">Aucune consigne pour cet exercice.</span>'}</div>`;
+  h += `<h2>Dans ton programme</h2><div class="card">${used.length ? used.map(t => `<div>${esc(t)}</div>`).join('') : '<span class="mut">Pas dans ton programme actuel.</span>'}</div>`;
+  if (c) h += `<h2>Remplaçants</h2>${swaps.length ? swaps.map(x => `<button class="card pe-ses" data-a="fiche-show" data-ex="${esc(x.id)}"><span>${esc(x.n)}</span><span class="mut">›</span></button>`).join('') : '<div class="card mut">Aucun remplaçant avec ton matériel et ton profil.</div>'}`;
+  h += `<h2>Historique</h2><div class="card">${rows.length ? `<div>${rows.length} séance${rows.length > 1 ? 's' : ''} · dernière ${rows[0].dated ? 'le ' : 'semaine du '}${dayMonth(rows[0].date)}</div><div class="mut">${rows[0].sets.map(s => esc(jump ? s.reps + ' rép.' : `${s.reps} × ${loadLabel(s.kg)}`)).join(' · ')}</div>${viewRecords(rows)}<button style="width:100%;min-height:44px;margin-top:10px" data-a="report-ex" data-ex="${esc(e.id)}">Voir la progression ›</button>` : `<span class="mut">${e.unit === 's' ? 'Exercice en durée : ses séances se lisent dans le calendrier.' : 'Aucune séance terminée avec cet exercice.'}</span>`}</div>`;
+  return h;
 }
 
 function viewExerciseStats() {
@@ -2785,7 +2918,8 @@ function viewExerciseStats() {
   if (![...visible,...archived].some(e=>e.id===ui.chartEx)) ui.chartEx = (P.keyLifts || []).find(id=>visible.some(e=>e.id===id)) || visible[0]?.id || archived[0]?.id;
   const filters=olds.length ? `<div class="pe-tools">${[['all','Tous'],['active','Actuels'],['old','Archivés']].map(([k,label])=>`<button data-a="chart-scope" data-v="${k}" aria-pressed="${scope===k}" class="${scope===k?'primary':'ghost'}">${label}</button>`).join('')}</div>` : '';
   const rows = performanceRows(db.logs,ui.chartEx);
-  let h = `<div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--field);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
+  let h = `<button style="width:100%;min-height:44px;margin-bottom:10px" data-a="fiche-open">Toutes les fiches d'exercice ›</button><div class="card">${filters}<select aria-label="Exercice" data-in="chart" style="width:100%;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--field);border-radius:8px;padding:8px">${visible.map(option).join('')}${archived.length ? `<optgroup label="Anciens exercices">${archived.map(option).join('')}</optgroup>` : ''}</select>`;
+  h += `<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="fiche-open" data-ex="${esc(ui.chartEx || '')}">Voir la fiche de l'exercice ›</button>${viewRecords(rows)}`;
   const latest = rows[0], session = latest && P.sessions.find(s=>s.id===latest.sid);
   const active = session && exsOf(session,db.logs[latest.k]).find(e=>e.id===ui.chartEx);
   if (active) {
@@ -2822,28 +2956,63 @@ const dayMonth = d => DAY_FMT[+(+d.slice(0, 4) !== new Date().getFullYear())].fo
 function bodyData() {
   const { k, per } = ui.body, all = bodyRows(db.mesures, k, db.profile), line = k === 'poids' ? weekMeans(all) : all;
   const i = all.findIndex(r => dayDiff(r.date, today()) < BODY_PERIODS[per][1]);
-  return { all, rows: i < 0 ? [] : all.slice(i), line: i < 0 ? [] : line.slice(i) };
+  const rows = i < 0 ? [] : all.slice(i), last = rows[rows.length - 1]?.date, g = k === 'poids' && last && db.bodyGoal;
+  // Poids cible : le dessin dépasse la dernière pesée (moitié de la période, 14 jours au moins, jamais après la date visée) pour montrer où va la ligne
+  const ahead = g && addDays(last, Math.max(14, Math.round(dayDiff(rows[0].date, last) / 2))), to = g && g.date > last ? (g.date < ahead ? g.date : ahead) : last;
+  const from = g && (g.from.date > rows[0].date ? g.from.date : rows[0].date), until = g && (g.date < to ? g.date : to);
+  const plan = g && until > from ? [from, until].map(date => ({ date, v: goalAt(g, date) })) : [];
+  return { all, rows, line: i < 0 ? [] : line.slice(i), to, plan };
 }
-const bodyX = (rows, d) => 5 + (BW - 5 - BR) * dayDiff(rows[0].date, d) / (dayDiff(rows[0].date, rows[rows.length - 1].date) || 1);
-function bodyScale(rows, line) {
-  const v = [...rows, ...line].map(r => r.v);
+const bodyX = (rows, d, to) => 5 + (BW - 5 - BR) * dayDiff(rows[0].date, d) / (dayDiff(rows[0].date, to) || 1);
+function bodyScale(rows, line, plan) {
+  const v = [...rows, ...line, ...plan].map(r => r.v);
   let lo = Math.floor(Math.min(...v) * 2) / 2, hi = Math.ceil(Math.max(...v) * 2) / 2;
   if (hi - lo < 1) { lo -= .5; hi += .5; }
   return { lo, hi, Y: x => BT + (BH - BT - BB) * (1 - (x - lo) / (hi - lo)) };
 }
-function bodyChart(rows, line) {
-  const { lo, hi, Y } = bodyScale(rows, line), X = d => bodyX(rows, d).toFixed(1), end = line[line.length - 1], kg = ui.body.k === 'poids', u = BODY[ui.body.k][1], R = BW - BR;
+function bodyChart(rows, line, to, plan) {
+  const { lo, hi, Y } = bodyScale(rows, line, plan), X = d => bodyX(rows, d, to).toFixed(1), end = line[line.length - 1], kg = ui.body.k === 'poids', u = BODY[ui.body.k][1], R = BW - BR;
   let g = [lo, (lo + hi) / 2, hi].map(v => `<line x1="5" x2="${R + 6}" y1="${Y(v)}" y2="${Y(v)}" stroke="#2e323c"/>${Math.abs(Y(v) - Y(end.v)) < 13 ? '' : `<text x="${R + 12}" y="${Y(v) + 4}">${v.toFixed(1).replace('.', ',')}</text>`}`).join('');
-  g += `<text x="5" y="${BH - 5}">${dayMonth(rows[0].date)}</text><text x="${R}" y="${BH - 5}" text-anchor="end">${dayMonth(end.date)}</text>`;
+  g += `<text x="5" y="${BH - 5}">${dayMonth(rows[0].date)}</text><text x="${R}" y="${BH - 5}" text-anchor="end">${dayMonth(to)}</text>`;
+  if (plan.length) g += `<polyline points="${plan.map(r => X(r.date) + ',' + Y(r.v).toFixed(1)).join(' ')}" fill="none" stroke="#2dd4bf" stroke-width="2" stroke-dasharray="5 5"/>`;
   if (kg) g += rows.map(r => `<circle cx="${X(r.date)}" cy="${Y(r.v).toFixed(1)}" r="${rows.length > 60 ? 2 : 3}" fill="#9ca3af" opacity=".75"/>`).join('');
   g += `<polyline points="${line.map(r => X(r.date) + ',' + Y(r.v).toFixed(1)).join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>`;
   g += (kg || line.length > 30 ? [end] : line).map(r => `<circle cx="${X(r.date)}" cy="${Y(r.v).toFixed(1)}" r="5" fill="#f59e0b" stroke="#1c1e24" stroke-width="2"/>`).join('');
   g += `<text class="end" x="${R + 10}" y="${Y(end.v) + 5}">${bodyNum(end.v)}</text><circle id="bodySel" r="8" fill="none" stroke="#f3f4f6" stroke-width="1.5" visibility="hidden"/>`;
   return `<svg class="bodychart" data-a="body-pt" viewBox="0 0 ${BW} ${BH}" role="img" aria-label="${BODY[ui.body.k][0]}, de ${bodyNum(line[0].v)} à ${bodyNum(end.v)} ${u}, du ${dayMonth(rows[0].date)} au ${dayMonth(end.date)}">${g}</svg>
-    <div class="mut" id="bodyRead" aria-live="polite">${kg ? 'Trait : moyenne sur 7 jours. Points : tes pesées.' : 'Touche un point pour lire la mesure.'}</div>`;
+    <div class="mut" id="bodyRead" aria-live="polite">${kg ? 'Trait : moyenne sur 7 jours. Points : tes pesées.' + (plan.length ? ' Pointillé : ligne vers ton poids cible.' : '') : 'Touche un point pour lire la mesure.'}</div>`;
+}
+// Poids cible (choix de l'utilisateur, 30/12/2026) : rythme et écart, un calcul sans conseil. all : toutes les pesées
+function viewBodyGoal(all) {
+  const g = db.bodyGoal, btn = `<button class="ghost" style="width:100%;min-height:44px;margin-top:8px" data-a="body-goal">${g ? 'Modifier le poids cible' : '+ Poids cible'}</button>`;
+  if (!g) return btn;
+  const now = weekMeans(all).pop(), { gap, pace } = goalGap(g, now.v, now.date), n = v => Math.abs(v).toFixed(1).replace('.', ','), signed = v => n(v) === '0,0' ? '0' : (v > 0 ? '+' : '−') + n(v);
+  return `<div class="banner info" style="margin:12px 0 0"><b>${n(g.poids)} kg le ${dayMonth(g.date)}</b><br>${pace === null ? 'Date passée.' : `${signed(pace)} kg par semaine d'ici là.`} ${n(gap) === '0,0' ? 'Tu es sur la ligne prévue.' : `Écart avec la ligne prévue : ${signed(gap)} kg.`}</div>${btn}`;
+}
+function goalDialog() {
+  const g = db.bodyGoal, now = weekMeans(bodyRows(db.mesures, 'poids')).pop();
+  const dlg = bodyDialog('Poids cible', `Départ de la ligne : ton poids moyen actuel, ${now.v.toFixed(1).replace('.', ',')} kg.`,
+    `<div class="grid2" style="margin-top:12px"><label class="mut">Poids visé (kg)<input type="number" inputmode="decimal" step="0.1" name="poids" value="${g?.poids ?? ''}"></label><label class="mut">Date visée<input type="date" name="date" min="${addDays(today(), 1)}" value="${g?.date ?? ''}"></label></div>`);
+  const store = next => {
+    const old = db.bodyGoal;
+    if (next) db.bodyGoal = next; else delete db.bodyGoal;
+    try { save(); } catch { if (old) db.bodyGoal = old; else delete db.bodyGoal; dlg.querySelector('[role=alert]').textContent = 'Enregistrement impossible. Rien n\'a changé.'; return; }
+    dlg.close(); renderBody();
+  };
+  if (g) {
+    const del = Object.assign(document.createElement('button'), { type: 'button', className: 'ghost', textContent: 'Retirer le poids cible' });
+    del.style.color = 'var(--danger)'; del.onclick = () => store(null);
+    dlg.querySelector('form').append(del);
+  }
+  dlg.querySelector('form').onsubmit = ev => {
+    ev.preventDefault();
+    const { poids, date } = ev.target.elements, next = date.value > today() ? cleanBodyGoal({ poids: +poids.value, date: date.value, from: { date: now.date, poids: Math.round(now.v * 10) / 10 } }) : null;
+    if (!next) { dlg.querySelector('[role=alert]').textContent = 'Indique un poids entre 30 et 300 kg et une date à venir.'; return; }
+    store(next);
+  };
 }
 function viewBody() {
-  const { k, per } = ui.body, [name, u] = BODY[k], kg = k === 'poids', { all, rows, line } = bodyData(), end = line[line.length - 1];
+  const { k, per } = ui.body, [name, u] = BODY[k], kg = k === 'poids', { all, rows, line, to, plan } = bodyData(), end = line[line.length - 1];
   const chips = (list, on, a, cls) => `<div class="chips ${cls}">${list.map(([v, l]) => `<button class="${v === on ? 'on' : ''}" data-a="${a}" data-v="${v}" aria-pressed="${v === on}">${l}</button>`).join('')}</div>`;
   let h = `<h2>Corps</h2>${chips(Object.entries(BODY).map(([v, [l]]) => [v, l]), k, 'body-k', 'bodyk')}<div class="card">`;
   if (!all.length) h += `<div class="mut" style="margin-bottom:12px">${k === 'gras' ? `Pour l'estimer, note le même jour ta taille${sex() === 'f' ? ', tes hanches' : ''} et ton cou.` : 'Aucune mesure pour l\'instant.'}</div>`;
@@ -2855,7 +3024,8 @@ function viewBody() {
       h += `<div style="margin-top:4px">${rows.length < 2 ? '<span class="mut">Première mesure : la courbe commence à la prochaine.</span>' : `${change} depuis le ${dayMonth(line[0].date)}${/[1-9]/.test(slow) ? `<span class="mut"> · ${pace > 0 ? '+' : '−'}${slow} kg par semaine</span>` : ''}`}</div>`;
     } else h += `<div class="mut">Aucune mesure sur cette période. Dernière : ${dayMonth(last)}.</div>`;
     if (all.length > 1) h += chips(Object.entries(BODY_PERIODS).map(([v, [l]]) => [v, l]), per, 'body-per', '');
-    if (rows.length > 1) h += bodyChart(rows, line);
+    if (rows.length > 1) h += bodyChart(rows, line, to, plan);
+    if (kg) h += viewBodyGoal(all);
   }
   h += `<div class="grid2" style="margin-top:12px"><button class="primary" data-a="body-weigh">+ Mon poids</button><button data-a="body-add">+ Mes mesures</button></div></div>`;
   if (db.mesures.length) h += `<details class="card fold"><summary><span>Toutes mes saisies</span><span class="mut">${db.mesures.length}</span><span class="chev" aria-hidden="true">›</span></summary>${db.mesures.map((m, i) => `<div class="row foldrow"><div>${esc(dayMonth(m.date))}<div class="mut">${MESURES.filter(x => m[x]).map(x => `${x === 'poids' ? '' : BODY[x][0].toLowerCase() + ' '}${fmt(m[x])} ${BODY[x][1]}`).join(' · ')}</div></div><button class="ghost" data-a="body-edit" data-i="${i}" aria-label="Modifier la saisie du ${esc(dayMonth(m.date))}">Modifier</button></div>`).reverse().join('')}</details>`;
@@ -2873,9 +3043,9 @@ function renderBody() {
 }
 // Point le plus proche du doigt : date, valeur et moyenne
 function readBody(svg, clientX) {
-  const { rows, line } = bodyData(), box = svg.getBoundingClientRect(), x = (clientX - box.left) * BW / box.width, u = BODY[ui.body.k][1];
-  const i = rows.reduce((b, r, n) => Math.abs(bodyX(rows, r.date) - x) < Math.abs(bodyX(rows, rows[b].date) - x) ? n : b, 0), sel = $('#bodySel');
-  sel.setAttribute('cx', bodyX(rows, rows[i].date)); sel.setAttribute('cy', bodyScale(rows, line).Y(rows[i].v)); sel.setAttribute('visibility', 'visible');
+  const { rows, line, to, plan } = bodyData(), box = svg.getBoundingClientRect(), x = (clientX - box.left) * BW / box.width, u = BODY[ui.body.k][1];
+  const i = rows.reduce((b, r, n) => Math.abs(bodyX(rows, r.date, to) - x) < Math.abs(bodyX(rows, rows[b].date, to) - x) ? n : b, 0), sel = $('#bodySel');
+  sel.setAttribute('cx', bodyX(rows, rows[i].date, to)); sel.setAttribute('cy', bodyScale(rows, line, plan).Y(rows[i].v)); sel.setAttribute('visibility', 'visible');
   $('#bodyRead').textContent = `${dayMonth(rows[i].date)} : ${bodyNum(rows[i].v)} ${u}${ui.body.k === 'poids' ? ` · moyenne ${bodyNum(line[i].v)}` : ''}`;
 }
 function bodyDialog(title, sub, body) {
@@ -3188,7 +3358,7 @@ function openCycles(target) {
 
 function viewProgramCard() {
   const origin = P.manual ? 'créé manuellement' : P.generated ? 'créé dans l\'appli' : JSON.stringify(baseProgram()) === JSON.stringify(DEFAULT_PROGRAM) ? 'par défaut' : 'importé';
-  let h = `<h2>Programme</h2><div class="card"><div style="font-weight:600">${esc(P.name)}</div><div class="mut">${P.weeks} semaines · ${baseProgram().sessions.length} séances par semaine · ${P.mesos.filter(m => !m.deload).length} mésocycles · ${origin}</div>`;
+  let h = `<h2>Programme</h2><div class="card"><div style="font-weight:600">${esc(P.name)}</div><div class="mut">${P.weeks} semaines · ${baseProgram().sessions.length} séances par semaine · ${P.mesos.filter(m => !m.deload).length} ${lex('meso','mésocycles')} · ${origin}</div>`;
   h += `<div class="row" style="margin-top:10px"><button style="flex:1" data-a="prog-export">Télécharger (modèle)</button><button style="flex:1" data-a="prog-import">Importer</button><input type="file" accept="application/json,.json" id="progFile" hidden></div>`;
   if (db.pendingEdit) h += `<div class="banner info">Modifications prévues le ${esc(frDate(db.pendingEdit.date))}. L’éditeur ouvre cette version.<button data-a="cancel-edit">Annuler les modifications prévues</button></div>`;
   if (db.profile) h += `<button class="primary" style="width:100%;min-height:44px;margin-top:8px" data-a="pe-open">Modifier le programme ›</button>`;
@@ -3950,6 +4120,7 @@ function render() {
   if(ui.pe?.panel==='settings') manualEnd();
   document.querySelectorAll('nav button').forEach(b => { const on = b.dataset.tab === ui.tab; b.classList.toggle('on', on); if (on) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   document.body.classList.toggle('focus', ui.blocked || !db.profile || !!ui.pe || (ui.tab === 'work' && !!ui.focus));
+  if (ui.rest) ui.rest.next = restNext();
   tick(); keepAwake();
   keepFocus(); syncNav();
 }
@@ -3986,6 +4157,7 @@ function levels() {
     add(ui.tab === 'work' && ui.focus, 'back');
     add(ui.tab === 'stats' && ui.report, 'report-close');
     add(ui.tab === 'stats' && !ui.report && ui.calMove, 'cal-cancel');
+    add(ui.tab === 'stats' && !ui.report && ui.fiche, 'fiche-close'); add(ui.tab === 'stats' && !ui.report && ui.fiche?.id && !ui.fiche.direct, 'fiche-back');
     add(ui.tab === 'prof' && ui.profSec, 'prof-back');
     add(ui.tab === 'prof' && ui.profSec === 'knees' && ui.kp, 'kp-cancel', ...(ui.kp?.view ? ['kp-fix'] : []));
     if (ui.tab === 'nutri') {
@@ -4067,13 +4239,17 @@ document.addEventListener('click', ev => {
   if (a.startsWith('adapt-')) return changeBlock(a,t);
   if (a==='report-open' || a==='report-close') { ui.calMove=null; ui.report=a==='report-open'; ui.blockFrom=null; window.scrollTo(0,0); return render(); }
   if (a==='report-ex') {
-    ui.report=false;ui.statsPage='ex';ui.chartScope='all';ui.chartEx=t.dataset.ex;ui.chartWk=null;
+    ui.report=false;ui.fiche=null;ui.statsPage='ex';ui.chartScope='all';ui.chartEx=t.dataset.ex;ui.chartWk=null;
     window.scrollTo(0,0);return render();
   }
   if (a==='report-export') {
     const report=cycleReport(db,ui.blockFrom,today());
     return downloadJson(report,'MorphoTrack-S'+report.block.from+'-S'+report.block.to+'.json');
   }
+  if (a === 'fiche-open') { ui.fiche = { q: '', m: '', id: t.dataset.ex || null, direct: !!t.dataset.ex }; window.scrollTo(0,0); return render(); }
+  if (a === 'fiche-show') { ui.fiche.id = t.dataset.ex; window.scrollTo(0,0); return render(); }
+  if (a === 'fiche-back') { ui.fiche.id = null; window.scrollTo(0,0); return render(); }
+  if (a === 'fiche-close') { ui.fiche = null; window.scrollTo(0,0); return render(); }
   if (a === 'chart-scope') {ui.chartScope=t.dataset.v;ui.chartWk=null;return render();}
   if (a==='cycles-open') return openCycles(t.dataset.v);
   if (ui.pe && a.startsWith('pe-')) return peClick(a, t);
@@ -4120,6 +4296,7 @@ document.addEventListener('click', ev => {
   else if (a === 'history-edit') editHistory(t.dataset.k,ui.chartEx);
   else if (a === 'history-jump') jumpToHistory(t.dataset.k);
   else if (a === 'nday') { const d = +t.dataset.d; ui.nutri.day = d ? addDays(ui.nutri.day, d) : today(); ui.nutri.meal = null; render(); }
+  else if (a === 'nweek') { const n = ui.nutri; n.week = !!t.dataset.v; if (t.dataset.day) n.day = t.dataset.day; else if (n.day > today() || (!n.week && mondayOf(n.day) === mondayOf(today()))) n.day = today(); window.scrollTo(0, 0); render(); }
   else if (a === 'meal-open') { ui.nutri.mealView = t.dataset.m; window.scrollTo(0, 0); render(); }
   else if (a === 'nutri-back') { ui.nutri.mealView = null; window.scrollTo(0, 0); render(); }
   // Modifier un aliment noté : grammes et repas
@@ -4431,6 +4608,8 @@ document.addEventListener('click', ev => {
   else if (a === 'body-per') { ui.body.per = t.dataset.v; renderBody(); }
   else if (a === 'body-pt') readBody(t, ev.clientX);
   else if (a === 'body-weigh') weighDialog();
+  else if (a === 'body-goal') goalDialog();
+  else if (a === 'lex') openLex(t.dataset.v);
   else if (a === 'body-add') measureDialog();
   else if (a === 'body-edit') measureDialog(db.mesures[+t.dataset.i]);
   else if (a === 'shift') {
@@ -4556,6 +4735,7 @@ document.addEventListener('click', ev => {
 document.addEventListener('input', ev => {
   const i = ev.target;
   if(i.id==='mpStart' || i.id==='mpWeeks') return manualEnd();
+  if (i.id==='ficheQuery' || i.id==='ficheMuscle') { ui.fiche[i.id==='ficheQuery'?'q':'m']=i.value; $('#ficheRes').innerHTML=ficheResults(); return; }
   if (i.id==='peQuery' || i.id==='peMuscle') {
     const s = ui.pe.p.sessions.find(x=>x.id===ui.pe.sid);
     $('#peResults').innerHTML=peResults(s,$('#peQuery').value,$('#peMuscle').value);
@@ -4571,6 +4751,7 @@ document.addEventListener('input', ev => {
       if (box && e) box.innerHTML = seriesAdvice(e, log.ex[e.id], hintFor(e, ui.sid));
     }
     save();
+    if (ui.rest) ui.rest.next = restNext();
     if (i.dataset.in === 'kg' && i.dataset.i === '0') {
       const e = sessionState().exs.find(v => v.id === i.dataset.ex), kg = x.kg ?? hintFor(e, ui.sid).kg;
       document.querySelectorAll(`[data-wpct][data-ex="${e.id}"]`).forEach(c => { c.innerHTML = warmLoad(e, kg, +c.dataset.wpct); });
