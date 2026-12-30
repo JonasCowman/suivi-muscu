@@ -2510,6 +2510,14 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     kneeSave(); assert.deepEqual(ids(), ['lundi', 'mardi', K, 'jeudi', 'vendredi']); ui.sid = K; kneeClick('knee-off', { dataset: {} }); assert.deepEqual([P.sessions, ui.sid], [db.program.sessions, null]);
     Object.assign(db.rehab, { on: true, plan }); applyProgram(); assert.ok(ids().includes(K));
     for (const html of [viewDash(), viewWork(), viewNextWeek()]) assert.match(html, /Rééducation genou/);
+    // Bouton de l'Accueil : note de genou à remplir, la page de la séance d'abord ; séance commencée ou sans genou, l'exercice à faire
+    {
+      const keep = { ...ui }, logs = db.logs, leg = kneeSids(P, db.rehab)[0], free = P.sessions.find(s => !kneeSids(P, db.rehab).includes(s.id) && !exsOf(s).some(e => e.rehab)).id;
+      const go = s => { on.click({ target: { closest: () => ({ dataset: { a: 'dash-go', sid: s } }) } }); return [ui.sid, ui.tab, ui.focus, !!ui.open]; };
+      db.logs = {}; assert.deepEqual(go(leg), [leg, 'work', false, true]); assert.deepEqual(go(free), [free, 'work', true, true]);
+      db.logs = { [wk() + '|' + leg]: { start: Date.now(), ex: {} } }; assert.deepEqual(go(leg), [leg, 'work', true, true]); assert.match(viewDash(), /Séance en cours.*?0 min.*?Reprendre/s);
+      Object.assign(ui, keep); db.logs = logs;
+    }
     assert.match(viewNextWeek(), /<h2>Rééducation genou<\\/h2>.*?Goblet squat.*?3 × 12-15/);
     // Modification prévue lundi : la semaine prochaine montre aussi la séance, le programme prévu reste intact
     db.pendingEdit = { date: addDays(wk(), 7), program: JSON.parse(before) }; assert.match(viewNextWeek(), /<h2>Rééducation genou<\\/h2>.*?Goblet squat/); openPe(); clean(ui.pe.p); clean(db.pendingEdit); delete db.pendingEdit; openPe(); clean(ui.pe.p); ui.pe = null;
@@ -3737,6 +3745,17 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     const err=m=>L.checkMeasure(m,'2026-12-30');
     assert.strictEqual(err({date:'2026-12-30',poids:80}),'');
     for (const m of [{poids:80},{date:'2026-12-31',poids:80},{date:'2026-12-30'},{date:'2026-12-30',bras:0},{date:'2026-12-30',bras:-3},{date:'2026-12-30',poids:800},{date:'2026-12-30',bras:NaN}]) assert.ok(err(m),JSON.stringify(m));
+  }
+  // Séance mise en avant sur l'Accueil : commencée aujourd'hui, puis celle du jour, puis la première pas faite ; genou facultatif jamais par défaut
+  {
+    const key='2026-12-28', wed='2026-12-30', at=d=>({start:Date.parse(d+'T18:00:00'),ex:{}}), S=[{id:'a'},{id:'b'},{id:'c'},{id:L.KNEE_SID}], D=[{id:'a',dow:1},{id:'b',dow:3},{id:L.KNEE_SID,dow:4},{id:'c',dow:5}];
+    const next=(list,logs,day=wed)=>L.nextSession(list,Object.fromEntries(Object.entries(logs).map(([k,v])=>[key+'|'+k,v])),key,day)?.id ?? null, done={done:true,ex:{}};
+    assert.strictEqual(next(S,{}),'a'); assert.strictEqual(next(S,{a:done}),'b');
+    assert.strictEqual(next(S,{a:done,c:at(wed)}),'c','commencée aujourd\'hui : avant les autres');
+    assert.strictEqual(next(S,{a:done,c:at('2026-12-29')}),'b','commencée la veille : ne passe pas devant');
+    assert.strictEqual(next(S,{a:done,b:done,c:done}),null,'il ne reste que le genou facultatif'); assert.strictEqual(next(S,{a:done,b:done,c:done,[L.KNEE_SID]:at(wed)}),L.KNEE_SID,'genou commencé : à reprendre');
+    assert.strictEqual(next(D,{}),'b','séance du jour'); assert.strictEqual(next(D,{b:done}),'a','séance manquée lundi'); assert.strictEqual(next(D,{a:done,b:done}),'c');
+    assert.strictEqual(next(D,{a:done,b:done},'2026-12-31'),L.KNEE_SID,'genou le jour choisi'); assert.strictEqual(next(D,{a:done,b:done,c:done}),null);
   }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -290,24 +290,42 @@ function viewDash() {
     const done = !!(db.daily[t] || {}).oiseau;
     h += `<h2>Priorité quotidienne</h2><div class="card row"><div><div>${esc(P.daily.n)}</div>${P.daily.detail ? `<div class="mut">${esc(P.daily.detail)}</div>` : ''}</div><button class="check ${done ? 'on' : ''}" data-a="oiseau" aria-label="Fait aujourd'hui">${done ? '✓' : ''}</button></div>`;
   }
-  // Conseils écrits du programme, les jours d'une séance concernée
-  // Programme sans jours : conseils de la prochaine séance à faire
-  const dated = P.sessions.some(s => s.dow !== undefined), todayS = dated ? P.sessions.filter(s => s.dow === new Date().getDay()) : P.sessions.filter(s => s.id === defaultSid()), tips = (P.advice || []).filter(a => todayS.some(s => !a.s || a.s.includes(s.id)));
-  if (tips.length && !notStarted) h += `<h2>${dated ? 'Conseils du jour' : 'Conseils · ' + esc(todayS[0].name)}</h2><div class="card">${tips.map(a => `<div style="padding:4px 0">${esc(a.t)}</div>`).join('')}</div>`;
-  h += `<h2>Planning de la semaine</h2>`;
-  for (const s of P.sessions) {
-    const done = sessionDone(key, s.id);
-    h += `<button class="card row rowbtn" data-a="open-session" data-sid="${s.id}"><span class="dot ${done ? 'done' : ''}"></span><div style="flex:1"><div>${esc(s.name)}</div><div class="mut">${done ? 'Faite' : esc(s.focus || '')}</div></div><span class="chev" aria-hidden="true">›</span></button>`;
-  }
+  const next = notStarted ? null : nextSession(P.sessions, db.logs, key, t);
+  h += `<h2>Cette semaine</h2><div class="card week">${P.sessions.map(s => {
+    const log = db.logs[key + '|' + s.id] || {};
+    return s === next ? viewNext(s, key, t) : `<button class="weekrow" data-a="open-session" data-sid="${s.id}"><span class="dot ${log.done ? 'done' : ''}"></span><span>${esc(s.name)}</span><span class="mut">${log.done ? 'Faite' : log.start ? 'Commencée' : esc(s.focus || '')}</span><span class="chev" aria-hidden="true">›</span></button>`;
+  }).join('')}</div>`;
   h += `<button style="width:100%;min-height:44px;margin-top:12px" data-a="peek" data-v="1">Voir la semaine prochaine ›</button>`;
   h += `<div class="mut" style="margin-top:12px">${nd ? `Prochaine semaine allégée : S${nd}` : `${P.mesos.some(m => m.deload) ? 'Plus de semaine allégée prévue' : 'Semaine allégée seulement si le bilan de fatigue le demande'} · fin du programme en S${P.weeks}.`}</div>`;
   return h;
 }
 
 // ---------- Workout ----------
+// Temps écoulé depuis start : « 24 min », « 1 h 05 »
+const sinceTxt = start => { const m = Math.max(0, Math.floor((Date.now() - start) / 60000)); return m < 60 ? m + ' min' : `${Math.floor(m / 60)} h ${String(m % 60).padStart(2, '0')}`; };
+// Accueil : prochaine séance ouverte dans la semaine, avec son bouton
+function viewNext(s, key, t) {
+  const log = db.logs[key + '|' + s.id] || { ex: {} }, { exs, total, done } = sessionCount(key, s, log), many = (n, w) => `${n} ${w}${n > 1 ? 's' : ''}`;
+  const day = log.start && sessionStartDay(log), rank = d => (d + 6) % 7, now = rank(new Date(t + 'T12:00:00').getDay());
+  // Jour annoncé s'il reste à venir dans la semaine en cours
+  const later = s.dow !== undefined && key <= t && rank(s.dow) > now ? ' · ' + new Date(addDays(mondayOf(t), rank(s.dow)) + 'T12:00:00').toLocaleDateString('fr-FR', { weekday: 'long' }) : '';
+  const label = day === t ? `Séance en cours · <span id="since" data-start="${log.start}">${sinceTxt(log.start)}</span>` : day ? 'Commencée le ' + dayMonth(day) : s.dow !== undefined && rank(s.dow) === now ? 'Séance du jour' : 'Prochaine séance' + later;
+  const tips = day ? [] : (P.advice || []).filter(a => !a.s || a.s.includes(s.id));
+  return `<div class="weeknext" role="group" aria-label="${esc(s.name)}"><div class="mut">${label}</div><div class="disp">${esc(s.name)}</div><div class="mut">${day ? `${many(done, 'série')} sur ${total}` : exs.length ? `${many(exs.length, 'exercice')} · ${many(total, 'série')}` : 'Aucun exercice prévu cette semaine'}</div>
+    ${day ? `<div class="bar"><div style="width:${total ? Math.round(done / total * 100) : 0}%"></div></div>` : ''}${tips.map(a => `<div class="tip">${esc(a.t)}</div>`).join('')}<button class="primary" data-a="dash-go" data-sid="${s.id}">${day ? 'Reprendre' : 'Démarrer'}</button></div>`;
+}
+
+// Même séance proposée que sur l'Accueil. Semaine finie : la première
 function defaultSid() {
-  const dow = new Date().getDay();
-  return (P.sessions.find(s => s.dow === dow && !sessionDone(wk(),s.id)) || P.sessions.find(s => !sessionDone(wk(), s.id)) || P.sessions[0])?.id ?? null;
+  return (nextSession(P.sessions, db.logs, wk(), today()) || P.sessions.find(s => !sessionDone(wk(), s.id)) || P.sessions[0])?.id ?? null;
+}
+
+// Pages : un exercice, ou un superset de deux (pagesOf). exs = exercices du jour à au moins une série, dans l'ordre. total et done : séries de travail
+function sessionCount(key, s, log) {
+  const pages = pagesOf(exsOf(s, log), e => plannedSets(key, e)), exs = pages.flat();
+  let total = 0, done = 0;
+  for (const e of exs) { const n = plannedSets(key, e); total += n; done += doneSets((log.ex[e.id] || []).slice(0, n)).length; }
+  return { pages, exs, total, done };
 }
 
 function sessionState() {
@@ -315,10 +333,7 @@ function sessionState() {
   const sid = ui.sid || (ui.sid = defaultSid());
   const s = P.sessions.find(x => x.id === sid);
   const log = logFor(key, sid);
-  // Pages : un exercice, ou un superset de deux (pagesOf). exs = exercices du jour à au moins une série, dans l'ordre
-  const pages = pagesOf(exsOf(s, log), e => plannedSets(key, e)), exs = pages.flat();
-  let total = 0, done = 0;
-  for (const e of exs) { const n = plannedSets(key, e); total += n; done += doneSets((log.ex[e.id] || []).slice(0, n)).length; }
+  const { pages, exs, total, done } = sessionCount(key, s, log);
   if (!ui.open || !exs.some(e => e.id === ui.open)) ui.open = (exs.find(e => doneSets(log.ex[e.id]).length < plannedSets(key, e)) || exs[0])?.id ?? null;
   return { key, w, f: prevFatigue(key), sid, s, log, exs, pages, total, done, pct: total ? Math.round(done / total * 100) : 0 };
 }
@@ -533,6 +548,12 @@ function showSessionEnd(current) {
   else $('#joints').scrollIntoView({block:'center'});
 }
 
+// À lire ou à remplir avant de commencer : programme guidé et notes de genou, séance trop proche. Vide sans suivi des genoux
+function beforeWork(key, s, log) {
+  const knee = !log.start && kneeToday(s, log).plan, soon = knee && kneeSoon(db.logs, Date.now(), knee.role === 'jump', key + '|' + s.id);
+  return viewPlanNote(s.id) + (kneeSids(P, db.rehab).includes(s.id) ? viewIso() : '') + viewKneePre(s, log) + (soon ? `<div class="banner mid"><b>⚠ Séance genou trop proche</b><br>${esc(soon)}</div>` : '');
+}
+
 function viewWork() {
   if (ui.focus) return viewFocus();
   const { key, w, f, sid, s, log, exs, pages, pct } = sessionState();
@@ -544,9 +565,7 @@ function viewWork() {
   if (!exs.length) h += `<div class="banner info">Aucun exercice prévu sur cette séance cette semaine.</div>`;
   if (f === 2 && !mesoOf(w).deload) h += `<div class="banner mid">Séries bonus retirées et RIR 2 minimum cette semaine (bilan fatigue : 2 signaux).</div>`;
   if (f >= 3 && !mesoOf(w).deload) h += `<div class="banner high">Semaine allégée anticipée, RIR ${esc(lightTarget(w))} (bilan fatigue : ${f} signaux).</div>`;
-  if (!log.done) h += viewPlanNote(sid) + (kneeSids(P, db.rehab).includes(sid) ? viewIso() : '') + viewKneePre(s, log);
-  const knee = !log.done && !log.start && kneeToday(s, log).plan, soon = knee && kneeSoon(db.logs, Date.now(), knee.role === 'jump', key + '|' + sid);
-  if (soon) h += `<div class="banner mid"><b>⚠ Séance genou trop proche</b><br>${esc(soon)}</div>`;
+  if (!log.done) h += beforeWork(key, s, log);
   if (!log.done) h += `<button class="primary" style="width:100%;margin-bottom:12px" data-a="start">${log.start ? 'Reprendre la séance' : 'Démarrer la séance'}</button>`;
   const line = (e, cls, tag) => {
     const n = plannedSets(key, e), r = rangeFor(w, e), nDone = doneSets((log.ex[e.id] || []).slice(0, n)).length;
@@ -1824,7 +1843,8 @@ function planClick(a, t) {
 const sayRest = txt => { $('#restSr').textContent = txt; };
 function startRest(sec) { ui.rest = { end: Date.now() + sec * 1000, total: sec }; ui.restEnd = 0; sayRest(''); tick(); }
 function tick() {
-  const el = $('#rest');
+  const el = $('#rest'), since = $('#since');
+  if (since && since.textContent !== sinceTxt(+since.dataset.start)) since.textContent = sinceTxt(+since.dataset.start);
   if (ui.tab === 'work' && ui.sid) {
     const log = db.logs[wk() + '|' + ui.sid];
     const e = $('#elapsed');
@@ -4063,6 +4083,13 @@ document.addEventListener('click', ev => {
   if (a === 'oiseau') { const d = db.daily[today()] || (db.daily[today()] = {}); d.oiseau = !d.oiseau; save(); render(); }
   else if (a === 'open-session' || a === 'pick') { ui.sid = t.dataset.sid; ui.open = null; ui.focus = false; ui.tab = 'work'; window.scrollTo(0, 0); render(); }
   else if (a === 'focus-ex' || a === 'start') { if (t.dataset.ex) ui.open = t.dataset.ex; ui.focus = true; window.scrollTo(0, 0); render(); }
+  // Depuis l'Accueil : l'exercice à faire, ou la page de la séance s'il y a une note à remplir avant de commencer
+  else if (a === 'dash-go') {
+    Object.assign(ui, { sid: t.dataset.sid, open: null, focus: false, tab: 'work' });
+    const { key, s, log, exs } = sessionState();
+    ui.focus = exs.length > 0 && (!!log.start || !beforeWork(key, s, log));
+    window.scrollTo(0, 0); render();
+  }
   else if (a === 'back') { ui.focus = false; render(); }
   else if (a==='date-edit' || a==='date-review') editSessionDate(t.dataset.k,a==='date-review');
   else if (a === 'history-edit') editHistory(t.dataset.k,ui.chartEx);
