@@ -96,6 +96,14 @@ function lastReference(logs, id) {
 function sessionStarted(l) {
   return !!(l.start || l.done || Object.keys(l.ex).length || Object.keys(l.warm || {}).length || Object.keys(l.swap || {}).length);
 }
+const hasSets = l => Object.values(l?.ex || {}).some(a => doneSets(a).length);
+// Séance sautée (choix de l'utilisateur, 01/01/2027) : terminée sans aucune série, ou jamais commencée alors qu'une séance suivante du programme l'est.
+// Calculé, jamais enregistré : la faire ou la noter après coup suffit. Genou facultatif exclu
+function isSkipped(sessions, logs, key, sid) {
+  const log = s => logs[key + '|' + s.id], i = sessions.findIndex(s => s.id === sid), l = logs[key + '|' + sid];
+  if (i < 0 || sid === KNEE_SID || hasSets(l)) return false;
+  return !!l?.done || (!l?.start && sessions.slice(i + 1).some(s => s.id !== KNEE_SID && (hasSets(log(s)) || (log(s)?.start && !log(s).done))));
+}
 function editorWeek(logs, key, original, draft) {
   let started = false, locked = false;
   for (const [k,l] of Object.entries(logs)) {
@@ -442,7 +450,7 @@ function cycleReport(db, from, date) {
     const [day,sid]=k.split('|'), slot=weeks.get(day);
     if (Number.isInteger(l.plannedCount) && l.plannedCount>0) slot.planned=l.plannedCount;
     // Séance facultative du genou : ni prévue ni faite, seuls ses séries et son volume comptent
-    if (sid!==KNEE_SID) { report.sessions++; if (l.light) report.light++; }
+    if (sid!==KNEE_SID && hasSets(l)) { report.sessions++; if (l.light) report.light++; }
     const answers=Object.values(l.checkin || {});
     if (answers.length) report.checks++;
     report.red+=answers.filter(v=>v===2).length;
@@ -915,10 +923,10 @@ function setSessionDone(log,done,today) {
   log.date=day && day<=today?day:today;
 }
 
-// Séance à proposer dans la semaine key : celle commencée aujourd'hui, sinon celle du jour, sinon la première pas faite. null : semaine finie.
+// Séance à proposer dans la semaine key : celle commencée aujourd'hui, sinon celle du jour, sinon la première pas faite. Séances sautées exclues. null : semaine finie.
 // Rééducation genou facultative : seulement le jour choisi, ou déjà commencée
 function nextSession(sessions, logs, key, today) {
-  const log = s => logs[key + '|' + s.id] || {}, todo = sessions.filter(s => !log(s).done), dow = new Date(today + 'T12:00:00').getDay();
+  const log = s => logs[key + '|' + s.id] || {}, todo = sessions.filter(s => !log(s).done && !isSkipped(sessions, logs, key, s.id)), dow = new Date(today + 'T12:00:00').getDay();
   return todo.find(s => sessionStartDay(log(s)) === today) || todo.find(s => s.dow === dow) || todo.find(s => s.id !== KNEE_SID) || null;
 }
 
@@ -932,7 +940,7 @@ function calendarDays(logs, month, today) {
   const days = {};
   for (const [k,l] of Object.entries(logs)) {
     const date=calendarDate(l);
-    if (!date || date.slice(0,7)!==month || !(l.done || l.start || Object.values(l.ex).some(a=>doneSets(a).length))) continue;
+    if (!date || date.slice(0,7)!==month || (l.done && !hasSets(l)) || !(l.start || Object.values(l.ex).some(a=>doneSets(a).length))) continue;
     (days[date] ||= []).push({k,sid:k.split('|')[1],warning:issues.has(k),done:!!l.done});
   }
   for(const rows of Object.values(days)) rows.sort((a,b)=>(logs[a.k].start||0)-(logs[b.k].start||0));
@@ -1679,30 +1687,30 @@ function kneeSwap(rehab, log, sid, from, to, still) {
 function progressionHint(sets, { range, need, inc, light, past, n, efforts = [], guard = { state: 'ok' }, unit, stopped }) {
   const done = (sets || []).filter(s => s && s.kg >= 0 && s.reps > 0);
   if (unit === 's') return timeHint(done, { range, need, light, past, n, efforts, guard });
-  if (!done.length) return { kg: null, target: null, text: 'Première fois : bas de fourchette, note ta charge.' };
+  if (!done.length) return { kg: null, target: null, text: 'Première fois : bas de fourchette, note ta charge.', say: ['On prend tes repères : choisis une charge que tu maîtrises de la première à la dernière rep.', 'Ce que tu notes aujourd’hui sera ta ligne de départ.'] };
   const fr = n => String(Math.round(n * 100) / 100).replace('.', ',');
   const kg = Math.max(...done.map(s => s.kg)), use = guard.state === 'protect' && guard.cut ? protectKg(kg, inc) : kg;
-  const load = kg ? `${fr(use)} kg` : 'poids du corps', verb = use < kg ? 'Charge réduite' : 'Même charge';
-  if (light) return { kg: use, cut: use < kg, target: null, text: `Semaine allégée · repère ${load}. Ajuste la charge au RIR cible.` };
-  if (done.some(s => s.stop)) return { kg: use, cut: use < kg, target: null, text: `${verb} (${load}), mêmes reps.` };
+  const sum = l => l.reduce((x, v) => x + v, 0), load = kg ? `${fr(use)} kg` : 'poids du corps', verb = use < kg ? 'Charge réduite' : 'Même charge';
+  if (light) return { kg: use, cut: use < kg, target: null, text: `Semaine allégée · repère ${load}. Ajuste la charge au RIR cible.`, say: ['Récupérer fait partie de l’entraînement : reste facile aujourd’hui, tu repartiras plus fort.'] };
+  if (done.some(s => s.stop)) return { kg: use, cut: use < kg, target: null, text: `${verb} (${load}), mêmes reps.`, say: ['Ta dernière séance s’est arrêtée avant la fin : avance à ton rythme, sans chercher plus.'] };
   const effort = efforts[efforts.length - 1], hard = effort === 'hold' || effort === 'soft';
   const top = done.length >= need && done.every(s => s.kg === kg && s.reps >= range[1]);
   // RIR manquant en haut de fourchette : pas de hausse et une alerte (choix de l'utilisateur, 27/12/2026)
   const noRir = top && effort === 'missing' && guard.state === 'ok' && !guard.exit;
   const rise = top && !hard && !noRir, up = kg + inc;
-  if (stopped !== undefined && (rise ? up : use) > stopped) return { kg: stopped, cut: use < kg, target: null, text: `Dernière séance arrêtée : même charge (${stopped ? fr(stopped) + ' kg' : 'poids du corps'}), mêmes reps, sans hausse.` };
+  if (stopped !== undefined && (rise ? up : use) > stopped) return { kg: stopped, cut: use < kg, target: null, text: `Dernière séance arrêtée : même charge (${stopped ? fr(stopped) + ' kg' : 'poids du corps'}), mêmes reps, sans hausse.`, say: ['Avance à ton rythme et reste à l’écoute de tes sensations.'] };
   if (rise) {
-    return { kg: up, target: null, text: `Haut de fourchette atteint : ${fr(up)} kg${kg ? '' : ' de lest'} (ou le cran suivant), repars à ${range[0]} reps.` };
+    return { kg: up, target: null, text: `Palier validé ! Place à ${fr(up)} kg${kg ? '' : ' de lest'} (ou le cran suivant), repars à ${range[0]} reps.` };
   }
   if (past && done.length >= need && done.length === n && done.every(s => s.kg === kg)) {
     const target = top ? Array(n).fill(range[1]) : repTarget(past.map(p => p.filter(s => s && s.kg >= 0 && s.reps > 0)), range[1], efforts);
-    const goal = `bjectif ${target.join('-')} ${kg ? 'à ' + load : 'au poids du corps'}`;
-    if (guard.state !== 'ok' || guard.exit) return { kg: use, cut: use < kg, target, text: `${guard.exit && guard.state === 'ok' ? 'Sortie de protection : o' : 'O'}${goal}, ${guard.state === 'watch' ? 'charge maintenue' : 'sans hausse'}.` };
-    if (noRir) return { kg, target, noRir, text: `O${goal} : charge maintenue, RIR de la dernière série manquant.` };
-    if (effort === 'hold') return { kg, target, text: `Consolidation : o${goal}, effort au-dessus de la cible.` };
-    return { kg, target, text: top ? `O${goal} : charge maintenue, effort un peu au-dessus de la cible.` : `O${goal}.` };
+    const goal = `${target.join('-')} ${kg ? 'à ' + load : 'au poids du corps'}`, more = sum(target) - sum(done.map(s => s.reps));
+    if (guard.state !== 'ok' || guard.exit) return { kg: use, cut: use < kg, target, text: `${guard.state === 'ok' ? 'Sortie de protection' : use < kg ? 'On allège' : 'On garde la charge'} : ${goal}, sans hausse.`, say: ['Pas de hausse aujourd’hui : reste à l’écoute de tes sensations.'] };
+    if (noRir) return { kg, target, noRir, text: `On confirme : ${goal}, RIR de la dernière série manquant.` };
+    if (effort === 'hold') return { kg, target, text: `On consolide : ${goal}.` };
+    return { kg, target, text: `${top ? 'On confirme' : more === 1 ? 'Une rep de plus' : 'Cap sur'} : ${goal}.` };
   }
-  if (guard.state !== 'ok' || guard.exit) return { kg: use, cut: use < kg, target: null, text: `${verb} (${load}), mêmes reps.` };
+  if (guard.state !== 'ok' || guard.exit) return { kg: use, cut: use < kg, target: null, text: `${verb} (${load}), mêmes reps.`, say: ['Pas de hausse aujourd’hui : reste à l’écoute de tes sensations.'] };
   if (noRir) return { kg, target: null, noRir, text: `Même charge (${load}), mêmes reps : RIR de la dernière série manquant.` };
   if (top || effort === 'hold') return { kg, target: null, text: `Même charge (${load}), mêmes reps : effort au-dessus de la cible.` };
   return { kg, target: null, text: `Même charge (${load}), +1 rep sur une série.` };
@@ -1715,9 +1723,10 @@ function progressionHint(sets, { range, need, inc, light, past, n, efforts = [],
 // stall, tries, block : jours et essais sans meilleur total avant un plateau, puis avant de revoir l'exercice ; rest, restMax : secondes de repos en plus ; spare : RIR au-dessus de la cible.
 const MOVE_LIM = { back: 2, pause: 14, resume: 21, cut: 0.9, usual: 1.5, drop: 0.1, slow: 0.05, late: 21, over: 1, refused: 3, stall: 21, tries: 3, block: 42, rest: 15, restMax: 60, spare: 2 };
 // follow : proposition suivie, notée à la 1re série validée (repos ajouté, retour en bas de fourchette) ; reset : repos du programme repris
+// « tired » (hausse reportée, retirée en V153) : gardé pour relire les séances enregistrées
 const MOVE_CHOICES = ['keep', 'up', 'back', 'follow', 'reset', 'ease'], MOVE_STALL = ['rest', 'low', 'light', 'review'], MOVE_CODES = ['resume', 'range', 'back', 'retry', 'ease', 'load', 'jump', 'tired', 'wide', ...MOVE_STALL];
 // Conseils qui priment sur la série de plus ou de moins et sur les choix de plateau
-const MOVE_FIRST = ['resume', 'pause', 'range', 'back', 'retry', 'ease', 'steady', 'tired', 'tech', ...MOVE_STALL];
+const MOVE_FIRST = ['resume', 'pause', 'range', 'back', 'retry', 'ease', 'steady', 'tech', ...MOVE_STALL];
 function cleanMove(v) {
   if (!isObj(v)) return {};
   return Object.fromEntries(Object.entries(v).filter(([id, x]) => isId(id) && isObj(x) && MOVE_CHOICES.includes(x.a) && MOVE_CODES.includes(x.code)).map(([id, x]) => [id, { a: x.a, code: x.code }]));
@@ -1742,7 +1751,7 @@ function movedIn(a, b, id) {
 // rows : séances de référence, la plus récente en dernier, { date, sets, range, target, effort, move, moved } ; seen : jours où l'exercice a été fait,
 // semaines allégées comprises, dans l'ordre ; rise : progressionHint() propose une hausse ; choice : choix fait pour cette séance.
 // Renvoie { code, why, options } et, si l'objectif change, { kg, target, text }. null : aucune séance de référence
-// fatigue : signaux du dernier bilan ; phase : practicePhase().key ; pause : repos du programme en secondes, absent dans un superset
+// La fatigue (2 signaux) ne retient pas la hausse : repartir en bas de fourchette allège la séance (choix de l'utilisateur, 01/01/2027). phase : practicePhase().key ; pause : repos du programme en secondes, absent dans un superset
 // moved : l'exercice a changé de place dans la séance (depuis la séance d'avant, ou depuis la dernière pour ctx) : 3 semaines sans juger
 function nextMove(rows, ctx) {
   const m = moveOf(rows, { ...ctx, choice: ctx.choice?.a === 'follow' ? undefined : ctx.choice });
@@ -1752,8 +1761,8 @@ function nextMove(rows, ctx) {
   for (const t of rows) if (t.move?.code === 'rest') more = t.move.a === 'follow' ? Math.min(MOVE_LIM.restMax, more + MOVE_LIM.rest) : t.move.a === 'reset' ? 0 : more;
   if (ctx.choice?.a === 'reset' || !ctx.pause) more = 0;
   if (m.code === 'rest') more = Math.min(MOVE_LIM.restMax, more + MOVE_LIM.rest);
-  else if (more) { m.why = [...m.why, `Repos allongé de ${more} s sur cet exercice depuis ton plateau.`]; m.options = [...m.options, { a: 'reset', code: 'rest', label: 'Reprendre le repos du programme' }]; }
-  if (freshOrder(rows, ctx)) m.why = [...m.why, 'Ordre de la séance changé : attends 3 semaines avant de juger cet exercice.'];
+  else if (more) { m.why = [...m.why, `Ton repos reste allongé de ${more} s : prends-le en entier.`]; m.options = [...m.options, { a: 'reset', code: 'rest', label: 'Reprendre le repos du programme' }]; }
+  if (freshOrder(rows, ctx)) m.why = [...m.why, 'Tu as changé l’ordre de la séance : laisse-toi 3 semaines avant de juger cet exercice.'];
   const last = rows.at(-1), kg = last.sets[0].kg, [lo, hi] = ctx.range;
   // Avancée dans le palier : total de la dernière séance, de n × bas à n × haut de fourchette
   const tier = last.sets.length === ctx.n && last.sets.every(s => s.kg === kg) && last.range[0] === lo && last.range[1] === hi && { kg, reps: last.sets.reduce((x, s) => x + s.reps, 0), min: ctx.n * lo, max: ctx.n * hi };
@@ -1768,7 +1777,7 @@ function longGap(seen, today) {
   const gaps = seen.slice(-5).map((d, i, a) => (i ? dayCount(a[i - 1], d) : 0)).slice(1).sort((a, b) => a - b), gap = seen.length ? dayCount(seen.at(-1), today) : 0;
   return { gap, away: gap > MOVE_LIM.usual * (gaps.length ? gaps[gaps.length >> 1] : 7) };
 }
-function moveOf(rows, { range: [lo, hi], n, inc, rise, choice, today, seen = [], fatigue = 0, phase, pause: planned, moved }) {
+function moveOf(rows, { range: [lo, hi], n, inc, rise, choice, today, seen = [], phase, pause: planned, moved }) {
   const last = rows.at(-1);
   if (!last || !last.sets.length) return null;
   const fr = v => String(Math.round(v * 100) / 100).replace('.', ','), name = v => (v ? fr(v) + ' kg' : 'poids du corps');
@@ -1790,19 +1799,19 @@ function moveOf(rows, { range: [lo, hi], n, inc, rise, choice, today, seen = [],
     fit = near ? kg : to < kg ? to : null;
   }
   const { gap, away } = longGap(seen, today), fresh = freshOrder(rows, { moved, today });
-  const since = `${gap} jours depuis ta dernière séance de cet exercice.`;
+  const since = `${gap} jours depuis ta dernière séance de cet exercice : on relance la machine en douceur.`;
   if (away && gap >= MOVE_LIM.resume && !refused('resume')) {
     const to = kg ? Math.min(down(kg * MOVE_LIM.cut, kg), fit ?? kg) : 0;
-    return out('resume', to, all(lo), `Reprise en douceur : ${name(to)}, objectif ${goal(all(lo))}.`, [since, `${to < kg ? `Charge baissée depuis ${name(kg)} et bas` : 'Bas'} de fourchette pour cette reprise. La progression repart ensuite normalement.`], [keep('resume', kg ? `Reprendre à ${name(kg)}` : 'Reprendre où j’en étais')]);
+    return out('resume', to, all(lo), `Bon retour : ${name(to)} · ${goal(all(lo))}.`, [since, `${to < kg ? `On descend de ${name(kg)} et on repart` : 'On repart'} en bas de fourchette. Retrouve de bonnes sensations, la progression reprend ensuite.`], [keep('resume', kg ? `Reprendre à ${name(kg)}` : 'Reprendre où j’en étais')]);
   }
   if (fit !== null && !refused('range')) {
-    return out('range', fit, all(lo), fit < kg ? `Nouvelle fourchette ${lo}-${hi} : ${name(fit)}, objectif ${goal(all(lo))}.` : `Nouvelle fourchette ${lo}-${hi} : même charge (${name(kg)}), objectif ${goal(all(lo))}.`,
-      [`Ta dernière séance visait ${goal(last.range)} reps : ${goal(last.sets.map(s => s.reps))} à ${name(kg)}.`, fit < kg ? 'Charge estimée pour ce nouveau format. Ajuste-la si le RIR ne correspond pas. Ce n’est pas une régression.' : 'Ta réserve doit suffire pour ce nouveau format.'], fit < kg ? [keep('range', `Garder ${name(kg)}`)] : []);
+    return out('range', fit, all(lo), `Nouveau terrain, ${lo}-${hi} reps : ${name(fit)} · ${goal(all(lo))}.`,
+      [`Ta dernière séance visait ${goal(last.range)} reps : ${goal(last.sets.map(s => s.reps))} à ${name(kg)}.`, fit < kg ? 'La charge est estimée pour ce nouveau format : ce n’est pas un recul. Ajuste-la si le RIR ne correspond pas.' : 'Même charge, plus de reps : ta réserve doit suffire. À toi de le montrer.'], fit < kg ? [keep('range', `Garder ${name(kg)}`)] : []);
   }
   const stay = same(last) && sameRange(last.range, [lo, hi]) ? last.sets.map(s => s.reps) : null;
   const pause = away && gap >= MOVE_LIM.pause;
-  const held = () => out('pause', kg, stay, `Reprise : même charge (${name(kg)}), ${stay ? 'objectif ' + goal(stay) : 'mêmes reps'}, sans hausse.`, [since, 'Tu refais ta dernière séance avant de reprendre la progression.']);
-  if (!same(last)) return pause ? held() : { code: 'base', why: ['Les séries de la dernière séance ne sont pas toutes comparables. L’objectif précis revient après une séance complète à la même charge.'], options: [] };
+  const held = () => out('pause', kg, stay, `Bon retour : ${name(kg)} · ${stay ? goal(stay) : 'mêmes reps'}, sans hausse.`, [since, 'Ta mission : refaire ta dernière séance. La progression reprend juste après.']);
+  if (!same(last)) return pause ? held() : { code: 'base', why: ['Ta dernière séance mélangeait plusieurs charges ou nombres de séries.', 'Ton défi : une séance complète à la même charge, et je te redonne un objectif précis.'], options: [] };
 
   // Palier en cours : séances d'affilée à la même charge et dans la même fourchette. before : la séance juste avant
   let from = rows.length - 1;
@@ -1815,14 +1824,14 @@ function moveOf(rows, { range: [lo, hi], n, inc, rise, choice, today, seen = [],
   const risen = before && kg > top(before), old = risen && name(top(before));
   const back = () => {
     const [a, b] = before.range, r = sameRange(before.range, [lo, hi]) ? before.sets.map(s => Math.min(hi, Math.max(lo, s.reps))) : all(top(before) && low(before) >= b ? hi : lo);
-    return out('back', top(before), r, `Retour à ${old} : objectif ${goal(r)}.`, [`${plural(seg.length, 'séance')} sous l’objectif à ${name(kg)}.`, `Tu consolides à ${old} avant de réessayer.`], [keep('back', `Réessayer ${name(kg)}`)]);
+    return out('back', top(before), r, `On consolide : ${old} · ${goal(r)}.`, [`${plural(seg.length, 'séance')} sous l’objectif à ${name(kg)} : un pas en arrière pour mieux repartir.`, `Montre que tu maîtrises ${old}, puis on retente ${name(kg)}.`], [keep('back', `Réessayer ${name(kg)}`)]);
   };
   const failed = risen && seg.every(t => missed(t, before));
   if (failed) {
     if (choice?.a === 'back' || (seg.length >= MOVE_LIM.back && !refused('back'))) return back();
     if (pause) return held();
     const r = all(landing(before, kg, lo));
-    return out('retry', kg, r, `Même charge (${name(kg)}), objectif ${goal(r)}.`, [seg.length < MOVE_LIM.back ? `Première séance à ${name(kg)}, sous l’objectif. Une seule séance ne suffit pas pour juger.` : `Tu as choisi de réessayer ${name(kg)}.`], [{ a: 'back', code: 'retry', label: `Revenir à ${old}` }]);
+    return out('retry', kg, r, `Deuxième manche : ${name(kg)} · ${goal(r)}.`, [seg.length < MOVE_LIM.back ? `Première séance à ${name(kg)}, sous l’objectif. C’est courant après une hausse, et une seule séance ne suffit pas pour juger.` : `Tu as choisi de réessayer ${name(kg)} : montre ce que tu vaux à cette charge.`], [{ a: 'back', code: 'retry', label: `Revenir à ${old}` }]);
   }
   // Recul : deux baisses de suite, ou baisse durable, à charge égale. Une série gardée loin de l'échec n'est pas un recul
   const best = seg.reduce((m, t, i) => (tot(t) > tot(seg[m]) ? i : m), 0), a = seg.at(-2), b = seg.at(-3), loss = +(1 - tot(last) / tot(seg[best])).toFixed(6);
@@ -1830,55 +1839,55 @@ function moveOf(rows, { range: [lo, hi], n, inc, rise, choice, today, seen = [],
   const lasting = seg.length - best > 2 && dayCount(seg[best + 1].date, last.date) >= MOVE_LIM.late && loss >= MOVE_LIM.slow;
   if (kg > 0 && !easy && !fresh && ((twice && loss >= MOVE_LIM.drop) || lasting) && !refused('ease')) {
     const to = down(Math.round(+(kg * (loss >= MOVE_LIM.drop ? 0.9 : 0.95) / inc).toFixed(6)) * inc, kg);
-    if (to < kg) return out('ease', to, all(lo), `Allège et repars : ${name(to)}, objectif ${goal(all(lo))}.`, [`${tot(seg[best])} puis ${tot(last)} reps au total à ${name(kg)} : ${Math.round(loss * 100)} % de moins.`, 'Vérifie aussi ton sommeil et ton bilan de fatigue.'], [keep('ease', `Garder ${name(kg)}`)]);
+    if (to < kg) return out('ease', to, all(lo), `On allège pour rebondir : ${name(to)} · ${goal(all(lo))}.`, [`${tot(seg[best])} puis ${tot(last)} reps au total à ${name(kg)}, soit ${Math.round(loss * 100)} % de moins : on reprend de l’élan.`, 'Soigne ton sommeil et jette un œil à ton bilan de fatigue : la progression se joue aussi là.'], [keep('ease', `Garder ${name(kg)}`)]);
   }
   if (pause) return held();
-  if (twice && !easy && !rise && !fresh) return out('steady', kg, stay, `Même charge (${name(kg)}), objectif ${goal(stay)}.`, ['Deux baisses de suite. Refais ta dernière séance avant de viser plus.']);
+  if (twice && !easy && !rise && !fresh) return out('steady', kg, stay, `On stabilise : ${name(kg)} · ${goal(stay)}.`, ['Deux baisses de suite : pas de panique, on pose les bases.', 'Ton défi : égaler ta dernière séance avant de viser plus.']);
   // Technique dégradée à la dernière série : on refait la même chose, proprement
   if (last.sets.at(-1).tech === false) {
     const t = last.sets.map(s => Math.min(hi, s.reps));
-    return out('tech', kg, t, `Même charge (${name(kg)}), objectif ${goal(t)}, exécution propre.`, ['Technique dégradée à la dernière série de ta dernière séance. La progression attend une séance propre.']);
+    return out('tech', kg, t, `Objectif technique : ${name(kg)} · ${goal(t)}.`, ['La technique s’est dégradée à la dernière série la fois d’avant.', 'Ton défi : des reps propres du début à la fin. C’est ce qui débloque la suite.']);
   }
   if (rise) {
     const up = +(kg + inc).toFixed(2), r = landing(last, up, lo), label = `${name(up)}${kg ? '' : ' de lest'}`, dropped = before && top(before) > kg && top(before) <= up && rows.length > 1 && failedAt(rows, from, missed, same, top);
     const over = hi + MOVE_LIM.over, big = r < lo, done = goal(last.sets.map(s => s.reps));
-    if (choice?.a === 'keep' && choice.code === 'load') return out('load', kg, all(hi), `Même charge (${name(kg)}), objectif ${goal(all(hi))}.`, ['Tu as choisi d’attendre avant de monter.']);
-    if (fatigue === 2 && choice?.a !== 'up') return out('tired', kg, all(hi), `Hausse reportée : même charge (${name(kg)}), objectif ${goal(all(hi))}.`, ['Tu es prêt à monter, mais ton bilan montre 2 signaux de fatigue. La hausse attend le prochain bilan.'], [{ a: 'up', code: 'tired', label: `Monter à ${label}` }]);
+    if (choice?.a === 'keep' && choice.code === 'load') return out('load', kg, all(hi), `On confirme : ${name(kg)} · ${goal(all(hi))}.`, ['Tu as choisi d’attendre avant de monter : valide encore ce palier, la hausse reste à portée.']);
     if (choice?.a !== 'up' && (big || dropped) && low(last) < over) {
       const target = repTarget(seg.map(t => t.sets), over, seg.map(t => t.effort));
-      return out('jump', kg, target, `Encore quelques reps : ${goal(target)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [dropped ? `La hausse à ${label} n’est pas passée la dernière fois.` : `Passer de ${name(kg)} à ${name(up)} fait +${Math.round(100 * inc / kg)} % d’un coup.`, `Monte jusqu’à ${goal(all(over))} avant ${dropped ? 'de réessayer' : 'la hausse'}.`, ...(big ? ['Si ta salle a des crans plus fins, règle la hausse de charge dans « Modifier le programme ».'] : [])], [{ a: 'up', code: 'jump', label: `Monter à ${label}` }]);
+      return out('jump', kg, target, `Encore quelques reps : ${goal(target)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [dropped ? `${label} n’est pas passé la dernière fois : on prend de l’élan.` : `Passer de ${name(kg)} à ${name(up)}, c’est +${Math.round(100 * inc / kg)} % d’un coup : une marche haute, ça se prépare.`, `Ton défi : atteindre ${goal(all(over))} avant ${dropped ? 'de réessayer' : 'la hausse'}.`, ...(big ? ['Si ta salle a des crans plus fins, règle la hausse de charge dans « Modifier le programme ».'] : [])], [{ a: 'up', code: 'jump', label: `Monter à ${label}` }]);
     }
-    return out('load', up, all(r), `Haut de fourchette atteint : ${label} (ou le cran suivant), objectif ${goal(all(r))}.`, [`${done} ${kg ? 'à ' + name(kg) : 'au poids du corps'}, effort dans la cible.`, `Arrête-toi à ${r}, même si tu peux en faire plus : tu gardes la même charge sur toutes les séries.`], [keep('load', kg ? `Rester à ${name(kg)}` : 'Rester au poids du corps')]);
+    return out('load', up, all(r), `Palier validé ! Place à ${label} · ${goal(all(r))}.`, [`${done} ${kg ? 'à ' + name(kg) : 'au poids du corps'} avec un effort maîtrisé : cette hausse, tu l’as méritée.`, `Ton défi du jour : ${plural(r, 'rep')} ${r > 1 ? 'propres' : 'propre'} à chaque série. Arrête-toi à ${r}, même si tu en as encore en réserve, pour garder la même charge partout.`, `Pas de ${label} dans ta salle ? Prends le cran suivant.`], [keep('load', kg ? `Rester à ${name(kg)}` : 'Rester au poids du corps')]);
   }
   // Plateau : aucun meilleur total depuis 21 jours et 3 essais, sans réserve gagnée. Un seul changement à la fois, le moins coûteux d'abord
   const ref = seg.reduce((m, t, i) => ((t.move?.a === 'follow' && t.move.code === 'rest') || t.moved ? Math.max(m, i) : m), best), stuck = dayCount(seg[best].date, last.date);
   const eased = rir(last) !== undefined && rir(seg[best]) !== undefined && rir(last) - rir(seg[best]) >= 1;
   if (!eased && !fresh && seg.length - 1 - ref >= MOVE_LIM.tries && dayCount(seg[ref].date, last.date) >= MOVE_LIM.stall) {
-    const said = `Aucun gain depuis ${stuck} jours à ${name(kg)}.`, near = tot(last) >= n * (hi - 1), stayOn = code => [keep(code, 'Garder mon objectif')];
+    const said = `Tes reps n’ont pas bougé depuis ${stuck} jours ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, near = tot(last) >= n * (hi - 1), stayOn = code => [keep(code, 'Garder mon objectif')];
     const cutTo = p => (kg ? down(Math.round(+(kg * p / inc).toFixed(6)) * inc, kg) : 0), lighter = cutTo(0.95), again = lowered(seg[0]);
     if ((stuck >= MOVE_LIM.block || again) && !refused('review')) {
       const to = cutTo(0.9);
-      if (choice?.a === 'ease') return out('review', to, all(lo), `Nouveau départ : ${name(to)}, objectif ${goal(all(lo))}.`, [said, 'Tu as choisi de repartir plus léger.']);
-      return out('review', kg, last.sets.map(s => s.reps), `Exercice à revoir : même charge (${name(kg)}) en attendant.`, [said, 'Les réglages simples n’ont pas suffi. Tu peux changer de variante ou repartir plus léger.'], [...(to < kg ? [{ a: 'ease', code: 'review', label: `Repartir à ${name(to)}` }] : []), ...stayOn('review')]);
+      if (choice?.a === 'ease') return out('review', to, all(lo), `Nouveau départ : ${name(to)} · ${goal(all(lo))}.`, [said, 'Tu as choisi de repartir plus léger : soigne chaque rep et reprends de l’élan.']);
+      return out('review', kg, last.sets.map(s => s.reps), `Il est temps de varier : ${name(kg)} en attendant.`, [said, 'Les petits réglages n’ont pas suffi, on change de stratégie : nouvelle variante ou nouveau départ plus léger, à toi de choisir.'], [...(to < kg ? [{ a: 'ease', code: 'review', label: `Repartir à ${name(to)}` }] : []), ...stayOn('review')]);
     }
     const added = rows.reduce((x, t) => (t.move?.code !== 'rest' ? x : t.move.a === 'follow' ? x + MOVE_LIM.rest : t.move.a === 'reset' ? 0 : x), 0), t = repTarget(seg.map(x => x.sets), hi, seg.map(x => x.effort));
     if (near && phase !== 'debutant' && planned && added < MOVE_LIM.restMax) {
-      if (!refused('rest')) return out('rest', kg, t, `Ajoute ${MOVE_LIM.rest} s de repos : objectif ${goal(t)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [said, 'Tu es tout près du haut de fourchette. Un seul changement à la fois, le repos d’abord. Le chrono en tient compte.'], [keep('rest', 'Garder mon repos')]);
+      if (!refused('rest')) return out('rest', kg, t, `Nouveau réglage : +${MOVE_LIM.rest} s de repos · ${goal(t)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [said, 'Tu es tout près du haut de la fourchette : récupère un peu plus et va chercher les reps qui manquent. Le chrono est déjà réglé.'], [keep('rest', 'Garder mon repos')]);
     } else if (hi > lo && (near || lighter >= kg)) {
-      if (!refused('low')) return out('low', kg, all(lo), `Repars en bas de fourchette : ${goal(all(lo))} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [said, 'Même charge, moins de répétitions, puis tu remontes.'], stayOn('low'));
+      if (!refused('low')) return out('low', kg, all(lo), `On reprend de l’élan : ${goal(all(lo))} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [said, 'Même charge, moins de reps, puis tu remontes marche par marche.'], stayOn('low'));
     } else if (lighter < kg && !refused('light')) {
-      return out('light', lighter, all(lo), `Allège un peu et repars : ${name(lighter)}, objectif ${goal(all(lo))}.`, [said, 'Tu plafonnes loin du haut de fourchette : la charge est sans doute un peu lourde.'], stayOn('light'));
+      return out('light', lighter, all(lo), `On allège pour repartir : ${name(lighter)} · ${goal(all(lo))}.`, [said, 'La charge est sans doute un peu lourde pour l’instant. Un petit pas en arrière, et tu reprends ta montée.'], stayOn('light'));
     }
   }
   // Grande réserve à la dernière série : +2 reps au total, jamais plus d'une par série, jamais juste après une hausse
   const want = tot(last) + 2, two = Array.from({ length: n }, (_, i) => Math.floor(want / n) + (i >= n - want % n ? 1 : 0)), plus = repTarget(seg.map(t => t.sets), hi, seg.map(t => t.effort));
   if (n > 1 && last.effort === 'up' && rir(last) >= rirs(last)[1] + MOVE_LIM.spare && !(risen && seg.length === 1) && want <= n * hi && plus.reduce((x, v) => x + v, 0) === want - 1 && two.every((v, i) => v <= last.sets[i].reps + 1)) {
-    const wide = `${goal(last.sets.map(s => s.reps))} la dernière fois, RIR ${rir(last)} pour une cible de ${last.target}.`;
-    if (choice?.code === 'wide') return out('wide', kg, plus, `Objectif ${goal(plus)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [wide, 'Tu as choisi une seule répétition de plus.']);
-    return out('wide', kg, two, `Bonne réserve : objectif ${goal(two)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}, soit +2 reps au total.`, [wide, 'Une répétition de plus par série au maximum.'], [keep('wide', '+1 rep seulement')]);
+    const wide = `${goal(last.sets.map(s => s.reps))} la dernière fois, RIR ${rir(last)} pour une cible de ${last.target} : tu en as sous le pied.`;
+    if (choice?.code === 'wide') return out('wide', kg, plus, `Une rep de plus : ${goal(plus)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [wide, 'Tu as choisi une seule rep de plus : va la chercher proprement.']);
+    return out('wide', kg, two, `Deux reps de plus : ${goal(two)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [wide, 'Le défi : deux reps de plus au total, une par série au maximum.'], [keep('wide', '+1 rep seulement')]);
   }
-  return { code: 'base', why: [`${goal(last.sets.map(s => s.reps))} ${kg ? 'à ' + name(kg) : 'au poids du corps'} la dernière fois, RIR ${rir(last) ?? 'non noté'} pour une cible de ${last.target}.`,
-    last.effort === 'hold' ? 'Effort au-dessus de la cible : tu consolides avant d’ajouter une répétition.' : a && tot(last) < tot(a) ? 'Une baisse isolée ne change pas l’objectif.' : last.sets.every(s => s.reps >= hi) ? 'La hausse attend un RIR noté et dans la cible à la dernière série.' : 'L’objectif monte d’une répétition au total, sur la fin de l’exercice.'], options: [] };
+  const [r0, r1] = rirs(last), onTarget = rir(last) >= r0 && rir(last) <= r1, done = `${goal(last.sets.map(s => s.reps))} ${kg ? 'à ' + name(kg) : 'au poids du corps'} la dernière fois`;
+  return { code: 'base', why: [rir(last) === undefined ? `${done}, RIR non noté pour une cible de ${last.target}.` : `${done}, RIR ${rir(last)} : ${onTarget ? 'tu es pile dans la cible.' : `la cible était de ${last.target}.`}`,
+    last.effort === 'hold' ? 'L’effort a dépassé la cible : maîtrise d’abord cet objectif, la rep de plus viendra ensuite.' : a && tot(last) < tot(a) ? 'Une baisse isolée ne change pas le cap : à toi de reprendre la main.' : last.sets.every(s => s.reps >= hi) ? 'La hausse est à ta portée : il manque un RIR noté et dans la cible à la dernière série.' : 'Ton défi : aller chercher une rep de plus au total, sur la fin de l’exercice.'], options: [] };
 }
 // Le palier plus lourd juste avant rows[from] avait-il échoué ? (retour après une hausse ratée)
 function failedAt(rows, from, missed, same, top) {
@@ -1894,47 +1903,46 @@ const aidName = v => (v ? `${String(Math.round(v * 100) / 100).replace('.', ',')
 // up : baisse de l'aide proposée. Protection : un cran d'aide en plus
 function aidHint(sets, { range, need, inc, light, past, n, efforts = [], guard = { state: 'ok' }, stopped }) {
   const done = (sets || []).filter(s => s && s.kg >= 0 && s.reps > 0), out = (kg, target, text, more) => ({ kg, target, text, ...more });
-  if (!done.length) return out(null, null, 'Première fois : bas de fourchette, note les kilos d’aide affichés par la machine.');
+  if (!done.length) return out(null, null, 'Première fois : bas de fourchette, note les kilos d’aide affichés par la machine.', { say: ['On prend tes repères : choisis un réglage que tu maîtrises de la première à la dernière rep.'] });
   const kg = Math.max(...done.map(s => s.kg)), more = guard.state === 'protect' && guard.cut, use = more ? kg + inc : Math.max(kg, stopped ?? 0);
   const verb = more ? `Un cran d’aide en plus (${aidName(use)})` : `Même réglage (${aidName(use)})`, calm = guard.state === 'ok' && !guard.exit;
-  if (light) return out(use, null, `Semaine allégée · repère ${aidName(use)}. Ajuste l’aide au RIR cible.`);
-  if (done.some(s => s.stop) || stopped !== undefined) return out(use, null, `${verb}, mêmes reps.`);
+  if (light) return out(use, null, `Semaine allégée · repère ${aidName(use)}. Ajuste l’aide au RIR cible.`, { say: ['Récupérer fait partie de l’entraînement : reste facile aujourd’hui, tu repartiras plus fort.'] });
+  if (done.some(s => s.stop) || stopped !== undefined) return out(use, null, `${verb}, mêmes reps.`, { say: ['Avance à ton rythme et reste à l’écoute de tes sensations.'] });
   const effort = efforts.at(-1), same = done.length >= need && done.every(s => s.kg === kg), top = same && done.every(s => s.reps >= range[1]), ok = top && calm && effort !== 'hold' && effort !== 'soft';
   const noRir = ok && effort === 'missing';
-  if (ok && !noRir) return kg ? out(Math.max(0, +(kg - inc).toFixed(2)), Array(n).fill(range[0]), `Haut de fourchette atteint : ${aidName(Math.max(0, +(kg - inc).toFixed(2)))} (ou le cran suivant), repars à ${range[0]} reps.`, { up: true })
-    : out(0, Array(n).fill(range[1]), 'Haut de fourchette sans aide : tu peux passer à l’exercice au poids du corps.');
+  if (ok && !noRir) return kg ? out(Math.max(0, +(kg - inc).toFixed(2)), Array(n).fill(range[0]), `Palier validé ! Place à ${aidName(Math.max(0, +(kg - inc).toFixed(2)))} (ou le cran suivant), repars à ${range[0]} reps.`, { up: true })
+    : out(0, Array(n).fill(range[1]), 'Palier validé sans aide ! Tu peux passer à l’exercice au poids du corps.', { say: ['Tu n’as plus besoin de la machine : belle progression. À toi de jouer au poids du corps.'] });
   if (!past || !same || done.length !== n) return out(use, null, `${verb}, mêmes reps${noRir ? ' : RIR de la dernière série manquant' : ''}.`, { noRir });
   const target = top ? Array(n).fill(range[1]) : repTarget(past.map(p => p.filter(s => s && s.kg >= 0 && s.reps > 0)), range[1], efforts);
-  return out(use, target, `${effort === 'hold' && calm ? 'Consolidation : o' : 'O'}bjectif ${target.join('-')}, ${aidName(use)}${calm ? '' : ', sans baisse de l’aide'}${noRir ? '. RIR de la dernière série manquant' : ''}.`, { noRir });
+  return out(use, target, `${effort === 'hold' && calm ? 'On consolide' : calm ? 'Cap sur' : 'On garde le cap'} : ${target.join('-')}, ${aidName(use)}${calm ? '' : ', sans baisse de l’aide'}${noRir ? '. RIR de la dernière série manquant' : ''}.`, { noRir, ...(!calm && { say: ['Reste à l’écoute de tes sensations.'] }) });
 }
-// Comme nextMove() pour une machine assistée : reprise après un arrêt, baisse d'aide ratée, fatigue. Ni pourcentage ni charge estimée :
+// Comme nextMove() pour une machine assistée : reprise après un arrêt, baisse d'aide ratée. Ni pourcentage ni charge estimée :
 // le poids réellement soulevé n'est pas connu. rows, ctx et réponse : voir nextMove()
-function aidMove(rows, { range: [lo, hi], n, inc, rise, choice, today, seen = [], fatigue = 0 }) {
+function aidMove(rows, { range: [lo, hi], n, inc, rise, choice, today, seen = [] }) {
   const last = rows.at(-1);
   if (!last || !last.sets.length) return null;
   const top = t => Math.max(...t.sets.map(s => s.kg)), same = t => t.sets.length === n && t.sets.every(s => s.kg === t.sets[0].kg), tot = t => t.sets.reduce((x, s) => x + s.reps, 0);
   const kg = top(last), all = v => Array(n).fill(v), picked = choice?.a !== 'follow' && choice, sameRange = last.range[0] === lo && last.range[1] === hi;
   const tier = same(last) && sameRange && { kg, aid: true, reps: tot(last), min: n * lo, max: n * hi };
-  const out = (code, to, target, why, options = []) => ({ code, kg: to, target, why, options, text: `${aidName(to)[0].toUpperCase() + aidName(to).slice(1)} : objectif ${target ? target.join('-') : 'les mêmes reps'}.`, ...(picked && { chosen: true }), ...(tier && { tier }) });
+  const out = (code, to, target, lead, why, options = []) => ({ code, kg: to, target, why, options, text: `${lead} ${aidName(to)} · ${target ? target.join('-') : 'mêmes reps'}.`, ...(picked && { chosen: true }), ...(tier && { tier }) });
   const keep = (code, label) => ({ a: 'keep', code, label }), refused = code => (picked?.a === 'keep' && picked.code === code) || rows.slice(-MOVE_LIM.refused).some(t => t.move?.a === 'keep' && t.move.code === code && top(t) === kg);
-  const { gap, away } = longGap(seen, today), since = `${gap} jours depuis ta dernière séance de cet exercice.`, stay = same(last) && sameRange ? last.sets.map(s => s.reps) : null;
-  if (away && gap >= MOVE_LIM.resume && !refused('resume')) return out('resume', +(kg + inc).toFixed(2), all(lo), [since, 'Un cran d’aide en plus et bas de fourchette pour cette reprise.'], [keep('resume', `Reprendre ${kg ? 'avec ' : ''}${aidName(kg)}`)]);
-  if (away && gap >= MOVE_LIM.pause) return out('pause', kg, stay, [since, 'Tu refais ta dernière séance avant de baisser l’aide.']);
+  const { gap, away } = longGap(seen, today), since = `${gap} jours depuis ta dernière séance de cet exercice : on relance la machine en douceur.`, stay = same(last) && sameRange ? last.sets.map(s => s.reps) : null;
+  if (away && gap >= MOVE_LIM.resume && !refused('resume')) return out('resume', +(kg + inc).toFixed(2), all(lo), 'Bon retour :', [since, 'Un cran d’aide en plus et bas de fourchette : retrouve de bonnes sensations, la progression reprend ensuite.'], [keep('resume', `Reprendre ${kg ? 'avec ' : ''}${aidName(kg)}`)]);
+  if (away && gap >= MOVE_LIM.pause) return out('pause', kg, stay, 'Bon retour :', [since, 'Ta mission : refaire ta dernière séance avant de baisser l’aide.']);
   let from = rows.length - 1;
   while (same(last) && from > 0 && same(rows[from - 1]) && top(rows[from - 1]) === kg) from--;
   const seg = rows.slice(from), before = same(last) && from > 0 && same(rows[from - 1]) ? rows[from - 1] : null;
   if (before && top(before) > kg && seg.every(t => tot(t) < n * t.range[0])) {
     const old = aidName(top(before));
-    if (picked?.a === 'back' || (seg.length >= MOVE_LIM.back && !refused('back'))) return out('back', top(before), before.sets.map(s => Math.min(hi, Math.max(lo, s.reps))), [`${seg.length} séance${seg.length > 1 ? 's' : ''} sous la fourchette, ${aidName(kg)}.`, 'Tu consolides avant de réessayer.'], [keep('back', `Réessayer ${kg ? 'avec ' : ''}${aidName(kg)}`)]);
-    return out('retry', kg, all(lo), ['Objectif pas encore atteint avec ce réglage. Une seule séance ne suffit pas pour juger.'], [{ a: 'back', code: 'retry', label: `Revenir à ${old}` }]);
+    if (picked?.a === 'back' || (seg.length >= MOVE_LIM.back && !refused('back'))) return out('back', top(before), before.sets.map(s => Math.min(hi, Math.max(lo, s.reps))), 'On consolide :', [`${seg.length} séance${seg.length > 1 ? 's' : ''} sous la fourchette, ${aidName(kg)} : un pas en arrière pour mieux repartir.`, 'Montre que tu maîtrises ce réglage, puis on retente.'], [keep('back', `Réessayer ${kg ? 'avec ' : ''}${aidName(kg)}`)]);
+    return out('retry', kg, all(lo), 'Deuxième manche :', ['Objectif pas encore atteint avec ce réglage. C’est courant, et une seule séance ne suffit pas pour juger.'], [{ a: 'back', code: 'retry', label: `Revenir à ${old}` }]);
   }
   if (rise) {
     const to = Math.max(0, +(kg - inc).toFixed(2));
-    if (picked?.a === 'keep' && picked.code === 'load') return out('load', kg, all(hi), ['Tu as choisi d’attendre avant de baisser l’aide.']);
-    if (fatigue === 2 && picked?.a !== 'up') return out('tired', kg, all(hi), ['Tu es prêt à baisser l’aide, mais ton bilan montre 2 signaux de fatigue. La baisse attend le prochain bilan.'], [{ a: 'up', code: 'tired', label: `Passer à ${aidName(to)}` }]);
-    return out('load', to, all(lo), ['Haut de fourchette atteint, effort dans la cible.', 'Sur cette machine, moins de kilos veut dire plus difficile.'], [keep('load', `Rester à ${aidName(kg)}`)]);
+    if (picked?.a === 'keep' && picked.code === 'load') return out('load', kg, all(hi), 'On confirme :', ['Tu as choisi d’attendre avant de baisser l’aide : valide encore ce palier.']);
+    return out('load', to, all(lo), 'Palier validé ! Place à', ['Haut de fourchette atteint avec un effort maîtrisé : tu as mérité de baisser l’aide.', 'Sur cette machine, moins de kilos veut dire plus difficile : vise des reps propres.'], [keep('load', `Rester à ${aidName(kg)}`)]);
   }
-  return { code: 'base', why: ['Sur cette machine, les kilos sont une aide : tu progresses quand ils baissent.'], options: [], ...(tier && { tier }) };
+  return { code: 'base', why: ['Sur cette machine, les kilos sont une aide : ton défi est de les faire baisser, rep après rep.'], options: [], ...(tier && { tier }) };
 }
 
 // Charge de départ estimée à partir d'une série déjà connue { kg, reps, rir } : lo reps avec START_LIM.spare en réserve, arrondi en dessous.
@@ -1957,16 +1965,16 @@ function failShare(logs, key, skip = () => false) {
 
 // Objectif d'un exercice en durée : règle des reps appliquée aux secondes, jamais de charge ni de hausse de charge
 function timeHint(done, { range, need, light, past, n, efforts, guard }) {
-  if (!done.length) return { kg: 0, target: null, text: `Première fois : bas de fourchette (${range[0]} s), note ta durée.` };
-  if (light) return { kg: 0, target: null, text: 'Semaine allégée : moins de séries, sans forcer.' };
-  if (done.some(s => s.stop)) return { kg: 0, target: null, text: 'Mêmes durées que la dernière fois.' };
+  if (!done.length) return { kg: 0, target: null, text: `Première fois : bas de fourchette (${range[0]} s), note ta durée.`, say: ['On prend tes repères : tiens une position propre, ce temps sera ta ligne de départ.'] };
+  if (light) return { kg: 0, target: null, text: 'Semaine allégée : moins de séries, sans forcer.', say: ['Récupérer fait partie de l’entraînement : tu repartiras plus fort.'] };
+  if (done.some(s => s.stop)) return { kg: 0, target: null, text: 'Mêmes durées que la dernière fois.', say: ['Avance à ton rythme et reste à l’écoute de tes sensations.'] };
   const effort = efforts[efforts.length - 1], top = done.length >= need && done.every(s => s.reps >= range[1]);
   if (past && done.length >= need && done.length === n) {
     const target = top ? Array(n).fill(range[1]) : repTarget(past.map(p => p.filter(s => s && s.kg >= 0 && s.reps > 0)), range[1], efforts);
-    const goal = `Objectif ${target.join('-')} s`;
-    if (guard.state !== 'ok' || guard.exit) return { kg: 0, target, text: `${guard.exit && guard.state === 'ok' ? 'Sortie de protection : ' : ''}${goal}, sans hausse.` };
-    if (top) return { kg: 0, target, text: `Haut de fourchette atteint : ${goal.toLowerCase()}.` };
-    return { kg: 0, target, text: effort === 'hold' ? `Consolidation : ${goal.toLowerCase()}.` : `${goal}.` };
+    const goal = `${target.join('-')} s`, more = target.reduce((x, v) => x + v, 0) - done.reduce((x, v) => x + v.reps, 0);
+    if (guard.state !== 'ok' || guard.exit) return { kg: 0, target, text: `${guard.exit && guard.state === 'ok' ? 'Sortie de protection' : 'On garde le cap'} : ${goal}, sans hausse.`, say: ['Pas de hausse aujourd’hui : reste à l’écoute de tes sensations.'] };
+    if (top) return { kg: 0, target, text: `Palier tenu ! On confirme : ${goal}.`, say: ['Tu es en haut de la fourchette : belle maîtrise. Ton défi : garder une position impeccable jusqu’au bout.'] };
+    return { kg: 0, target, text: `${effort === 'hold' ? 'On consolide' : more === 1 ? 'Une seconde de plus' : 'Cap sur'} : ${goal}.`, say: [effort === 'hold' ? 'L’effort a dépassé la cible : maîtrise d’abord ces durées.' : 'Ton défi : tenir la position propre jusqu’à la dernière seconde.'] };
   }
   if (guard.state !== 'ok' || guard.exit || top || effort === 'hold') return { kg: 0, target: null, text: 'Mêmes durées que la dernière fois.' };
   return { kg: 0, target: null, text: 'Mêmes durées, +1 s sur une série.' };
@@ -2219,11 +2227,11 @@ function lateSets(rows, noLoad, timed) {
   }
   return { sets };
 }
-// Séances prévues la semaine key et jamais commencées : on peut encore les noter au jour day. Genou facultatif exclu (notes de douleur manquantes)
+// Séances prévues la semaine key, jamais commencées ou terminées sans aucune série : on peut encore les noter au jour day. Genou facultatif exclu (notes de douleur manquantes)
 function lateSessions(db, day, today) {
   const key = trainingMonday(db, day);
   if (day > today || day < P.start || !programCalendar(db.shifts).some(w => w.m && w.end === addDays(key, 6))) return [];
-  return P.sessions.filter(s => s.id !== KNEE_SID && !sessionStarted(db.logs[key + '|' + s.id] || { ex: {} }));
+  return P.sessions.filter(s => { const l = db.logs[key + '|' + s.id] || { ex: {} }; return s.id !== KNEE_SID && (!sessionStarted(l) || (l.done && !hasSets(l))); });
 }
 
 // Suite annoncée pendant le repos (choix de l'utilisateur, 30/12/2026). pages : pagesOf ; n(e) : séries prévues ; warm(e) : ses séries W ; open : exercice ouvert
@@ -3169,4 +3177,4 @@ function migrate(d, defaultProgram, today, lib) {
   return { v: 2, ...(isDate(d.saved) && d.saved <= today && { saved: d.saved }), ...(rehab && { rehab }), ...(earlyEdit && {earlyEdit}), ...(isDate(d.earlyStart) && d.earlyStart<=today && {earlyStart:d.earlyStart}), logs, daily, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), ...(cleanBodyGoal(d.bodyGoal) && { bodyGoal: cleanBodyGoal(d.bodyGoal) }), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { aidHint, aidMove, isAid, orderStep, movedIn, startLoad, failShare, nextMove, cleanMove, MOVE_LIM, shiftRest, cleanBodyGoal, goalAt, goalGap, weekNutrition, exRecords, lateSets, lateSessions, nextUp, autoSignals, weekChange, nextSession, bodyRows, weekMeans, bodyWeight, putMeasure, checkMeasure, scaleFrame, backupDue, KNEE_SID, cleanPlan, cleanRehab, cleanKnees, cleanIso, isoPending, isoState, adjFor, kneeSids, withKneeSession, dayGaps, bestDow, kneeSoon, planVolume, quadsDone, kneeSeen, kneeRole, kneeDay, kneeStart, kneeExs, planHint, planState, levelCheck, planRises, planMove, planResume, kneeBreak, jumpBreak, rehabFor, quadsOf, quadParts, strictest, kneePending, kneeZones, kneeVerdict, capHint, rehabEx, isHold, hasAdj, kneePast, adjOk, kneeSwap, kneeRows, kneeGap, cutOffer, volumeOffer, addedSetTarget, cleanVolume, practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, pendingBlock, topSet, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, calendarInitials, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, planEx, planChoices, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, tempoSteps, guideAt, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { isSkipped, hasSets, aidHint, aidMove, isAid, orderStep, movedIn, startLoad, failShare, nextMove, cleanMove, MOVE_LIM, shiftRest, cleanBodyGoal, goalAt, goalGap, weekNutrition, exRecords, lateSets, lateSessions, nextUp, autoSignals, weekChange, nextSession, bodyRows, weekMeans, bodyWeight, putMeasure, checkMeasure, scaleFrame, backupDue, KNEE_SID, cleanPlan, cleanRehab, cleanKnees, cleanIso, isoPending, isoState, adjFor, kneeSids, withKneeSession, dayGaps, bestDow, kneeSoon, planVolume, quadsDone, kneeSeen, kneeRole, kneeDay, kneeStart, kneeExs, planHint, planState, levelCheck, planRises, planMove, planResume, kneeBreak, jumpBreak, rehabFor, quadsOf, quadParts, strictest, kneePending, kneeZones, kneeVerdict, capHint, rehabEx, isHold, hasAdj, kneePast, adjOk, kneeSwap, kneeRows, kneeGap, cutOffer, volumeOffer, addedSetTarget, cleanVolume, practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, pendingBlock, topSet, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, calendarInitials, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, planEx, planChoices, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, tempoSteps, guideAt, isRir, navyBodyFat, getProgram: () => P };

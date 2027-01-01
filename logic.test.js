@@ -209,7 +209,7 @@ const clone = o => JSON.parse(JSON.stringify(o));
 }
 {
   const k='2026-03-02|test', start=new Date('2026-03-02T18:00:00').getTime();
-  const logs={[k]:{done:true,start,date:'2026-03-07',ex:{}},'2026-03-02|copy':{start,ex:{}},'2026-03-02|empty':{ex:{}}};
+  const logs={[k]:{done:true,start,date:'2026-03-07',ex:{x:[{kg:10,reps:10,done:true}]}},'2026-03-02|sautee':{done:true,date:'2026-03-04',ex:{}},'2026-03-02|copy':{start,ex:{}},'2026-03-02|empty':{ex:{}}};
   const days=L.calendarDays(logs,'2026-03','2026-03-07');
   assert.strictEqual(days['2026-03-07'][0].warning,true);
   assert.strictEqual(days['2026-03-02'][0].done,false);
@@ -472,6 +472,19 @@ const clone = o => JSON.parse(JSON.stringify(o));
     for (const [state,name] of Object.entries(TREND_NAMES)) assert(TREND_SIGNS[state] && trendBadge({state}).endsWith('</i>'+name+'</span>'));
     captureTrendMeta(sessionState());
     assert.equal(sessionState().log.trendMeta[e.id].n,plannedSets(wk(),e));
+    // Séance terminée sans aucune série : ignorée, l'historique continue. Exercice seul non fait : nouvelle référence, comme avant (01/01/2027)
+    {
+      const kept = recent.ex, avant = JSON.stringify(trendFor(e,sid)), k = addDays(wk(),-7)+'|'+sid;
+      recent.ex = {}; const vide = JSON.stringify(trendFor(e,sid));
+      delete db.logs[k]; assert.equal(vide,JSON.stringify(trendFor(e,sid)));
+      assert(trendFor(e,sid).rows.length>1);
+      db.logs[k] = recent; recent.ex = {[s.ex.find(x=>x.id!==e.id).id]:[{kg:10,reps:10,done:true}]};
+      assert.equal(trendFor(e,sid).reason,'Nouvelle référence nécessaire.');
+      recent.ex = kept; assert.equal(JSON.stringify(trendFor(e,sid)),avant);
+      // Exercice adapté pour les genoux : ce n'est pas un manque d'historique
+      const adapte = trendFor({...e,rehab:{s:2}},sid);
+      assert.equal(adapte.state,'pause'); assert(trendBadge(adapte).includes('Comparaison en pause'));
+    }
     middle.light = true;
     assert.equal(trendFor(e,sid).count,2);
     middle.light = false; middle.done = false;
@@ -697,8 +710,8 @@ assert.strictEqual(T([R(60, 8, 8)]), null);
 assert.strictEqual(T([S([60, 8], [55, 8], [55, 8])]), null);
 assert.strictEqual(T([R(60, 8, 8, 8)], { n: 2 }), null, 'nombre de séries différent ce jour');
 assert.strictEqual(T([R(60, 8, 8, 8)], { light: true }), null);
-assert.strictEqual(H(R(0, 8, 8, 8), { past: [R(0, 8, 8, 8)], n: 3 }).text, 'Objectif 8-8-9 au poids du corps.');
-assert.strictEqual(H(R(62.5, 8, 8, 8), { past: [R(62.5, 8, 8, 8)], n: 3 }).text, 'Objectif 8-8-9 à 62,5 kg.');
+assert.strictEqual(H(R(0, 8, 8, 8), { past: [R(0, 8, 8, 8)], n: 3 }).text, 'Une rep de plus : 8-8-9 au poids du corps.');
+assert.strictEqual(H(R(62.5, 8, 8, 8), { past: [R(62.5, 8, 8, 8)], n: 3 }).text, 'Une rep de plus : 8-8-9 à 62,5 kg.');
 assert.deepStrictEqual(T([R(40, 18, 18)], { range: [20, 30], need: 2 }), [18, 19], 'fourchette relevée');
 assert.strictEqual(H([], { past: [], n: 3 }).target, null);
 
@@ -765,7 +778,7 @@ assert.deepStrictEqual(X([R(60, 8, 8, 8), R(60, 8, 8, 8)], ['hold', 'hold']).tar
 assert.deepStrictEqual(X([R(60, 8, 8, 8), R(60, 8, 8, 7)], ['hold', 'up']).target, [8, 8, 8], 'objectif maintenu puis raté : inchangé');
 assert.deepStrictEqual(X([R(60, 8, 8, 8), R(60, 8, 8, 8)], ['hold', 'up']).target, [8, 8, 9], 'objectif maintenu puis atteint');
 assert.deepStrictEqual(X([R(60, 8, 8, 8), R(62.5, 8, 8, 8)], ['up', 'hold']).target, [8, 8, 8], 'nouvelle charge : le calcul repart');
-assert.ok(X([R(60, 8, 8, 8)], ['hold']).text.startsWith('Consolidation'));
+assert.ok(X([R(60, 8, 8, 8)], ['hold']).text.startsWith('On consolide'));
 assert.strictEqual(H(R(60, 8, 8), { past: [R(60, 8, 8)], efforts: ['hold'], n: 3 }).text, 'Même charge (60 kg), mêmes reps : effort au-dessus de la cible.');
 assert.strictEqual(X([R(60, 8, 8, 8)], ['hold'], { light: true }).target, null);
 // Série arrêtée : la séance ne compte pas ; seule au dossier, elle ne donne ni hausse ni objectif
@@ -975,20 +988,20 @@ const advise = (list, o) => {
   return [h.kg, h.target && h.target.join('-'), h.text];
 };
 const c = [[0, { sets: R(62.5, 8, 8, 8) }], [1, { sets: R(62.5, 8, 8, 9) }]];
-assert.deepStrictEqual(advise(c), [62.5, '8-8-9', 'Objectif 8-8-9 à 62,5 kg, charge maintenue.']);
+assert.deepStrictEqual(advise(c), [62.5, '8-8-9', 'On garde la charge : 8-8-9 à 62,5 kg, sans hausse.']);
 c.push([1, { sets: R(62.5, 8, 8, 9) }]);
-assert.deepStrictEqual(advise(c), [57.5, '8-8-9', 'Objectif 8-8-9 à 57,5 kg, sans hausse.']);
+assert.deepStrictEqual(advise(c), [57.5, '8-8-9', 'On allège : 8-8-9 à 57,5 kg, sans hausse.']);
 assert.deepStrictEqual(advise(c, { light: true }), [57.5, null, 'Semaine allégée · repère 57,5 kg. Ajuste la charge au RIR cible.']);
 c.push([N, { sets: R(57.5, 8, 8, 9) }]);
 assert.strictEqual(advise(c)[0], 57.5, 'une seule baisse, sur la charge d\'avant');
 c.push([0, { sets: R(57.5, 12, 12, 12) }]);
-assert.deepStrictEqual(advise(c), [62.5, '8-8-9', 'Sortie de protection : objectif 8-8-9 à 62,5 kg, sans hausse.']);
+assert.deepStrictEqual(advise(c), [62.5, '8-8-9', 'Sortie de protection : 8-8-9 à 62,5 kg, sans hausse.']);
 c.push([0, { sets: R(62.5, 8, 8, 9) }]);
-assert.deepStrictEqual(advise(c), [62.5, '8-9-9', 'Objectif 8-9-9 à 62,5 kg.'], 'moteur normal');
+assert.deepStrictEqual(advise(c), [62.5, '8-9-9', 'Une rep de plus : 8-9-9 à 62,5 kg.'], 'moteur normal');
 // Haut de fourchette : aucune hausse sous alerte
 for (const a of [1, 2]) assert.strictEqual(advise([[a, { sets: R(60, 12, 12, 12) }]])[1], '12-12-12');
 assert.strictEqual(advise([[2, { sets: R(60, 12, 12, 12) }]])[0], 55, '60 kg : 54, palier 2,5');
-assert.deepStrictEqual(advise([[2, { sets: R(0, 8, 8, 8) }]]), [0, '8-8-8', 'Objectif 8-8-8 au poids du corps, sans hausse.']);
+assert.deepStrictEqual(advise([[2, { sets: R(0, 8, 8, 8) }]]), [0, '8-8-8', 'On garde la charge : 8-8-8 au poids du corps, sans hausse.']);
 assert.deepStrictEqual(advise([[2, { sets: R(60, 8, 8) }]]), [55, null, 'Charge réduite (55 kg), mêmes reps.']);
 // Exercice fait pour la première fois sous protection : pas de charge d'avant, donc pas de baisse
 assert.strictEqual(advise([[2, off], [N, { sets: R(60, 8, 8, 8) }]])[0], 60);
@@ -1894,9 +1907,9 @@ assert.strictEqual(L.guard(swLogs, zones, eX, 'a', wkKey(2), 999, need, swOf).st
   assert.deepStrictEqual(L.pastTimes(tl, g, 'lundi', '2026-11-30', 0).map(t => t.sets.map(x => x.reps)), [[30, 30, 31]]);
   assert.strictEqual(L.progressionHint(null, opt).text, 'Première fois : bas de fourchette (30 s), note ta durée.');
   const h1 = L.progressionHint(S(30, 30, 31), { ...opt, past: [S(30, 30, 31)] });
-  assert.deepStrictEqual([h1.target, h1.text, h1.kg], [[30, 31, 31], 'Objectif 30-31-31 s.', 0], 'total +1 s, sans charge');
+  assert.deepStrictEqual([h1.target, h1.text, h1.kg], [[30, 31, 31], 'Une seconde de plus : 30-31-31 s.', 0], 'total +1 s, sans charge');
   const top = L.progressionHint(S(45, 45, 45), { ...opt, past: [S(45, 45, 45)] });
-  assert.deepStrictEqual([top.target, top.text], [[45, 45, 45], 'Haut de fourchette atteint : objectif 45-45-45 s.'], 'au haut : même haut, aucune hausse de charge');
+  assert.deepStrictEqual([top.target, top.text], [[45, 45, 45], 'Palier tenu ! On confirme : 45-45-45 s.'], 'au haut : même haut, aucune hausse de charge');
   assert.ok(!/kg|charge|lest/.test(top.text));
   assert.strictEqual(L.progressionHint(S(40, 40, 40), { ...opt, past: [S(40, 40, 40)], light: true }).text, 'Semaine allégée : moins de séries, sans forcer.', 'allégée : ni RIR ni charge');
   const stop = L.progressionHint([...S(40, 40), { kg: 0, reps: 20, done: true, stop: true }], { ...opt, past: [S(40, 40, 20)] });
@@ -2343,7 +2356,7 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     for (const id of ['gobletsquat', 'legext']) {
       ui.open = id; const html = viewFocus(), e = get(id);
       assert.doesNotMatch(html, /Remplacer l'exercice|undefined/); assert.strictEqual(viewSwap(e, ses, logFor(wk(), sid), week()), '');
-      same([volumeFor(e, ses, { ex: {} }), cutFor(e, ses, { ex: {} }), volumeActions(e, ses, { ex: {} }), plateauActions(e, ses, { ex: {} }, week(), trendFor(e, sid)), trendFor(e, sid).state], [null, null, '', '', 'none']);
+      same([volumeFor(e, ses, { ex: {} }), cutFor(e, ses, { ex: {} }), volumeActions(e, ses, { ex: {} }), plateauActions(e, ses, { ex: {} }, week(), trendFor(e, sid)), trendFor(e, sid).state], [null, null, '', '', 'pause']);
     }
     assert.match(viewWork(), /Goblet squat/); assert.match(viewNextWeek(), /Hack squat<\\/span><span class="mut">Mis de côté/); trendSummary();
     assert.strictEqual(plannedWeekly(week(), 0, s => exsOf(s, {})).quadriceps, 2 * 4, 'volume prévu : exercices du niveau, dans les deux séances');
@@ -3719,6 +3732,8 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     log.start=new Date(sun+'T12:00:00').getTime();
     assert(!L.canUndoAdvance(db,sun));
     L.setSessionDone(log,true,sun);
+    assert.strictEqual(L.cycleReport(db,null,sun).sessions,0,'terminée sans série : sautée, pas comptée');
+    log.ex.oiseau=[{kg:5,reps:20,done:true}];
     for (const date of [sun,mon]) {
       const saved=L.migrate(clone(db),DEF,date);
       assert.strictEqual(L.trainingMonday(saved,date),mon);
@@ -3775,13 +3790,18 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
   // Séance mise en avant sur l'Accueil : commencée aujourd'hui, puis celle du jour, puis la première pas faite ; genou facultatif jamais par défaut
   {
     const key='2026-12-28', wed='2026-12-30', at=d=>({start:Date.parse(d+'T18:00:00'),ex:{}}), S=[{id:'a'},{id:'b'},{id:'c'},{id:L.KNEE_SID}], D=[{id:'a',dow:1},{id:'b',dow:3},{id:L.KNEE_SID,dow:4},{id:'c',dow:5}];
-    const next=(list,logs,day=wed)=>L.nextSession(list,Object.fromEntries(Object.entries(logs).map(([k,v])=>[key+'|'+k,v])),key,day)?.id ?? null, done={done:true,ex:{}};
+    const next=(list,logs,day=wed)=>L.nextSession(list,Object.fromEntries(Object.entries(logs).map(([k,v])=>[key+'|'+k,v])),key,day)?.id ?? null, done={done:true,ex:{x:[{kg:10,reps:10,done:true}]}}, vide={done:true,ex:{}};
     assert.strictEqual(next(S,{}),'a'); assert.strictEqual(next(S,{a:done}),'b');
     assert.strictEqual(next(S,{a:done,c:at(wed)}),'c','commencée aujourd\'hui : avant les autres');
-    assert.strictEqual(next(S,{a:done,c:at('2026-12-29')}),'b','commencée la veille : ne passe pas devant');
+    assert.strictEqual(next(S,{a:done,c:at('2026-12-29')}),'c','c commencée : b est sautée (01/01/2027)');
     assert.strictEqual(next(S,{a:done,b:done,c:done}),null,'il ne reste que le genou facultatif'); assert.strictEqual(next(S,{a:done,b:done,c:done,[L.KNEE_SID]:at(wed)}),L.KNEE_SID,'genou commencé : à reprendre');
-    assert.strictEqual(next(D,{}),'b','séance du jour'); assert.strictEqual(next(D,{b:done}),'a','séance manquée lundi'); assert.strictEqual(next(D,{a:done,b:done}),'c');
+    assert.strictEqual(next(D,{}),'b','séance du jour'); assert.strictEqual(next(D,{b:done}),'c','a dépassée par b : sautée (01/01/2027)'); assert.strictEqual(next(D,{a:done,b:done}),'c');
     assert.strictEqual(next(D,{a:done,b:done},'2026-12-31'),L.KNEE_SID,'genou le jour choisi'); assert.strictEqual(next(D,{a:done,b:done,c:done}),null);
+    // Séance sautée : suivante commencée ou faite, ou terminée sans série. Jamais le genou facultatif, ni une séance commencée
+    const saut=(sid,logs)=>L.isSkipped(S,Object.fromEntries(Object.entries(logs).map(([k,v])=>[key+'|'+k,v])),key,sid);
+    assert.deepStrictEqual([saut('b',{a:done}),saut('b',{a:done,c:at(wed)}),saut('b',{a:done,c:done}),saut('b',{c:done,b:{ex:{}}}),saut('b',{b:vide}),saut('c',{a:done,b:done})],[false,true,true,true,true,false]);
+    assert.deepStrictEqual([saut('b',{b:done,c:done}),saut('b',{b:at(wed),c:done}),saut('a',{b:vide}),saut('c',{[L.KNEE_SID]:done}),saut(L.KNEE_SID,{[L.KNEE_SID]:vide})],[false,false,false,false,false],'notée après coup, commencée, suivante vide, genou');
+    assert.strictEqual(next(S,{a:done,b:vide,c:done}),null);
   }
   // Bilan de fatigue prérempli : moyenne de la semaine contre celle d'avant, seuils existants (plus de 0,7 kg en sèche, 2 exercices)
   {
@@ -3840,7 +3860,7 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     assert.deepStrictEqual(L.lateSets([{reps:'45'}],true,true).sets,[{kg:0,reps:45,done:true}]);
     for (const bad of [[r('','8')],[r('20','0')],[r('20','8.5')],[r('-5','8')],[r('2000','8')],[r('x','8')]]) assert.ok(L.lateSets(bad).error,JSON.stringify(bad)); assert.ok(L.lateSets([{reps:'700'}],true,true).error);
     const p=clone(DEF); L.setProgram(p,null); const day=L.addDays(L.mondayOf(p.start),8), key=L.mondayOf(day), ids=(logs,d=day,t=L.addDays(day,3))=>L.lateSessions({logs,shifts:[]},d,t).map(s=>s.id), all=p.sessions.map(s=>s.id);
-    assert.deepStrictEqual(ids({}),all); assert.deepStrictEqual(ids({[key+'|'+all[0]]:{done:true,ex:{}},[key+'|'+all[1]]:{ex:{}}}),all.slice(1),'seulement ouverte : encore proposée');
+    assert.deepStrictEqual(ids({}),all); assert.deepStrictEqual(ids({[key+'|'+all[0]]:{done:true,ex:{x:[{kg:10,reps:10,done:true}]}},[key+'|'+all[1]]:{ex:{}},[key+'|'+all[2]]:{done:true,ex:{}}}),all.slice(1),'seulement ouverte, ou terminée sans série : encore proposée');
     assert.deepStrictEqual(ids({},L.addDays(p.start,-1)),[],'avant le programme'); assert.deepStrictEqual(ids({},day,L.addDays(day,-1)),[],'jour à venir');
     assert.deepStrictEqual(L.lateSessions({logs:{},shifts:[key]},day,L.addDays(day,3)),[],'semaine en pause');
   }
@@ -3860,7 +3880,7 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     }, got=(...a)=>{const {code,kg,target}=run(...a);return [code,kg,target];};
     // Cours normal : objectif habituel, seulement expliqué
     eq(got([[0,80,[10,10,10],2]]),['base',80,'10-10-11']);
-    assert.match(run([[0,80,[10,10,10],2]]).m.why[0],/10-10-10 à 80 kg.*RIR 2 pour une cible de 2/);
+    assert.match(run([[0,80,[10,10,10],2]]).m.why[0],/10-10-10 à 80 kg.*RIR 2 : tu es pile dans la cible/);
     // Hausse : objectif au bas de la fourchette, condition inchangée
     const top=[0,80,[12,12,12],2];
     eq(got([top]),['load',82.5,'8-8-8']);
@@ -3938,7 +3958,7 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     const lowered=[...near,[28,80,[8,8,8],3,{move:{a:'follow',code:'low'}}]];
     eq(got(lowered,w)[1],80); eq(got([...lowered,...flat(3,80,[8,8,8],7,35)],w)[0],'review','déjà reparti du bas');
     // Fatigue, technique, grande réserve
-    eq(got([top],{fatigue:2}),['tired',80,'12-12-12']); eq(got([top],{fatigue:2,choice:{a:'up',code:'tired'}}),['load',82.5,'8-8-8']);
+    eq(got([top],{fatigue:2}),['load',82.5,'8-8-8']); eq(got([top],{choice:{a:'up',code:'tired'}}),['load',82.5,'8-8-8']);
     eq(got([top],{fatigue:1})[0],'load');
     eq(got([[0,80,[12,12,12],2,{tech:false}]]),['tech',80,'12-12-12']); eq(got([[0,80,[10,10,11],2,{tech:false}]]),['tech',80,'10-10-11']);
     eq(L.migrate({v:2,profile:{start:day0},program:DEF,logs:{[day0+'|lundi']:{done:true,ex:{squat:[{kg:1,reps:1,rir:2,tech:false},{kg:1,reps:1,rir:2,tech:'x'}]}}}},DEF,at(1)).logs[day0+'|lundi'].ex.squat,[{kg:1,reps:1,rir:2,tech:false},{kg:1,reps:1,rir:2}]);
@@ -3969,7 +3989,7 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
       const gap=1+rnd(30), last=list.at(-1), fatigue=rnd(3), {m,kg:to,target}=run(list,{range,inc,n,fatigue,pause:rnd(2)?90:undefined,phase:rnd(2)?'debutant':undefined},last[0]+gap);
       assert.ok(m.why.length && m.why.every(Boolean) && Number.isFinite(to) && to>=0 && !/NaN|undefined|null/.test(JSON.stringify([m.text||'',m.why,m.options.map(o=>o.label)])),JSON.stringify([list,m]));
       if(target) assert.ok(target.split('-').length===n && target.split('-').every(r=>+r>=1));
-      if(to>last[1]) assert.ok(m.code==='load' && fatigue<2 && last[2].length && last[3]>=2 && to<=last[1]+inc+1e-6 && last[2].every(r=>r>=range[1]));
+      if(to>last[1]) assert.ok(m.code==='load' && last[2].length && last[3]>=2 && to<=last[1]+inc+1e-6 && last[2].every(r=>r>=range[1]));
       if(['resume','pause','ease','back'].includes(m.code)) assert.ok(to<=last[1] && (to<last[1] || m.code!=='ease'));
     }
   }
@@ -3988,7 +4008,7 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     eq(H([sets(20,[12,12,12])],{guard:{state:'protect',cut:true}}).kg,25); eq(H([sets(20,[10,10,10])],{stopped:30}).kg,30);
     const row=(date,kg,reps,o={})=>({date,sets:sets(kg,reps),range:[8,12],target:'2',effort:'up',...o}), M=(rows,o={})=>L.aidMove(rows,{range:[8,12],n:3,inc:5,today:'2026-03-20',seen:rows.map(r=>r.date),...o});
     let m=M([row('2026-03-13',20,[12,12,12])],{rise:true}); eq([m.code,m.kg,m.target],['load',15,[8,8,8]]);
-    eq(M([row('2026-03-13',20,[12,12,12])],{rise:true,choice:{a:'keep',code:'load'}}).kg,20); eq(M([row('2026-03-13',20,[12,12,12])],{rise:true,fatigue:2}).kg,20);
+    eq(M([row('2026-03-13',20,[12,12,12])],{rise:true,choice:{a:'keep',code:'load'}}).kg,20); eq(M([row('2026-03-13',20,[12,12,12])],{rise:true,fatigue:2}).kg,15);
     const fail=[row('2026-02-27',20,[12,12,12]),row('2026-03-06',15,[6,6,6]),row('2026-03-13',15,[6,6,6])];
     eq(M(fail.slice(0,2),{today:'2026-03-13'}).code,'retry'); m=M(fail); eq([m.code,m.kg],['back',20]); eq(M(fail,{choice:{a:'keep',code:'back'}}).kg,15);
     eq([M([row('2026-02-20',20,[10,10,10])]).code,M([row('2026-02-20',20,[10,10,10])]).kg],['resume',25]); eq(M([row('2026-03-04',20,[10,10,10])]).code,'pause');
@@ -4021,7 +4041,7 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     eq(L.startLoad({kg:50,reps:10,rir:2},8,2.5),47.5); eq(L.startLoad({kg:50,reps:19,rir:2},8,2.5),null); eq(L.startLoad({kg:0,reps:8,rir:0},8,2.5),null); eq(L.startLoad({kg:1,reps:5,rir:0},8,2.5),null);
     for(let r=1;r<=15;r++) for(const inc of [1,2.5]) { const k=L.startLoad({kg:60,reps:r,rir:0},r,inc); assert.ok(k<60 && Math.abs(k/inc-Math.round(k/inc))<1e-6); }
   }
-  // Même règle par les fonctions de l'appli : objectif, « Pourquoi ? », choix, suivi des genoux inchangé
+  // Même règle par les fonctions de l'appli : objectif, encadré du coach, choix, suivi des genoux inchangé
   {
     const vm=require('vm'), ctx=vm.createContext({assert,structuredClone,CIQUAL:[],bodySvg:()=>'',navigator:{},localStorage:{getItem:()=>null}});
     for(const name of ['logic','programme-defaut','catalogue','app']){
@@ -4035,9 +4055,15 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
       const same=(a,b)=>assert.strictEqual(JSON.stringify(a),JSON.stringify(b));
       add(1,7,100,range[1]); ui.sid=sid; ui.open='presse';
       same([H().move.code,H().kg,H().target],['load',105,Array(n).fill(range[0])]);
-      const page=viewFocus(); assert.match(page,/Pourquoi \\?/); assert.match(page,/Rester à 100 kg/); assert.match(page,/Arrête-toi à/);
+      db.fatigue[addDays(wk(),-7)]={count:2}; same([H().move.code,H().kg],['load',105]); db.fatigue[addDays(wk(),-7)]={count:3}; same(H().move,undefined); db.fatigue={};
+      const page=viewFocus(); assert.doesNotMatch(page,/Pourquoi \\?/); assert.match(page,/<details class="coach" open><summary><span class="g">Palier validé ! Place à 105\u00a0kg\u00a0· [^]*Rester à 100 kg<\\/button><\\/div><\\/details>/); assert.match(page,/Rester à 100 kg/); assert.match(page,/Arrête-toi à/);
       logFor(wk(),sid).move={presse:{a:'keep',code:'load'}}; same([H().kg,H().target],[100,Array(n).fill(range[1])]); assert.match(viewFocus(),/Reprendre la proposition/);
       delete db.logs[wk()+'|'+sid].move;
+      // Encadré du coach : replié, le choix vaut pour tout ; sans explication, rien à replier ; genoux suivis : ni défi ni encouragement à forcer
+      coachOpen=false; assert.match(viewFocus(),/<details class="coach"><summary>/); coachOpen=true;
+      assert.strictEqual(coachBox(e,{done:true,ex:{}},{text:'A <b>.'},''),'<div class="coach"><span class="g">A &lt;b&gt;</span></div>');
+      assert.doesNotMatch(coachBox({...e,rehab:{}},{ex:{}},{text:'Cap.',say:['Ton défi']},''),/défi|details/);
+      assert.match(coachBox(e,{ex:{}},{text:'Cap.',say:['Ton défi']},''),/<details.*Ton défi/);
       // Repos ajouté sur un plateau : dans l'étiquette et le chrono, noté à la 1re série, oublié si elle est annulée
       db.logs={}; for(let i=1;i<=4;i++) add(i,7*i,100,range[1]-1); Object.values(db.logs).forEach(l=>l.ex.presse.forEach(x=>x.rir=2));
       if(H().move.code==='rest'){

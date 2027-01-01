@@ -120,7 +120,8 @@ function hintOne(e, sid, key) {
     const kg = old?.sets.at(-1)?.kg;
     if (Number.isFinite(kg)) {
       hint.kg=kg;
-      hint.text='Dernière charge : '+fmt(kg)+' kg. Nouveau format, objectif après une séance complète.';
+      hint.text='Nouveau format : repère '+fmt(kg)+' kg.';
+      hint.say=['C’est ta dernière charge. Fais une séance complète, et je te donne un objectif précis la prochaine fois.'];
     }
   }
   const m=mesoOf(progWeek(key)), ease=m.adapt?.kind==='ease' && m.from===progWeek(key);
@@ -128,6 +129,7 @@ function hintOne(e, sid, key) {
     hint.kg=last?.sets[0]?.kg ?? null;
     hint.target=null;
     hint.text='Reprise progressive. Ajuste la charge au RIR cible, sans hausse.';
+    hint.say=['On remonte en douceur : des reps propres, et la progression suivra.'];
   }
   hint.blockAdvice = ease || light(key) || alert.state !== 'ok' || alert.exit;
   // Hausse, échec, recul, arrêt ou nouvelle fourchette (choix de l'utilisateur, 31/12/2026). Jamais sur un exercice suivi pour les genoux
@@ -135,7 +137,7 @@ function hintOne(e, sid, key) {
   if (last && !hint.blockAdvice && last.stopped === undefined && !e.unit && !e.jump && !e.rehab && !e.plan) {
     const moved = placeShifts(past.map(t => t.k), e.orig || e.id, sid), move = (aid ? aidMove : nextMove)(past.map((t, i) => ({ date: calendarDate(db.logs[t.k]) || t.key, sets: t.sets, range: rangeThen(t, e), target: db.logs[t.k].trendMeta?.[e.id]?.target || target(t), effort: efforts[i], move: db.logs[t.k].move?.[e.id], moved: moved[i] })),
       { range: rangeFor(progWeek(key), e), n: plannedSets(key, e), inc: incFor(e), moved: moved.at(-1), rise: aid ? !!hint.up : hint.kg > Math.max(...last.sets.map(s => s.kg)), choice: log?.volume?.[e.id] === 'load' ? { a: 'up', code: 'jump' } : log?.move?.[e.id],
-        fatigue: prevFatigue(key), phase: practicePhase(db.profile.since, today())?.key, pause: inPair(sid, e.id) ? undefined : e.rest,
+        phase: practicePhase(db.profile.since, today())?.key, pause: inPair(sid, e.id) ? undefined : e.rest,
         today: (log && sessionStartDay(log)) || (key > wk() ? key : today()), seen: seenDays(e.id, key + '|' + sid) });
     if (move) { hint.move = move; if (move.text) Object.assign(hint, { kg: move.kg, target: move.target, text: move.text, noRir: false }); }
   }
@@ -152,7 +154,8 @@ function hintOne(e, sid, key) {
   if (choice?.action==='ease' && !hint.blockAdvice) {
     delete hint.move;
     hint.kg=choice.target;
-    hint.text='Décharge ponctuelle choisie · repère −10 % : '+String(choice.target).replace('.',',')+' kg. Saisis la charge réellement utilisée.';
+    hint.text='Décharge du jour : '+String(choice.target).replace('.',',')+' kg (−10 %).';
+    hint.say=['Tu lèves le pied pour mieux repartir : soigne chaque rep. Saisis la charge réellement utilisée.'];
     hint.target=null;
     hint.blockAdvice=true;
   }
@@ -161,13 +164,15 @@ function hintOne(e, sid, key) {
     const kg=last.sets[0]?.kg;
     hint.kg=kg; hint.cut=false; delete hint.move;
     hint.target=addedSetTarget(rangeFor(progWeek(key),e),plannedSets(key,e));
-    hint.text='Série ajoutée : objectif '+hint.target.join('-')+(kg?' à '+fmt(kg)+' kg.':' au poids du corps.');
+    hint.text='Série bonus : '+hint.target.join('-')+(kg?' à '+fmt(kg)+' kg.':' au poids du corps.');
+    hint.say=['Une série de plus à la même charge. Ton défi : garder la même qualité jusqu’à la dernière.'];
   }
   // Série retirée dans cette séance : un palier de plus, on repart en bas de fourchette comme après une hausse de charge
   if (db.logs[key+'|'+sid]?.volume?.[e.id]==='cut' && last && !hint.blockAdvice) {
     const kg=last.sets[0]?.kg;
     hint.kg=+(kg+incFor(e)).toFixed(2); hint.cut=false; hint.target=null; delete hint.move;
     hint.text='Série retirée : '+plannedSets(key,e)+' séries à '+fmt(hint.kg)+' kg'+(kg?'':' de lest')+', repars à '+rangeFor(progWeek(key),e)[0]+' reps.';
+    hint.say=['Moins de séries, mais plus lourdes : mets toute ton attention sur chacune.'];
   }
   return hint;
 }
@@ -251,6 +256,7 @@ function bestByWeek(exId) {
   return out;
 }
 
+const skipped = (key, sid) => isSkipped(P.sessions, db.logs, key, sid);
 function sessionDone(key, sid) { return !!(db.logs[key + '|' + sid] || {}).done; }
 
 function plannedSets(key, ex) { return setsFor(progWeek(key), ex, prevFatigue(key)); }
@@ -318,7 +324,7 @@ function viewDash() {
   const next = notStarted ? null : nextSession(P.sessions, db.logs, key, t);
   h += `<h2>Cette semaine</h2><div class="card week">${P.sessions.map(s => {
     const log = db.logs[key + '|' + s.id] || {};
-    return s === next ? viewNext(s, key, t) : `<button class="weekrow" data-a="open-session" data-sid="${s.id}"><span class="dot ${log.done ? 'done' : ''}"></span><span>${esc(s.name)}</span><span class="mut">${log.done ? 'Faite' : log.start ? 'Commencée' : esc(s.focus || '')}</span><span class="chev" aria-hidden="true">›</span></button>`;
+    return s === next ? viewNext(s, key, t) : `<button class="weekrow" data-a="open-session" data-sid="${s.id}"><span class="dot ${skipped(key, s.id) ? 'skip' : log.done ? 'done' : ''}"></span><span>${esc(s.name)}</span><span class="mut">${skipped(key, s.id) ? 'Non faite' : log.done ? 'Faite' : log.start ? 'Commencée' : esc(s.focus || '')}</span><span class="chev" aria-hidden="true">›</span></button>`;
   }).join('')}</div>`;
   h += `<button style="width:100%;min-height:44px;margin-top:12px" data-a="peek" data-v="1">Voir la semaine prochaine ›</button>`;
   h += `<div class="mut" style="margin-top:12px">${nd ? `Prochaine semaine allégée : S${nd}` : `${P.mesos.some(m => m.deload) ? 'Plus de semaine allégée prévue' : 'Semaine allégée seulement si le bilan de fatigue le demande'} · fin du programme en S${P.weeks}.`}</div>`;
@@ -342,7 +348,7 @@ function viewNext(s, key, t) {
 
 // Même séance proposée que sur l'Accueil. Semaine finie : la première
 function defaultSid() {
-  return (nextSession(P.sessions, db.logs, wk(), today()) || P.sessions.find(s => !sessionDone(wk(), s.id)) || P.sessions[0])?.id ?? null;
+  return (nextSession(P.sessions, db.logs, wk(), today()) || P.sessions.find(s => !sessionDone(wk(), s.id) && !skipped(wk(), s.id)) || P.sessions[0])?.id ?? null;
 }
 
 // Pages : un exercice, ou un superset de deux (pagesOf). exs = exercices du jour à au moins une série, dans l'ordre. total et done : séries de travail
@@ -364,7 +370,7 @@ function sessionState() {
 }
 
 // Séries non faites : accord demandé avant de clore la séance (échauffement non compté)
-const okToFinish = ({ total, done }) => total === done || confirm(`Il reste ${total - done} ${total - done > 1 ? 'séries' : 'série'} sur ${total}. Terminer quand même ?`);
+const okToFinish = ({ sid, log, total, done }) => total === done || (sid !== KNEE_SID && !hasSets(log) ? confirm('Aucune série validée. Marquer cette séance comme non faite ? Tu pourras la rajouter plus tard.') : confirm(`Il reste ${total - done} ${total - done > 1 ? 'séries' : 'série'} sur ${total}. Terminer quand même ?`));
 
 // ---------- Lexique ----------
 // Mots de l'appli expliqués en deux phrases (choix de l'utilisateur, 30/12/2026). Le mot touché s'ouvre, les autres restent repliés
@@ -404,7 +410,7 @@ function viewJoints(log) {
 const oddOf = (w, log, exs) => oddSets(exs.map(e => ({ e, range: rangeFor(w, e), sets: log.ex[e.id] })));
 
 // Vue d'ensemble de la séance : un exercice par ligne, on touche pour ouvrir la page séance
-const TREND_NAMES = { up: 'Progression', build: 'Consolidation', steady: 'Maintien', plateau: 'Plateau potentiel', down: 'Régression', protect: 'Protection', none: 'Historique insuffisant' };
+const TREND_NAMES = { up: 'Progression', build: 'Consolidation', steady: 'Maintien', plateau: 'Plateau potentiel', down: 'Régression', protect: 'Protection', pause: 'Comparaison en pause', none: 'Historique insuffisant' };
 function captureTrendMeta({s, log, exs, key, w, f}) {
   if (s.id === KNEE_SID) log.recorded ||= { ...s, ex: exsOf(s, log) }; // terminée sans avoir commencé
   log.plannedCount=baseProgram().sessions.length;
@@ -414,7 +420,7 @@ function captureTrendMeta({s, log, exs, key, w, f}) {
 }
 
 function trendFor(e, sid, key = wk(), logs = db.logs) {
-  if (hasAdj(e.rehab)) return { ...exerciseTrend([]), reason: 'Exercice adapté par le suivi des genoux. Comparaison en pause.' };
+  if (hasAdj(e.rehab)) return { ...exerciseTrend([]), state: 'pause', reason: 'Exercice adapté par le suivi des genoux. Comparaison en pause.' };
   const fatigue = Math.max(prevFatigue(key), db.fatigue[key]?.count || 0);
   // Inclure le bilan articulaire du jour, même après la dernière séance terminée.
   const g = guard(logs, kneeZones(db.profile.trackedZones || [], e), e, sid, addDays(key,7), Date.now(), plannedSets, exsOf), history = [];
@@ -422,6 +428,7 @@ function trendFor(e, sid, key = wk(), logs = db.logs) {
   let place;
   for (const k of g.order) {
     const [day, id] = k.split('|'), log = logs[k];
+    if (!Object.values(log.ex).some(a => doneSets(a).length)) continue; // séance sans aucune série : rien à comparer, l'historique continue
     if (g.before[k] !== 'ok') { history.length = 0; continue; }
     if (log.plateau?.[e.id]?.action==='ease' || hasAdj(log.knees?.adj?.[e.orig || e.id]) || !referenceAllowed(P,e,sid,id,day,log)) continue;
     if ((!shared && id !== sid && id !== e.resumeSid) || log.light || (day === key && !log.done)) continue;
@@ -534,7 +541,7 @@ function decisionJournal(id) {
 }
 
 // Signe coloré, toujours suivi du nom : la couleur n'est jamais le seul repère. Consolidation : flèche inclinée par le style
-const TREND_SIGNS = { up: '↑', build: '↑', steady: '=', plateau: '!', down: '↓', protect: '+', none: '?' };
+const TREND_SIGNS = { up: '↑', build: '↑', steady: '=', plateau: '!', down: '↓', protect: '+', pause: '–', none: '?' };
 const trendSign = state => `<i class="tsign t-${state}" aria-hidden="true">${TREND_SIGNS[state]}</i>`;
 function trendBadge(t) {
   return `<span class="trend t-${t.state}">${trendSign(t.state)}${TREND_NAMES[t.state]}</span>`;
@@ -549,7 +556,7 @@ function plateauActions(e,s,log,w,t) {
   }
   // Nombre de séries changé pour cette séance : pas de décharge en plus
   if(t.state!=='plateau' || VOLUME_SETS[log.volume?.[e.id]]) return '';
-  const options=plateauOptions(t,!volumeFits(hintFor(e,s.id)),busy); // plateau vu par nextMove() : choix sous « Pourquoi ? »
+  const options=plateauOptions(t,!volumeFits(hintFor(e,s.id)),busy); // plateau vu par nextMove() : choix dans l'encadré du coach
   if(!options) return '';
   const button=(v,label)=>'<button data-a="plateau" data-ex="'+e.id+'" data-v="'+v+'">'+esc(label)+'</button>';
   const variants=swapOptions(e,s,log,w);
@@ -602,7 +609,8 @@ function trendSummary() {
 }
 
 function showSessionEnd(current) {
-  const {log,exs}=current;
+  const {log,exs,sid,key}=current;
+  if (skipped(key,sid)) { render(); return window.scrollTo(0,0); } // rien à fêter
   const typo=oddOf(week(),log,exs).length;
   if (!typo && allAnswered(log)) return celebrate(log);
   render();
@@ -627,8 +635,9 @@ function viewNextGoals(key, exs, sid, log) {
 function viewWork() {
   if (ui.focus) return viewFocus();
   const { key, w, f, sid, s, log, exs, pages, pct } = sessionState();
-  let h = `<div class="chips">${P.sessions.map(x => `<button class="${x.id === sid ? 'on' : ''}" data-a="pick" data-sid="${x.id}">${esc(x.name.split(' — ')[0])}${sessionDone(key, x.id) ? ' ✓' : ''}</button>`).join('')}</div>`;
-  h += `<h1>${esc(s.name)}</h1><div class="row mut" style="margin:4px 0 6px"><span>Semaine ${w} · ${esc(mesoOf(w).name)}</span><span id="elapsed">${log.start ? '' : 'Pas commencée'}</span></div>`;
+  let h = `<div class="chips">${P.sessions.map(x => `<button class="${x.id === sid ? 'on' : ''}" data-a="pick" data-sid="${x.id}">${esc(x.name.split(' — ')[0])}${skipped(key, x.id) ? ' · non faite' : sessionDone(key, x.id) ? ' ✓' : ''}</button>`).join('')}</div>`;
+  h += `<h1>${esc(s.name)}</h1><div class="row mut" style="margin:4px 0 6px"><span>Semaine ${w} · ${esc(mesoOf(w).name)}</span><span id="elapsed">${skipped(key, sid) ? 'Non faite' : log.start ? '' : 'Pas commencée'}</span></div>`;
+  if (skipped(key, sid)) h += `<div class="banner info">Séance non faite : tes tendances ne changent pas. ${log.done ? 'Rouvre-la en bas de page pour la faire' : 'Tu peux encore la faire'}, ou note-la après coup dans Progrès › Calendrier, au jour où tu l'as faite.</div>`;
   h += `<div class="bar" style="margin-bottom:14px"><div style="width:${pct}%"></div></div>`;
   const odd = log.done ? oddOf(w, log, exs) : [];
   if (odd.length) h += `<div class="banner mid" role="status">Faute de frappe ? ${odd.map(x => `${esc(x.e.n)}, série ${x.i + 1} : ${x.reps}${x.e.unit === 's' ? ' s' : x.reps > 1 ? ' reps' : ' rep'}`).join(' · ')}. Touche l'exercice pour corriger.</div>`;
@@ -643,7 +652,7 @@ function viewWork() {
   };
   for (const pg of pages) h += pg.length === 2 ? `<div class="card ssbox" role="group" aria-label="Superset : ${esc(pg[0].n)} et ${esc(pg[1].n)}"><div class="sslab">Superset</div>${line(pg[0], 'ssline', 'A')}${line(pg[1], 'ssline', 'B')}</div>` : line(pg[0], 'card');
   if (log.done) h += viewNextGoals(key, exs, sid, log);
-  h += `<button class="${log.done ? '' : 'ghost'}" style="width:100%;margin-top:8px" data-a="finish">${log.done ? 'Séance terminée ✓' : 'Terminer la séance'}</button>`;
+  h += `<button class="${log.done ? '' : 'ghost'}" style="width:100%;margin-top:8px" data-a="finish">${log.done && skipped(key, sid) ? 'Rouvrir la séance' : log.done ? 'Séance terminée ✓' : 'Terminer la séance'}</button>`;
   if (log.start && !log.done) h += `<button class="ghost" style="width:100%;min-height:44px;margin-top:8px;color:var(--danger)" data-a="cancel-session">Annuler la séance</button>`;
   return h + viewJoints(log);
 }
@@ -705,10 +714,9 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, two, ssr }) {
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
   h += `<div><span class="tag c">${n} x ${rangeTxt(r)}${sec ? ' s' : ''}</span>${sec || e.jump ? '' : lex('rir', `RIR visé ${rirFor(w, e, f)} · dernière série`, 'tag c')}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${e.plan ? `<span class="tag">Rééducation · étape ${stepId(e.level, e.step)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest + (hint.move?.rest || 0))}</span>`}</div>`;
   if (hint.knee && !log.done) h += `<div class="banner ${PLAN_STATES[hint.knee.state][0]}" style="margin:10px 0 0"><b>${PLAN_STATES[hint.knee.state][1]}</b><br>${esc(hint.knee.text)}</div>`;
-  h += `<div class="goalpill">${esc(hint.text)}</div>`;
   const volume = sec ? '' : volumeActions(e, s, log);
-  if (!log.done) h += moveWhy(e, log, hint, volume);
-  if (hint.noRir && !hint.blockAdvice && !log.done && !isRir((log.ex[e.id] || [])[n - 1]?.rir)) h += `<div class="banner mid" style="margin:10px 0 0"><b>⚠ ${isAid(e.id) ? 'Baisse de l’aide' : 'Hausse de charge'} en attente</b><br>Tu as atteint le haut de la fourchette, mais le RIR de la dernière série n’a pas été noté. Refais l’objectif et note-le aujourd’hui : la ${isAid(e.id) ? 'baisse' : 'hausse'} sera proposée si l’effort est dans la cible.</div>`;
+  h += coachBox(e, log, hint, volume);
+  if (hint.noRir && !hint.blockAdvice && !log.done && !isRir((log.ex[e.id] || [])[n - 1]?.rir)) h += `<div class="banner mid" style="margin:10px 0 0"><b>⚠ ${isAid(e.id) ? 'Baisse de l’aide' : 'Hausse de charge'} en attente</b><br>Tu as atteint le haut de la fourchette, il manque juste le RIR de la dernière série. Refais l’objectif et note-le aujourd’hui : la ${isAid(e.id) ? 'baisse' : 'hausse'} sera proposée si l’effort est dans la cible.</div>`;
   if (!log.done && hint.kg === null && !hint.blockAdvice && !sec && !e.jump && !e.rehab && !e.plan && !isAid(e.id) && !doneSets(log.ex[e.id]).length) h += viewStart(e, log, r);
   h += volume;
   if (plateauTop(e, s, log, w)) h += trendCard(e, s, log, w);
@@ -732,10 +740,26 @@ function tierBar(t) {
   return `<div class="tier"><div class="row"><span>Palier ${t.aid ? aidName(t.kg) : t.kg ? 'à ' + kgNum(t.kg) + ' kg' : 'au poids du corps'}</span><b>${t.reps} / ${t.max} reps</b></div><div class="bar" aria-hidden="true"><div style="width:${pct}%"></div></div></div>`;
 }
 
-// « Pourquoi ? » : raison de l'objectif, et autre choix tant qu'aucune série n'est validée. Un seul bloc de choix : la série de plus ou de moins passe devant
+// Encadré du coach repliable (choix de l'utilisateur, 01/01/2027) : replié, seul l'objectif en gras reste. Choix gardé sur l'appareil pour tous les exercices, hors sauvegarde
+const COACH_KEY = KEY + '-coach';
+let coachOpen = true;
+try { coachOpen = localStorage.getItem(COACH_KEY) !== '0'; } catch {}
+function foldCoach(open) {
+  if (open === coachOpen) return;
+  coachOpen = open;
+  try { localStorage.setItem(COACH_KEY, open ? '1' : '0'); } catch {}
+  document.querySelectorAll('details.coach').forEach(d => { d.open = open; });
+}
+// Texte d'un conseil : objectif et charge jamais coupés en fin de ligne
+const coachTxt = t => esc(t).replace(/(\d) (kg|s|reps?)(?![\wÀ-ÿ])/g, '$1\u00a0$2').replace(/ · /g, '\u00a0· ').replace(/\d+(?:-\d+)+/g, '<span class="nb">$&</span>');
+// Objectif du jour en gras, puis raison, défi et autres choix. Exercice suivi pour les genoux : objectif seul, sans défi
+function coachBox(e, log, hint, volume) {
+  const goal = `<span class="g">${coachTxt(hint.text.replace(/\.$/, ''))}</span>`, body = log.done ? '' : hint.move ? moveWhy(e, log, hint, volume) : e.rehab || e.plan ? '' : (hint.say || []).map(t => `<p>${coachTxt(t)}</p>`).join('');
+  return body ? `<details class="coach"${coachOpen ? ' open' : ''}><summary>${goal}</summary>${body}</details>` : `<div class="coach">${goal}</div>`;
+}
+// Raison de l'objectif, et autre choix tant qu'aucune série n'est validée. Un seul bloc de choix : la série de plus ou de moins passe devant
 function moveWhy(e, log, hint, volume) {
   const m = hint.move;
-  if (!m) return '';
   const chosen = log.move?.[e.id]?.a !== 'follow' && log.move?.[e.id], free = !doneSets(log.ex[e.id]).length && !volume, btn = (v, label, code = '', a = 'move') => `<button data-a="${a}" data-v="${v}" data-code="${code}" data-ex="${esc(e.id)}">${esc(label)}</button>`;
   let order = '', opts = !free ? '' : chosen ? btn('undo', 'Reprendre la proposition') : m.options.map(o => btn(o.a, o.label, o.code)).join('');
   // Plateau : décharge d'une séance et variantes, comme avant
@@ -751,7 +775,7 @@ function moveWhy(e, log, hint, volume) {
       if (!o.pair) opts += btn(o.to, 'Changer l’ordre', '', 'order');
     }
   }
-  return `<details class="more"><summary>Pourquoi ?${opts ? ' · Modifier' : ''}</summary>${chosen ? '<p>Tu as modifié la proposition pour cette séance.</p>' : ''}${m.why.map(t => `<p style="margin:6px 0">${esc(t)}</p>`).join('')}${order && `<p style="margin:6px 0">${esc(order)}</p>`}${tierBar(m.tier)}${opts ? `<div class="pe-tools">${opts}</div>` : ''}</details>`;
+  return `${chosen ? '<p>Tu as modifié la proposition pour cette séance.</p>' : ''}${m.why.map(t => `<p>${coachTxt(t)}</p>`).join('')}${order && `<p>${esc(order)}</p>`}${tierBar(m.tier)}${opts ? `<div class="pe-tools">${opts}</div>` : ''}`;
 }
 
 // Tendance avec un choix de plateau : gardée au-dessus des séries, il se fait avant la 1re
@@ -2617,15 +2641,17 @@ function lateDialog(sid, day) {
       if (sets.length) ex[e.id] = sets;
     }
     if (!Object.keys(ex).length) { err.textContent = 'Saisis au moins une série.'; return; }
+    const old = db.logs[key+'|'+sid];
     addLate(s, day, key, ex, exs);
-    try { save(); } catch { delete db.logs[key+'|'+sid]; err.textContent = 'Enregistrement impossible. Rien n\'a changé.'; return; }
+    try { save(); } catch { if (old) db.logs[key+'|'+sid] = old; else delete db.logs[key+'|'+sid]; err.textContent = 'Enregistrement impossible. Rien n\'a changé.'; return; }
     dlg.close(); ui.calDay = day; ui.dateMessage = 'Séance ajoutée au '+frDate(day)+'.'; render(); $('#calSelection')?.scrollIntoView({ block: 'start' });
   };
   document.body.appendChild(dlg); dlg.showModal();
 }
 // Heure inconnue : midi, ou maintenant si midi n'est pas passé. Conseils des autres séances déjà enregistrés : inchangés
 function addLate(s, day, key, ex, exs) {
-  const log = db.logs[key+'|'+s.id] = { start: Math.min(Date.now(), Date.parse(day+'T12:00:00')), date: day, done: true, late: true, light: light(key), ex };
+  const { checkin, knees } = db.logs[key+'|'+s.id] || {}; // séance terminée sans série : ses notes restent
+  const log = db.logs[key+'|'+s.id] = { ...(checkin && { checkin }), ...(knees && { knees }), start: Math.min(Date.now(), Date.parse(day+'T12:00:00')), date: day, done: true, late: true, light: light(key), ex };
   const state = { s, log, exs, sid: s.id, key, w: progWeek(key), f: prevFatigue(key) };
   captureTrendMeta(state); finishJournal(state);
 }
@@ -3273,7 +3299,7 @@ function viewFatAuto() {
   // Baisse constatée cette semaine : une ancienne, sans séance depuis, ne compte pas
   const down = [...new Map(trends.filter(x => x.trend.state === 'down' && x.trend.rows.at(-1)?.key === key).map(x => [x.e.id, x.e.n])).values()], more = down.length - 2;
   const names = esc(more > 0 ? down.slice(0, 2).join(', ') : down.join(' et ')) + (more > 0 ? ` et ${more} autre${more > 1 ? 's' : ''}` : ''), auto = autoSignals({ down: down.length, change, cut });
-  const perf = down.length > 1 ? names + ' : deux baisses de suite.' : down.length ? `Un seul exercice avec deux baisses de suite : ${names}.` : trends.some(x => !['none', 'protect'].includes(x.trend.state)) ? 'Aucun exercice avec deux baisses de suite cette semaine.' : 'Pas assez de séances pour comparer.';
+  const perf = down.length > 1 ? names + ' : deux baisses de suite.' : down.length ? `Un seul exercice avec deux baisses de suite : ${names}.` : trends.some(x => !['none', 'pause', 'protect'].includes(x.trend.state)) ? 'Aucun exercice avec deux baisses de suite cette semaine.' : 'Pas assez de séances pour comparer.';
   const kg = !cut ? 'Ton objectif n\'est pas « Sèche » : pas de calcul.' : change === null ? 'Pas assez de pesées pour comparer : à toi de voir.' : change ? `${change > 0 ? '+' : '−'}${Math.abs(change).toFixed(1).replace('.', ',')} kg par rapport à la semaine dernière.` : 'Poids stable par rapport à la semaine dernière.';
   return fatBox('perf', 'Performances en baisse', noted ? f.perf : auto.perf, perf) + fatBox('poids', 'Perte de poids de plus de 0,7 kg, en sèche', noted ? f.poids : auto.poids, kg);
 }
@@ -4932,6 +4958,8 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && ev.target.dataset.s && $('[data-a=setup-next]')) { ev.preventDefault(); $('[data-a=setup-next]').click(); }
 });
 
+// « toggle » ne remonte pas : écouté en capture
+document.addEventListener('toggle', ev => { if (ev.target.matches?.('details.coach')) foldCoach(ev.target.open); }, true);
 document.addEventListener('change', ev => {
   const i = ev.target;
   if (i.id==='cycleBlock') { ui.blockFrom=Number(i.value); return render(); }
