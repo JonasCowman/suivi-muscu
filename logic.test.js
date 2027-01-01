@@ -410,12 +410,13 @@ const clone = o => JSON.parse(JSON.stringify(o));
       src.slice(src.indexOf('// ---------- Analytics'),src.indexOf('function muscleStats')) : src);
   }
   run(`
-    db.profile = {start:addDays(wk(),-21),trackedZones:[]};
+    db.profile = {start:addDays(wk(),-28),trackedZones:[]};
     db.program = DEFAULT_PROGRAM; applyProgram();
     const s = P.sessions[0], e = s.ex.find(x=>x.big), sid = s.id;
     ui.sid = sid; ui.open = e.id;
     const make = day => db.logs[day+'|'+sid] = {done:true,light:false,
       ex:{[e.id]:Array.from({length:plannedSets(day,e)},()=>({kg:60,reps:10,done:true,rir:3}))}};
+    make(addDays(wk(),-28)); // plateau : 21 jours au moins
     const oldest = make(addDays(wk(),-21)), middle = make(addDays(wk(),-14)), recent = make(addDays(wk(),-7));
     sessionState(); const goal = JSON.stringify(hintFor(e,sid)), logs = JSON.stringify(db.logs);
     assert.equal(trendFor(e,sid).state,'plateau');
@@ -424,6 +425,8 @@ const clone = o => JSON.parse(JSON.stringify(o));
     assert(viewFocus().includes('Plateau potentiel'));
     assert.equal(JSON.stringify(hintFor(e,sid)),goal);
     assert.equal(JSON.stringify(db.logs),logs);
+    // Trois séances en 14 jours : pas encore un plateau (31/12/2026)
+    delete db.logs[addDays(wk(),-28)+'|'+sid]; assert.equal(trendFor(e,sid).state,'steady');
     const before = recent.ex[e.id], edits = before.map(x=>({kg:x.kg,reps:x.reps,rir:0}));
     edits[0].reps++;
     recent.ex[e.id] = correctedSets(before,edits);
@@ -2278,7 +2281,7 @@ const kneeRehab = o => ({ on: true, since: '2027-01-04', ref: 'Marche', max: 3, 
     db.profile = { start: addDays(wk(), -21), trackedZones: [{ id: 'g', label: 'Fictive', tags: ['joint:genoux'] }] }; db.program = p0; applyProgram();
     const sid = 'mardi', ses = P.sessions.find(s => s.id === sid), get = id => exsOf(ses, db.logs[wk() + '|' + sid]).find(e => (e.orig || e.id) === id), H = id => hintFor(get(id), sid);
     const past = (weeks, o) => { const key = addDays(wk(), -7 * weeks); db.logs[key + '|' + sid] = { start: Date.parse(key) + 1e8, done: true, light: false, ex: Object.fromEntries(ses.ex.map(e => [e.id, Array.from({ length: 3 }, () => ({ kg: 100, reps: rangeFor(progWeek(key), e)[1], rir: 5, done: true }))])), ...o }; return db.logs[key + '|' + sid]; };
-    past(2);
+    past(2, { date: addDays(today(), -8) }); // moins de 14 jours : sinon, reprise sans hausse
     const plain = JSON.stringify(ses.ex.map(e => hintFor(e, sid))), planned = JSON.stringify(db.program);
     assert.strictEqual(H('presse').kg, 105); assert.strictEqual(H('presse').knee, undefined);
     // Activé sans adaptation : hausse différée au premier relevé, exercices non suivis inchangés
@@ -3801,6 +3804,12 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     assert.strictEqual(up('d',{d:[ok]}),'a','dernière page : retour à un exercice oublié'); assert.strictEqual(up('d',{a:A,b:[ok,ok],c:A,d:[ok]}),null);
     assert.strictEqual(L.nextUp([],()=>0,()=>[],{ex:{}},null),null,'séance vide');
   }
+  // ±30 s de repos (V149) : −30 s garde la durée totale, repos en pause compris
+  {
+    const r=()=>({end:100000,total:120,warned:true});
+    assert.deepStrictEqual(L.shiftRest(r(),-30),{end:70000,total:120,warned:true}); assert.deepStrictEqual(L.shiftRest(r(),30),{end:130000,total:150,warned:false});
+    assert.strictEqual(L.shiftRest({...r(),pausedMs:20000},-30).pausedMs,0,'jamais négatif'); assert.strictEqual(L.shiftRest({...r(),pausedMs:20000},30).pausedMs,50000);
+  }
   // Poids cible (V144) : ligne droite, rythme, écart. Poids fictifs
   {
     const g={poids:75,date:'2027-03-11',from:{date:'2026-12-31',poids:80}}, near=(a,b)=>assert.ok(Math.abs(a-b)<1e-9,a+' au lieu de '+b);
@@ -3834,6 +3843,228 @@ assert.deepStrictEqual(best(0, { tags: ['femurs_longs'] }).concat(best(3, { tags
     assert.deepStrictEqual(ids({}),all); assert.deepStrictEqual(ids({[key+'|'+all[0]]:{done:true,ex:{}},[key+'|'+all[1]]:{ex:{}}}),all.slice(1),'seulement ouverte : encore proposée');
     assert.deepStrictEqual(ids({},L.addDays(p.start,-1)),[],'avant le programme'); assert.deepStrictEqual(ids({},day,L.addDays(day,-1)),[],'jour à venir');
     assert.deepStrictEqual(L.lateSessions({logs:{},shifts:[key]},day,L.addDays(day,3)),[],'semaine en pause');
+  }
+  // ---------- Prochaine étape d'un exercice (31/12/2026) : exemples fictifs ----------
+  {
+    const day0='2027-01-04', at=n=>L.addDays(day0,n), eq=assert.deepStrictEqual;
+    // list : [jour, charge, reps, RIR final, plus], next : jour de la séance à venir
+    const run=(list,o={},next)=>{
+      const c={range:[8,12],n:3,inc:2.5,target:'2',...o};
+      const rows=list.map(([d,kg,reps,rir,x={}])=>{
+        const sets=reps.map((r,i)=>({kg:Array.isArray(kg)?kg[i]:kg,reps:r,...(i===reps.length-1&&rir!=null&&{rir}),...(i===reps.length-1&&x.tech===false&&{tech:false})}));
+        return {date:at(d),sets,range:c.range,target:c.target,...x,effort:x.effort||L.effortOf(sets,x.target||c.target)};
+      }), last=rows.at(-1);
+      const base=L.progressionHint(last.sets,{range:c.range,need:c.n,n:c.n,inc:c.inc,past:rows.map(r=>r.sets),efforts:rows.map(r=>r.effort)});
+      const m=L.nextMove(rows,{range:c.range,n:c.n,inc:c.inc,rise:base.kg>Math.max(...last.sets.map(s=>s.kg)),choice:c.choice,fatigue:c.fatigue,phase:c.phase,pause:c.pause,seen:c.seen||rows.map(r=>r.date),today:at(next??list.at(-1)[0]+7)});
+      return {code:m.code,kg:m.text?m.kg:base.kg,target:(m.text?m.target:base.target)?.join('-')??null,m};
+    }, got=(...a)=>{const {code,kg,target}=run(...a);return [code,kg,target];};
+    // Cours normal : objectif habituel, seulement expliqué
+    eq(got([[0,80,[10,10,10],2]]),['base',80,'10-10-11']);
+    assert.match(run([[0,80,[10,10,10],2]]).m.why[0],/10-10-10 à 80 kg.*RIR 2 pour une cible de 2/);
+    // Hausse : objectif au bas de la fourchette, condition inchangée
+    const top=[0,80,[12,12,12],2];
+    eq(got([top]),['load',82.5,'8-8-8']);
+    eq(got([[0,0,[12,12,12],2]]),['load',2.5,'8-8-8'],'lest');
+    eq(got([[0,80,[12,12,12,12],2]],{n:4}),['load',82.5,'8-8-8-8']);
+    eq(got([[0,80,[12,12,12]]])[1],80,'RIR manquant : pas de hausse');
+    eq(got([[0,80,[12,12,12],1]])[1],80,'effort trop élevé : pas de hausse');
+    eq(got([top],{choice:{a:'keep',code:'load'}}),['load',80,'12-12-12'],'attendre avant de monter');
+    // Hausse ratée : un nouvel essai, puis retour, puis une rep de plus par série avant de réessayer
+    const f1=[7,82.5,[7,7,6],0], f2=[14,82.5,[7,7,7],0];
+    eq(got([top,f1]),['retry',82.5,'8-8-8']);
+    eq(got([top,f1],{choice:{a:'back',code:'retry'}}),['back',80,'12-12-12']);
+    eq(got([top,f1,f2]),['back',80,'12-12-12']);
+    eq(got([top,f1,f2],{choice:{a:'keep',code:'back'}}),['retry',82.5,'8-8-8']);
+    eq(got([top,f1,[14,82.5,[7,7,7],0,{move:{a:'keep',code:'back'}}],[21,82.5,[7,7,7],0]])[0],'retry','refus gardé 3 séances');
+    eq(got([top,f1,[14,82.5,[8,8,8],2]]),['base',82.5,'8-8-9'],'réussie au 2e essai');
+    const back=[21,80,[12,12,12],2];
+    eq(got([top,f1,f2,back]),['jump',80,'12-12-13']);
+    eq(got([top,f1,f2,back],{choice:{a:'up',code:'jump'}}),['load',82.5,'8-8-8']);
+    eq(got([top,f1,f2,[21,80,[13,13,13],2]]),['load',82.5,'8-8-8']);
+    // Cran trop grand pour la fourchette
+    eq(got([[0,10,[15,15,15],2]],{range:[10,15]}),['jump',10,'15-15-16']);
+    eq(got([[0,10,[16,16,16],2]],{range:[10,15]}),['load',12.5,'6-6-6']);
+    eq(got([[0,10,[16,16,16],2],[7,12.5,[6,6,6],2]],{range:[10,15]})[0],'base','objectif adapté atteint : pas une hausse ratée');
+    eq(got([[0,10,[15,15,15],2]],{range:[10,15],inc:0.5}),['load',10.5,'10-10-10']);
+    // Recul : baisse isolée ignorée, deux petites baisses stabilisées, 10 % ou baisse durable allégées
+    const r0=[0,100,[10,10,10],2];
+    eq(got([r0,[7,100,[10,9,9],1]]),['base',100,'10-10-11']);
+    eq(got([r0,[7,100,[10,10,9],2],[14,100,[10,9,9],2]]),['steady',100,'10-9-9']);
+    const cut=[r0,[7,100,[10,9,9],1],[14,100,[9,9,8],0]];
+    eq(got(cut),['ease',90,'8-8-8']);
+    eq(got(cut,{choice:{a:'keep',code:'ease'}}),['steady',100,'9-9-8']);
+    eq(got([r0,[7,100,[10,9,9],1],[14,100,[9,9,8],4]])[0],'base','série gardée loin de l’échec : pas un recul');
+    eq(got([r0,[7,100,[10,9,9],2],[14,100,[10,9,9],2],[21,100,[10,9,9],2],[28,100,[10,9,9],2]]),['ease',95,'8-8-8'],'21 jours sous le meilleur total');
+    eq(got([[0,0,[10,10,10],2],[7,0,[10,9,9],1],[14,0,[9,9,8],0]]),['steady',0,'9-9-8'],'poids du corps : pas de baisse de charge');
+    // Arrêt : 14 et 21 jours entre deux séances, comparés au rythme habituel
+    const p=[[0,70,[10,10,10],2],[7,70,[10,10,11],2]];
+    eq(got(p,{},20),['base',70,'10-11-11']);
+    eq(got(p,{},21),['pause',70,'10-10-11']);
+    eq(got(p,{},27),['pause',70,'10-10-11']);
+    eq(got(p,{},28),['resume',62.5,'8-8-8']);
+    eq(got(p,{choice:{a:'keep',code:'resume'}},28),['pause',70,'10-10-11']);
+    eq(got([top],{},14),['pause',80,'12-12-12'],'pas de hausse juste après un arrêt');
+    eq(got([top,f1],{},21),['pause',82.5,'7-7-6']);
+    eq(got([[0,70,[10,10,10],2],[15,70,[10,10,11],2]],{},30),['base',70,'10-11-11'],'une séance tous les 15 jours n’est pas un arrêt');
+    eq(got(p,{seen:[at(0),at(7),at(14)]},21),['base',70,'10-11-11'],'semaine allégée entre les deux : pas un arrêt');
+    eq(got([[0,2.5,[10,10,10],2]],{},21),['resume',2.5,'8-8-8'],'plus petite charge possible');
+    eq(got([[0,0,[10,10,10],2]],{},21),['resume',0,'8-8-8']);
+    // Fourchette plus haute : charge estimée ; un peu plus haute : même charge ; plus basse : règle habituelle
+    const was={range:[10,15]};
+    eq(got([[0,10,[12,12,12],2,was]],{range:[15,20],inc:1}),['range',9,'15-15-15']);
+    eq(got([[0,10,[12,12,12],2,was]],{range:[15,20],inc:1,choice:{a:'keep',code:'range'}}),['base',10,'12-12-13']);
+    eq(got([[0,10,[14,14,14],2,was]],{range:[15,20],inc:1}),['range',10,'15-15-15']);
+    eq(got([[0,20,[15,15,15],2,{range:[15,20]}]],{inc:1}),['load',21,'8-8-8']);
+    eq(got([[0,10,[12,12,12],2,was]],{range:[15,20],inc:1},21),['resume',9,'15-15-15']);
+    // Plateau : 21 jours et 3 essais sans meilleur total, un seul changement à la fois
+    const flat=(n,kg,reps,step=7,from=0)=>Array.from({length:n},(_,i)=>[from+i*step,kg,reps,2]), w={pause:120}, near=flat(4,80,[11,11,11]);
+    eq(got(near.slice(0,3),w)[0],'base','14 jours : trop tôt');
+    eq(got(flat(5,80,[11,11,11],3),w)[0],'base','cinq séances en 12 jours : trop tôt');
+    eq(got(near,w),['rest',80,'11-11-12']); assert.strictEqual(run(near,w).m.rest,15);
+    eq(got(near,{...w,phase:'debutant'}),['low',80,'8-8-8']);
+    eq(got(near),['low',80,'8-8-8'],'superset : repos commun, jamais allongé');
+    eq(got(near,{...w,choice:{a:'keep',code:'rest'}}),['base',80,'11-11-12']); assert.strictEqual(run(near,{...w,choice:{a:'keep',code:'rest'}}).m.rest,undefined);
+    eq(got([11,12,11,12,11].map((x,i)=>[i*7,80,[11,11,x],2]),w)[0],'rest','total qui oscille : plateau');
+    eq(got([...near.slice(0,3),[21,80,[11,11,11],3]],w)[0],'base','réserve gagnée : pas un plateau');
+    eq(got(flat(4,60,[9,9,9]),w),['light',57.5,'8-8-8']);
+    eq(got(flat(4,0,[9,9,9]),w),['low',0,'8-8-8'],'poids du corps');
+    const rested=[...near,[28,80,[11,11,11],2,{move:{a:'follow',code:'rest'}}]];
+    eq(got(rested,w)[0],'base','le nouveau repos a trois semaines pour agir'); assert.strictEqual(run(rested,w).m.rest,15);
+    eq(got([...rested,...flat(3,80,[11,11,11],7,35)],w)[0],'review');
+    eq(got([...rested,...flat(3,80,[11,11,11],7,35)],{...w,choice:{a:'ease',code:'review'}}),['review',72.5,'8-8-8']);
+    const won=[...rested.slice(0,4),[28,80,[12,12,12],2,{move:{a:'follow',code:'rest'}}]];
+    eq(got(won,w),['load',82.5,'8-8-8']); assert.strictEqual(run(won,w).m.rest,15,'repos gardé s’il marche');
+    assert.strictEqual(run(won,{...w,choice:{a:'reset',code:'rest'}}).m.rest,undefined);
+    const lowered=[...near,[28,80,[8,8,8],3,{move:{a:'follow',code:'low'}}]];
+    eq(got(lowered,w)[1],80); eq(got([...lowered,...flat(3,80,[8,8,8],7,35)],w)[0],'review','déjà reparti du bas');
+    // Fatigue, technique, grande réserve
+    eq(got([top],{fatigue:2}),['tired',80,'12-12-12']); eq(got([top],{fatigue:2,choice:{a:'up',code:'tired'}}),['load',82.5,'8-8-8']);
+    eq(got([top],{fatigue:1})[0],'load');
+    eq(got([[0,80,[12,12,12],2,{tech:false}]]),['tech',80,'12-12-12']); eq(got([[0,80,[10,10,11],2,{tech:false}]]),['tech',80,'10-10-11']);
+    eq(L.migrate({v:2,profile:{start:day0},program:DEF,logs:{[day0+'|lundi']:{done:true,ex:{squat:[{kg:1,reps:1,rir:2,tech:false},{kg:1,reps:1,rir:2,tech:'x'}]}}}},DEF,at(1)).logs[day0+'|lundi'].ex.squat,[{kg:1,reps:1,rir:2,tech:false},{kg:1,reps:1,rir:2}]);
+    eq(got([[0,60,[8,8,8],4]]),['wide',60,'8-9-9']); eq(got([[0,60,[8,8,8],4]],{choice:{a:'keep',code:'wide'}}),['wide',60,'8-8-9']);
+    eq(got([[0,60,[8,8,8],3]])[0],'base'); eq(got([top,[7,82.5,[8,8,8],4]]),['base',82.5,'8-8-9'],'jamais juste après une hausse');
+    eq(got([[0,60,[11,12,12],4]]),['base',60,'12-12-12']);
+    eq(got([[0,60,[9,9,8],4]])[0],'base','jamais deux reps de plus sur la même série');
+    eq(run([[0,80,[10,10,11],2]]).m.tier,{kg:80,reps:31,min:24,max:36}); assert.ok(!run([[0,80,[10,10,11],2,{range:[6,9]}]]).m.tier);
+    // Séries inégales ou nombre de séries changé : conseil habituel
+    eq(got([[0,[80,80,75],[10,10,10],2]])[0],'base');
+    eq(got([[0,80,[10,10],2]])[0],'base');
+    assert.strictEqual(L.nextMove([],{range:[8,12],n:3,inc:1}),null);
+    // Choix enregistrés : nettoyés, conservés, absents des anciennes séances
+    eq(L.cleanMove({a:{a:'keep',code:'back',x:1},b:{a:'x',code:'back'},c:{a:'up',code:'x'},'mauvais id':{a:'up',code:'jump'}}),{a:{a:'keep',code:'back'}});
+    eq(L.cleanMove(null),{});
+    const saved=L.migrate({v:2,profile:{start:day0},program:DEF,logs:{[day0+'|lundi']:{done:true,ex:{},move:{squat:{a:'keep',code:'ease'}}},[at(7)+'|lundi']:{done:true,ex:{}}}},DEF,at(14));
+    eq(saved.logs[day0+'|lundi'].move,{squat:{a:'keep',code:'ease'}}); assert.ok(!('move' in saved.logs[at(7)+'|lundi']));
+    eq(L.migrate(JSON.parse(JSON.stringify(saved)),DEF,at(14)).logs,saved.logs,'export puis import');
+    // Cran modifiable
+    for(const v of [0.25,1,1.25,2.5,20]) assert.strictEqual(L.editCheck('inc',v),null);
+    for(const v of [0,0.3,21,NaN,-1]) assert.ok(L.editCheck('inc',v));
+    const ed=L.editEx(DEF,'lundi',0,{inc:1.25}); assert.strictEqual(L.incFor(ed.sessions[0].ex[0]),1.25); eq(L.validateProgram(ed),[]);
+    // Séances fictives au hasard : jamais de hausse sans RIR ni juste après un arrêt, jamais plus d'un cran, toujours une raison
+    let R=7; const rnd=n=>(R=R*48271%2147483647)%n;
+    for(let i=0;i<4000;i++){
+      const range=[[8,12],[10,15],[5,8]][rnd(3)], inc=[0.5,1,2.5,5][rnd(4)], n=2+rnd(3), list=[]; let kg=inc*rnd(30), d=0;
+      for(let j=0,m=1+rnd(8);j<m;j++){ if(!rnd(3)) kg=Math.max(0,kg+inc*(rnd(3)-1)); list.push([d,kg,Array.from({length:n},()=>Math.max(1,range[0]-3+rnd(range[1]-range[0]+6))),rnd(4)?rnd(6):null,rnd(5)?rnd(6)?{}:{move:{a:'follow',code:rnd(2)?'rest':'low'}}:{range:[6,9]}]); d+=1+rnd(9); }
+      const gap=1+rnd(30), last=list.at(-1), fatigue=rnd(3), {m,kg:to,target}=run(list,{range,inc,n,fatigue,pause:rnd(2)?90:undefined,phase:rnd(2)?'debutant':undefined},last[0]+gap);
+      assert.ok(m.why.length && m.why.every(Boolean) && Number.isFinite(to) && to>=0 && !/NaN|undefined|null/.test(JSON.stringify([m.text||'',m.why,m.options.map(o=>o.label)])),JSON.stringify([list,m]));
+      if(target) assert.ok(target.split('-').length===n && target.split('-').every(r=>+r>=1));
+      if(to>last[1]) assert.ok(m.code==='load' && fatigue<2 && last[2].length && last[3]>=2 && to<=last[1]+inc+1e-6 && last[2].every(r=>r>=range[1]));
+      if(['resume','pause','ease','back'].includes(m.code)) assert.ok(to<=last[1] && (to<last[1] || m.code!=='ease'));
+    }
+  }
+  // Lot P3 : machine assistée, ordre, séries à l'échec, charge de départ
+  {
+    const aid='perso-tractions_aide', set=(kg,reps,rir=2)=>({kg,reps,rir,done:true}), sets=(kg,reps,rir)=>reps.map(r=>set(kg,r,rir)), eq=assert.deepStrictEqual;
+    assert.ok(L.isAid(aid) && !L.isAid('tractions'));
+    const v={name:'Tractions',muscle:'dos',sets:3,min:8,max:12,rest:90,step:5,joints:[],patterns:[],kind:'poly'};
+    eq(L.personalExercise(aid,v).id,aid); eq(L.personalExercise(aid,{...v,seconds:true,min:10,max:30}),null);
+    const H=(list,o={})=>L.aidHint(list.at(-1),{range:[8,12],need:3,inc:5,past:list,n:3,efforts:list.map(()=>'up'),...o});
+    eq(L.aidHint([],{range:[8,12]}).kg,null);
+    let h=H([sets(20,[12,12,12])]); eq([h.kg,h.up,h.target],[15,true,[8,8,8]]);
+    h=H([sets(20,[10,10,10])]); eq([h.kg,h.up,h.target],[20,undefined,[10,10,11]]);
+    eq(H([sets(3,[12,12,12])]).kg,0); h=H([sets(0,[12,12,12])]); eq([h.kg,h.up],[0,undefined]); assert.match(h.text,/poids du corps/);
+    for(const o of [{efforts:['hold']},{efforts:['soft']},{efforts:['missing']},{guard:{state:'watch'}},{guard:{state:'ok',exit:true}},{stopped:20},{light:true}]) { const x=H([sets(20,[12,12,12])],o); assert.ok(x.kg===20 && !x.up,JSON.stringify(o)); }
+    eq(H([sets(20,[12,12,12])],{guard:{state:'protect',cut:true}}).kg,25); eq(H([sets(20,[10,10,10])],{stopped:30}).kg,30);
+    const row=(date,kg,reps,o={})=>({date,sets:sets(kg,reps),range:[8,12],target:'2',effort:'up',...o}), M=(rows,o={})=>L.aidMove(rows,{range:[8,12],n:3,inc:5,today:'2026-03-20',seen:rows.map(r=>r.date),...o});
+    let m=M([row('2026-03-13',20,[12,12,12])],{rise:true}); eq([m.code,m.kg,m.target],['load',15,[8,8,8]]);
+    eq(M([row('2026-03-13',20,[12,12,12])],{rise:true,choice:{a:'keep',code:'load'}}).kg,20); eq(M([row('2026-03-13',20,[12,12,12])],{rise:true,fatigue:2}).kg,20);
+    const fail=[row('2026-02-27',20,[12,12,12]),row('2026-03-06',15,[6,6,6]),row('2026-03-13',15,[6,6,6])];
+    eq(M(fail.slice(0,2),{today:'2026-03-13'}).code,'retry'); m=M(fail); eq([m.code,m.kg],['back',20]); eq(M(fail,{choice:{a:'keep',code:'back'}}).kg,15);
+    eq([M([row('2026-02-20',20,[10,10,10])]).code,M([row('2026-02-20',20,[10,10,10])]).kg],['resume',25]); eq(M([row('2026-03-04',20,[10,10,10])]).code,'pause');
+    eq(M([row('2026-03-13',20,[10,10,10])]).tier,{kg:20,aid:true,reps:30,min:24,max:36});
+    // Tendance, historique, records, totaux : moins d'aide = progrès, jamais compté comme un poids soulevé
+    const tr=(kg,reps,k,a=true)=>L.trendRow(sets(kg,reps),3,[8,12],'2',k,a);
+    eq(L.exerciseTrend([tr(20,[10,10,10],'2026-03-02'),tr(15,[10,10,10],'2026-03-09')]).state,'up');
+    eq(L.exerciseTrend([tr(20,[10,10,10],'2026-03-02'),tr(15,[10,10,10],'2026-03-09',false)].map(r=>({...r,aid:undefined}))).state,'steady');
+    eq(L.exerciseTrend([tr(10,[10,10,10],'2026-03-02'),tr(15,[10,10,10],'2026-03-09'),tr(20,[10,10,10],'2026-03-16')]).state,'down');
+    eq([tr(20,[10,10,10],'x').best,tr(20,[10,10,10],'x').volume],[0,0]);
+    const logs={'2026-03-02|a':{done:true,ex:{[aid]:sets(20,[10,10,10])}},'2026-03-09|a':{done:true,ex:{[aid]:[set(15,9),set(15,8),set(20,10)]}}}, rows=L.performanceRows(logs,aid), rec=L.exRecords(rows);
+    eq([rows[0].kg,rows[0].low,rows[0].volume],[15,20,0]); eq([rec.kg,rec.reps],[15,9]);
+    eq(L.sessionTonnage([{id:aid},{id:'presse'}],{ex:{[aid]:sets(20,[10]),presse:sets(50,[10])}},()=>1),500);
+    eq(L.warmupFor([{id:aid,muscles:{dos:1}}],0),[]);
+    // Ordre : premier, suivant, superset ; un ajout ou un retrait n'est pas un déplacement
+    const ex=['a','b','c'].map(id=>({id}));
+    eq(L.orderStep(ex,'a'),{at:1,to:'last'}); eq(L.orderStep(ex,'c'),{at:3,to:'first'}); eq(L.orderStep([ex[0]],'a'),null);
+    eq(L.orderStep([{id:'a',pair:true},ex[1],ex[2]],'b').pair,true); eq(L.orderStep([{id:'p',cat:'postural'},...ex],'a').to,'last');
+    eq([L.movedIn(ex,[ex[2],ex[0],ex[1]],'c'),L.movedIn(ex,[ex[2],ex[0],ex[1]],'a'),L.movedIn(ex,[ex[1],ex[2]],'c'),L.movedIn(ex,[{id:'z'},...ex],'c'),L.movedIn(ex,ex,'b')],[true,true,false,false,false]);
+    // Bloqué depuis 6 semaines, puis déplacé : plus de jugement pendant 3 semaines, puis de nouveau
+    const wk=i=>new Date(Date.UTC(2026,0,5+7*i)).toISOString().slice(0,10), stuck=(c,at)=>Array.from({length:c},(_,i)=>row(wk(i),50,[10,10,10],{moved:i===at})), N=(rows,o={})=>L.nextMove(rows,{range:[8,12],n:3,inc:2.5,pause:90,today:wk(rows.length),seen:rows.map(r=>r.date),...o});
+    eq(N(stuck(7)).code,'review'); m=N(stuck(7),{moved:true}); eq(m.code,'base'); assert.match(m.why.join(),/3 semaines/);
+    eq(N(stuck(9,7)).code,'base'); eq(N(stuck(11,7)).code,'review');
+    const drop=[[10,10,10],[9,9,9],[8,8,8]].map((r,i)=>row(wk(i),50,r)); eq(N(drop).code,'ease'); drop[1].moved=true; eq(N(drop).code,'base');
+    // Séries à RIR 0 : 70 % de RIR notés au moins, séries « Arrêt » exclues
+    const S=(rirs,o={})=>({'2026-03-02|a':{ex:{presse:rirs.map(rir=>({kg:50,reps:8,done:true,...(rir!==null&&{rir}),...o}))}}}), F=r=>L.failShare(S(r),'2026-03-02');
+    eq(F([0,0,1,2,2,2,2,null,null,null]),{n:10,noted:7,fail:2,pct:29}); eq(F([0,0,1,2,2,2,null,null,null,null]).pct,null);
+    eq(L.failShare(S([0],{stop:true}),'2026-03-02').n,0); eq(L.failShare(S([0]),'2026-03-09').pct,null); eq(L.failShare(S([0]),'2026-03-02',()=>true).n,0);
+    // Charge de départ : arrondie en dessous, jamais plus lourde que la série connue à reps égales
+    eq(L.startLoad({kg:50,reps:10,rir:2},8,2.5),47.5); eq(L.startLoad({kg:50,reps:19,rir:2},8,2.5),null); eq(L.startLoad({kg:0,reps:8,rir:0},8,2.5),null); eq(L.startLoad({kg:1,reps:5,rir:0},8,2.5),null);
+    for(let r=1;r<=15;r++) for(const inc of [1,2.5]) { const k=L.startLoad({kg:60,reps:r,rir:0},r,inc); assert.ok(k<60 && Math.abs(k/inc-Math.round(k/inc))<1e-6); }
+  }
+  // Même règle par les fonctions de l'appli : objectif, « Pourquoi ? », choix, suivi des genoux inchangé
+  {
+    const vm=require('vm'), ctx=vm.createContext({assert,structuredClone,CIQUAL:[],bodySvg:()=>'',navigator:{},localStorage:{getItem:()=>null}});
+    for(const name of ['logic','programme-defaut','catalogue','app']){
+      const src=require('fs').readFileSync(__dirname+'/'+name+'.js','utf8');
+      vm.runInContext(name==='app'?src.slice(0,src.indexOf('document.addEventListener')):src,ctx);
+    }
+    vm.runInContext(`{
+      db.profile={start:addDays(wk(),-28),trackedZones:[]}; db.program=JSON.parse(JSON.stringify(DEFAULT_PROGRAM)); applyProgram();
+      const sid='mardi', ses=P.sessions.find(s=>s.id===sid), e=ses.ex.find(x=>x.id==='presse'), H=()=>hintFor(e,sid), range=rangeFor(week(),e), n=plannedSets(wk(),e);
+      const add=(w,ago,kg,reps,o={})=>db.logs[addDays(wk(),-7*w)+'|'+sid]={start:5,date:addDays(today(),-ago),done:true,light:false,trendMeta:{presse:{n,range:range.join('-'),target:'2'}},ex:{presse:Array.from({length:n},()=>({kg,reps,rir:5,done:true}))},...o};
+      const same=(a,b)=>assert.strictEqual(JSON.stringify(a),JSON.stringify(b));
+      add(1,7,100,range[1]); ui.sid=sid; ui.open='presse';
+      same([H().move.code,H().kg,H().target],['load',105,Array(n).fill(range[0])]);
+      const page=viewFocus(); assert.match(page,/Pourquoi \\?/); assert.match(page,/Rester à 100 kg/); assert.match(page,/Arrête-toi à/);
+      logFor(wk(),sid).move={presse:{a:'keep',code:'load'}}; same([H().kg,H().target],[100,Array(n).fill(range[1])]); assert.match(viewFocus(),/Reprendre la proposition/);
+      delete db.logs[wk()+'|'+sid].move;
+      // Repos ajouté sur un plateau : dans l'étiquette et le chrono, noté à la 1re série, oublié si elle est annulée
+      db.logs={}; for(let i=1;i<=4;i++) add(i,7*i,100,range[1]-1); Object.values(db.logs).forEach(l=>l.ex.presse.forEach(x=>x.rir=2));
+      if(H().move.code==='rest'){
+        assert.match(viewFocus(),new RegExp('Repos '+mmss(e.rest+15))); assert.match(viewFocus(),/Décharge ponctuelle/);
+        const l=logFor(wk(),sid); l.ex.presse=[{kg:100,reps:9,done:true}]; rememberMove(l,e,sid); same(l.move,{presse:{a:'follow',code:'rest'}}); same(H().move.rest,15);
+        l.ex.presse[0].done=false; rememberMove(l,e,sid); same(l.move,{}); delete db.logs[wk()+'|'+sid];
+      } else assert.fail(JSON.stringify(H().move));
+      // Séance terminée : prochains objectifs repliés
+      { db.logs={}; add(1,7,100,range[1]); const l=add(0,0,100,range[0]); assert.match(viewNextGoals(wk(),exsOf(ses,l),sid,l),/<details[^>]*><summary>Prochains objectifs/); assert.doesNotMatch(viewNextGoals(wk(),exsOf(ses,l),sid,l),/NaN|undefined/); }
+      // Arrêt : semaine allégée comptée comme une séance faite
+      db.logs={}; add(4,25,100,range[1]); same([H().move.code,H().kg],['resume',90]); assert.ok(!volumeFits(H()));
+      add(2,12,60,8,{light:true}); same(H().move.code,'load');
+      // Suivi des genoux : conseil d'avant, sans proposition
+      db.logs={}; add(1,7,100,range[1]); db.rehab={on:true,ref:'Marche',max:3,ids:['presse'],phase:0,phases:[{n:'A',adj:{}}]};
+      const knee=hintFor(exsOf(ses,{}).find(x=>x.id==='presse'),sid); same([knee.kg,knee.move],[100,undefined]);
+      // Dernière série sans RIR : question posée une fois, pas en semaine allégée ni avant la dernière série
+      delete db.rehab; const asked=[]; showRir=(id,i)=>asked.push(id+i);
+      const log=logFor(wk(),sid); log.start=6; log.ex.presse=Array.from({length:n},()=>({kg:100,reps:8,done:true}));
+      askLastRir('presse',0); same(asked,[]); askLastRir('presse',n-1); same(asked,['presse'+(n-1)]);
+      log.ex.presse[n-1].rir=2; askLastRir('presse',n-1); delete log.ex.presse[n-1].rir; log.light=true; askLastRir('presse',n-1); same(asked.length,1);
+      // Lot P3 dans l'appli : ordre proposé sur un blocage de 6 semaines, machine assistée, charge de départ
+      db.logs={}; db.profile.since=''; for(let i=1;i<=7;i++) add(i,7*i,100,range[0]+1); Object.values(db.logs).forEach(l=>l.ex.presse.forEach(x=>x.rir=2));
+      same(H().move.code,'review'); assert.match(viewFocus(),/Changer l’ordre/);
+      { const old=structuredClone(ses); old.ex=[...old.ex.filter(x=>x.id!=='presse')]; old.ex.splice(ses.ex.findIndex(x=>x.id==='presse')?0:1,0,structuredClone(ses.ex.find(x=>x.id==='presse')));
+        for(const l of Object.values(db.logs)) l.recorded=old; same(H().move.code,'base'); assert.match(H().move.why.join(),/3 semaines/); assert.ok(trendFor(e,sid).state!=='plateau'); }
+      { db.logs={}; assert.match(viewFocus(),/Estimer ma charge de départ/); assert.doesNotMatch(viewFocus(),/NaN|undefined/); }
+    }`,ctx);
   }
   console.log('logic ok');
 })().catch(e => { console.error(e); process.exit(1); });

@@ -21,12 +21,11 @@
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.45 Barlow,-apple-system,"Segoe UI",sans-serif}
 button,input,select{font-family:inherit}
-h1,h2,.disp,.pill,.ringtxt b,#rest .t,.metric b,b,input[type=number]{font-family:'Barlow Condensed',Barlow,sans-serif}
+h1,h2,.disp,.pill,#rest .t,.metric b,b,input[type=number]{font-family:'Barlow Condensed',Barlow,sans-serif}
 h1{letter-spacing:.2px;font-weight:700!important;font-size:24px!important}
 h2{text-transform:uppercase;letter-spacing:.06em;font-size:13px!important;color:var(--mut)}
 .disp{font-weight:600;font-size:20px;letter-spacing:.2px}
 input[type=number]{font-weight:700;font-size:17px}
-.ringtxt b{font-size:44px!important;font-weight:700!important}
 #view{padding:calc(env(safe-area-inset-top) + 14px) 16px 150px;max-width:520px;margin:0 auto}
 h1{font-size:21px;font-weight:600;margin:4px 0 2px}
 h2{font-size:16px;font-weight:600;margin:22px 0 10px}
@@ -199,16 +198,19 @@ table.sets.ss-a{border-left:3px solid var(--acc)}table.sets.ss-b{border-left:3px
 .metric{background:var(--card2);border-radius:10px;padding:10px}
 .metric b{display:block;font-size:19px}
 #rest{position:fixed;left:0;right:0;bottom:calc(62px + env(safe-area-inset-bottom));display:none;justify-content:center;padding:8px}
-#rest .in{background:var(--card);border:1px solid var(--acc-d);border-radius:16px;padding:10px 14px;display:flex;align-items:center;gap:14px;max-width:488px;width:100%}
-#rest svg{flex:none}#rest button{white-space:nowrap}@media(max-width:359px){#rest .in{gap:8px;padding:10px}#rest button{padding:10px}}
-#rest .body{flex:1;min-width:0}#rest .top{display:flex;align-items:center;gap:8px}#restL{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#bigL{max-width:118px;text-align:center;font-size:13px;line-height:1.3;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}@media(max-width:359px){#bigL{max-width:104px}}
-#rest .t{flex:1;font-size:24px;font-weight:600;font-variant-numeric:tabular-nums}
+#rest .in{background:var(--card);border:1px solid var(--acc-d);border-radius:16px;padding:8px 14px 10px;max-width:488px;width:100%;display:grid;grid-template-columns:1fr auto;gap:6px 10px;align-items:center}
+#rest .t{font-size:34px;line-height:1;font-weight:700;font-variant-numeric:tabular-nums}
+#rest .line{grid-column:1/-1;height:8px;border-radius:7px;background:var(--line);overflow:hidden}#restBar{height:100%;border-radius:7px;background:var(--acc)}
+#rest .nx{grid-column:1/-1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#rest .acts{display:flex;gap:8px;grid-row:1;grid-column:2}#rest button{white-space:nowrap;padding:10px}
+/* Page exercice : grand panneau au-dessus des boutons du bas */
+#rest.big{padding:0}#rest.big .in{display:block;max-width:520px;border-width:1px 0 0;border-radius:20px 20px 0 0;padding:8px 16px 12px;box-shadow:0 -10px 30px #0009;text-align:center}
+#rest.big .t{font-size:104px}#rest.big .line{height:14px;margin:6px 0 10px}
+#rest.big .nx{font-size:19px;font-weight:600;line-height:1.3;margin-bottom:10px;white-space:normal;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+#rest.big .acts{display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px}#rest.big button{min-height:54px;font-size:18px}
+#rest.over .acts{display:none}#rest.over .t{color:var(--ok)}#rest.over #restBar{background:var(--ok)}#rest.big.over .nx{margin-bottom:0}
+@media(max-height:620px){#rest.big .t{font-size:72px}#rest.big button{min-height:46px}#rest.big .nx{font-size:17px}}
 .warnchip{display:inline-block;margin-top:8px;font-size:13px;padding:4px 9px;border-radius:7px;border:1px solid var(--acc-d);color:var(--acc);background:#2a2213}
-.timer{display:flex;align-items:center;justify-content:space-between;margin:18px 0}
-.ring{position:relative;width:180px;height:180px}
-@media(max-width:359px){.timer button{padding:10px;white-space:nowrap}.ring,.ring svg{width:150px;height:150px}}
-.ringtxt{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center}
-.ringtxt b{font-size:38px;font-weight:600;font-variant-numeric:tabular-nums}
 .bottom{position:fixed;left:0;right:0;bottom:0;display:flex;gap:10px;padding:10px 16px calc(12px + env(safe-area-inset-bottom));background:var(--bg);border-top:1px solid var(--line)}
 .bottom button{padding:14px}
 body.focus nav,body.trial nav{display:none!important}
@@ -300,6 +302,7 @@ nav svg{width:22px;height:22px}
 .pe-panel .pe-ses {display:flex;justify-content:space-between;align-items:center;width:100%;margin-bottom:8px;overflow-wrap:anywhere}
 .pe-panel .pe-ses .mut {white-space:normal;text-align:right}
 .pe-panel .cfgchk {display:flex;align-items:center;gap:10px}
+.tier{margin:10px 0}.tier .bar{margin-top:6px}
 .pe-tools {display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
 .pe-tools button {flex:auto;min-height:44px}
 .report summary{display:flex;align-items:center;gap:10px;min-height:44px;cursor:pointer}
@@ -363,8 +366,10 @@ nav svg{width:22px;height:22px}
 <body>
 <main id="view"></main>
 <div id="rest"><div class="in">
-  <svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="28" fill="none" stroke="#2e323c" stroke-width="5"/><circle id="ring" cx="32" cy="32" r="28" fill="none" stroke="#f59e0b" stroke-width="5" stroke-linecap="round" stroke-dasharray="175.9" stroke-dashoffset="0" transform="rotate(-90 32 32)"/></svg>
-  <div class="body"><div class="top"><div class="t" id="restT">0:00</div><button data-a="rest-add">+30 s</button><button data-a="rest-skip">Passer</button></div><div class="mut" id="restL">Repos</div></div>
+  <div class="t" id="restT">0:00</div>
+  <div class="line" aria-hidden="true"><div id="restBar"></div></div>
+  <div class="nx" id="restL">Repos</div>
+  <div class="acts"><button data-a="rest-cut" aria-label="Enlever 30 secondes de repos">−30 s</button><button data-a="rest-skip">Passer</button><button data-a="rest-add" aria-label="Ajouter 30 secondes de repos">+30 s</button></div>
 </div></div>
 <div id="restSr" class="sr" role="status"></div>
 <nav>
@@ -374,12 +379,12 @@ nav svg{width:22px;height:22px}
   <button data-tab="stats"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Progrès</button>
   <button data-tab="prof"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4-6 8-6s7 2 8 6"/></svg>Profil</button>
 </nav>
-<script src="ciqual.js?v=148"></script>
-<script src="logic.js?v=148"></script>
-<script src="programme-defaut.js?v=148"></script>
-<script src="catalogue.js?v=148"></script>
-<script src="body-data.js?v=148"></script>
-<script src="body.js?v=148"></script>
-<script src="app.js?v=148"></script>
+<script src="ciqual.js?v=152"></script>
+<script src="logic.js?v=152"></script>
+<script src="programme-defaut.js?v=152"></script>
+<script src="catalogue.js?v=152"></script>
+<script src="body-data.js?v=152"></script>
+<script src="body.js?v=152"></script>
+<script src="app.js?v=152"></script>
 </body>
 </html>

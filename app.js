@@ -86,6 +86,18 @@ function hintFor(e, sid, key = wk()) {
   if (others.some(x => hintOne(x, sid, key).rise)) hint.text += ' Un seul exercice à la fois.';
   return hint;
 }
+// Fourchette du jour d'une séance passée ; jours où l'exercice a été fait avant la séance k, semaines allégées comprises
+const rangeThen = (t, e) => { const r = String(db.logs[t.k].trendMeta?.[e.id]?.range || '').split('-').map(Number); return r.length === 2 && r.every(Number.isFinite) ? r : rangeFor(progWeek(t.key), e); };
+function seenDays(id, k) {
+  const now = db.logs[k]?.start || Infinity;
+  return [...new Set(Object.entries(db.logs).filter(([x, l]) => x !== k && x.slice(0, 10) <= k.slice(0, 10) && !(l.start > now) && doneSets(l.ex[id]).length).map(([x, l]) => calendarDate(l) || x.slice(0, 10)))].sort();
+}
+const inPair = (sid, id) => { const ex = P.sessions.find(s => s.id === sid)?.ex || [], i = ex.findIndex(x => x.id === id); return i >= 0 && !!(ex[i].pair || ex[i - 1]?.pair); };
+// Changements de place d'un exercice : un par séance de keys (comparée à la précédente), puis un pour le programme actuel. Une même séance du programme seulement
+function placeShifts(keys, id, sid) {
+  const at = k => (db.logs[k].recorded || P.sessions.find(s => s.id === k.split('|')[1]))?.ex || [], all = keys.filter(k => k.endsWith('|' + sid)), now = P.sessions.find(s => s.id === sid)?.ex || [];
+  return [...keys.map(k => { const i = all.indexOf(k); return i > 0 && movedIn(at(all[i - 1]), at(k), id); }), !!all.length && movedIn(at(all.at(-1)), now, id)];
+}
 function hintOne(e, sid, key) {
   const found = pastTimes(db.logs, e, sid, key, Date.now()), kept = kneePast(found, db.logs, e, sid, db.rehab, key, Date.now(), db.daily), all = kept.filter(t=>{
     if (!e.big || e.noFail || e.plan) return true;
@@ -98,7 +110,7 @@ function hintOne(e, sid, key) {
   const target = t => (db.logs[t.k].knees?.adj && db.logs[t.k].trendMeta?.[e.id]?.target) || rirFor(progWeek(t.key), e, prevFatigue(t.key));
   const { past, efforts, guard: alert } = applyGuard(all, all.map(t => effortOf(t.sets, target(t))), guardOf(e, sid, key));
   const last = past[past.length - 1];
-  const hint = progressionHint(last && last.sets, { range: rangeFor(progWeek(key), e), need: last ? setsFor(progWeek(last.key), e, prevFatigue(last.key)) : e.s, inc: incFor(e), light: light(key), past: past.map(t => t.sets), efforts, guard: alert, n: plannedSets(key, e), unit: e.unit, stopped: last?.stopped });
+  const aid = isAid(e.id), hint = (aid ? aidHint : progressionHint)(last && last.sets, { range: rangeFor(progWeek(key), e), need: last ? setsFor(progWeek(last.key), e, prevFatigue(last.key)) : e.s, inc: incFor(e), light: light(key), past: past.map(t => t.sets), efforts, guard: alert, n: plannedSets(key, e), unit: e.unit, stopped: last?.stopped });
   if (found.length && !kept.length && !e.unit) {
     const kg = Math.max(...found.at(-1).sets.map(s => s.kg));
     hint.text = `Charge à trouver, légère et contrôlée. Avant l'adaptation : ${kg ? fmt(kg) + ' kg' : 'poids du corps'}.`;
@@ -118,16 +130,27 @@ function hintOne(e, sid, key) {
     hint.text='Reprise progressive. Ajuste la charge au RIR cible, sans hausse.';
   }
   hint.blockAdvice = ease || light(key) || alert.state !== 'ok' || alert.exit;
+  // Hausse, échec, recul, arrêt ou nouvelle fourchette (choix de l'utilisateur, 31/12/2026). Jamais sur un exercice suivi pour les genoux
+  const log = db.logs[key + '|' + sid];
+  if (last && !hint.blockAdvice && last.stopped === undefined && !e.unit && !e.jump && !e.rehab && !e.plan) {
+    const moved = placeShifts(past.map(t => t.k), e.orig || e.id, sid), move = (aid ? aidMove : nextMove)(past.map((t, i) => ({ date: calendarDate(db.logs[t.k]) || t.key, sets: t.sets, range: rangeThen(t, e), target: db.logs[t.k].trendMeta?.[e.id]?.target || target(t), effort: efforts[i], move: db.logs[t.k].move?.[e.id], moved: moved[i] })),
+      { range: rangeFor(progWeek(key), e), n: plannedSets(key, e), inc: incFor(e), moved: moved.at(-1), rise: aid ? !!hint.up : hint.kg > Math.max(...last.sets.map(s => s.kg)), choice: log?.volume?.[e.id] === 'load' ? { a: 'up', code: 'jump' } : log?.move?.[e.id],
+        fatigue: prevFatigue(key), phase: practicePhase(db.profile.since, today())?.key, pause: inPair(sid, e.id) ? undefined : e.rest,
+        today: (log && sessionStartDay(log)) || (key > wk() ? key : today()), seen: seenDays(e.id, key + '|' + sid) });
+    if (move) { hint.move = move; if (move.text) Object.assign(hint, { kg: move.kg, target: move.target, text: move.text, noRir: false }); }
+  }
   // Suivi des genoux, en dernier : objectif retenu si une règle plus prudente ne le retient pas déjà. Aucune série ajoutée ni étalonnage
   if (e.rehab) {
     const p = planOn(), knee = strictest(kneeVerdict(db.logs, db.rehab, e, sid, key, Date.now(), db.daily), p && !p.pause && planNow()), only = !hint.blockAdvice;
     // Semaine allégée ou reprise progressive : leur charge ne lit pas last.stopped
     if ((e.plan || p) && hint.kg > last?.stopped) Object.assign(hint, { kg: last.stopped, target: null, text: `Pas plus de ${kneeKg(last.stopped)}, charge de ta dernière séance arrêtée ou douloureuse. Aucune hausse.` });
+    if (aid) { delete hint.move; return { ...hint, ...(last && { kg: Math.max(hint.kg, ...last.sets.map(s => s.kg || 0)), target: null, noRir: false, text: 'Même aide que la dernière fois, mêmes reps, sans la baisser.' }), knee, kneeOnly: only, blockAdvice: true }; }
     const step = e.plan && (e.jump || (only && knee.state !== 'review')) && planHint(e, last, db.logs[last?.k]);
     return { ...(step || (only ? capHint(hint, knee, last, plannedSets(key, e), e.unit) : hint)), ...(e.rehab.hold && last && { kg: Math.max(...last.sets.map(s => s.kg || 0)) }), knee, kneeOnly: only, blockAdvice: true };
   }
   const choice=db.logs[key+'|'+sid]?.plateau?.[e.id];
   if (choice?.action==='ease' && !hint.blockAdvice) {
+    delete hint.move;
     hint.kg=choice.target;
     hint.text='Décharge ponctuelle choisie · repère −10 % : '+String(choice.target).replace('.',',')+' kg. Saisis la charge réellement utilisée.';
     hint.target=null;
@@ -136,14 +159,14 @@ function hintOne(e, sid, key) {
   // Série ajoutée dans cette séance (choix de l'utilisateur, 20/12/2026) : même charge, haut de fourchette puis bas sur la nouvelle
   if (db.logs[key+'|'+sid]?.volume?.[e.id]==='add' && last && !hint.blockAdvice) {
     const kg=last.sets[0]?.kg;
-    hint.kg=kg; hint.cut=false;
+    hint.kg=kg; hint.cut=false; delete hint.move;
     hint.target=addedSetTarget(rangeFor(progWeek(key),e),plannedSets(key,e));
     hint.text='Série ajoutée : objectif '+hint.target.join('-')+(kg?' à '+fmt(kg)+' kg.':' au poids du corps.');
   }
   // Série retirée dans cette séance : un palier de plus, on repart en bas de fourchette comme après une hausse de charge
   if (db.logs[key+'|'+sid]?.volume?.[e.id]==='cut' && last && !hint.blockAdvice) {
     const kg=last.sets[0]?.kg;
-    hint.kg=+(kg+incFor(e)).toFixed(2); hint.cut=false; hint.target=null;
+    hint.kg=+(kg+incFor(e)).toFixed(2); hint.cut=false; hint.target=null; delete hint.move;
     hint.text='Série retirée : '+plannedSets(key,e)+' séries à '+fmt(hint.kg)+' kg'+(kg?'':' de lest')+', repars à '+rangeFor(progWeek(key),e)[0]+' reps.';
   }
   return hint;
@@ -151,10 +174,11 @@ function hintOne(e, sid, key) {
 
 // Changer le nombre de séries : exercice du programme à n séries, bilan de fatigue récent à 0 ou 1 signal, sans protection,
 // semaine normale, pas de modification prévue, dernière séance sans « Arrêt »
+const volumeFits = hint => !hint.blockAdvice && !MOVE_FIRST.includes(hint.move?.code);
 function volumeReady(e, s, log, key, n) {
   const f = db.fatigue[key] || db.fatigue[addDays(key, -7)];
-  return s.ex.some(x => x.id === e.id) && e.s === n && plannedSets(key, e) === n && !!f && f.count <= 1 && !light(key) &&
-    !db.pendingEdit && !log.plateau?.[e.id] && !hintFor(e, s.id, key).blockAdvice &&
+  return !isAid(e.id) && s.ex.some(x => x.id === e.id) && e.s === n && plannedSets(key, e) === n && !!f && f.count <= 1 && !light(key) &&
+    !db.pendingEdit && !log.plateau?.[e.id] && (!log.move?.[e.id] || log.move[e.id].a === 'follow') && volumeFits(hintFor(e, s.id, key)) &&
     pastTimes(db.logs, e, s.id, key, Date.now()).at(-1)?.stopped === undefined; // séance arrêtée : ni série de plus, ni séries plus lourdes
 }
 
@@ -219,6 +243,7 @@ function volumeActions(e, s, log) {
 
 function bestByWeek(exId) {
   const out = {};
+  if (isAid(exId)) return out;
   for (const [k, log] of Object.entries(db.logs)) {
     const key = k.split('|')[0];
     for (const s of doneSets(log.ex[exId])) if (s.kg > 0 && s.reps > 0) out[key] = Math.max(out[key] || 0, e1rm(s.kg, s.reps));
@@ -394,6 +419,7 @@ function trendFor(e, sid, key = wk(), logs = db.logs) {
   // Inclure le bilan articulaire du jour, même après la dernière séance terminée.
   const g = guard(logs, kneeZones(db.profile.trackedZones || [], e), e, sid, addDays(key,7), Date.now(), plannedSets, exsOf), history = [];
   const shared = sharedExercise(P,e);
+  let place;
   for (const k of g.order) {
     const [day, id] = k.split('|'), log = logs[k];
     if (g.before[k] !== 'ok') { history.length = 0; continue; }
@@ -408,6 +434,8 @@ function trendFor(e, sid, key = wk(), logs = db.logs) {
       if (log.done || log.start || doneSets(log.ex[e.id]).length) history.push(null);
       continue;
     }
+    // Place changée dans la séance : la comparaison repart de zéro
+    if (id === sid) { if (place && movedIn(place, session.ex, e.orig || e.id)) history.length = 0; place = session.ex; }
     const meta = log.trendMeta?.[e.id];
     const range = rangeFor(w,item), n = plannedSets(day,item);
     if (e.big && !e.noFail && [w,progWeek(key)].some(i=>mesoOf(i).adapt?.kind==='force') &&
@@ -415,14 +443,24 @@ function trendFor(e, sid, key = wk(), logs = db.logs) {
     const savedRange = typeof meta?.range === 'string' ? meta.range.split('-').map(Number) : null;
     const row = trendRow(log.ex[e.id], Number.isInteger(meta?.n) ? meta.n : n,
       savedRange?.length === 2 && savedRange.every(Number.isFinite) ? savedRange : range,
-      typeof meta?.target === 'string' ? meta.target : rirFor(w,item,f), day);
+      typeof meta?.target === 'string' ? meta.target : rirFor(w,item,f), day, isAid(e.id));
     // Jour réel affiché : une semaine démarrée en avance range la séance sous le lundi suivant
     history.push(row && {...row, date:calendarDate(log) || day});
   }
+  if (place && movedIn(place, P.sessions.find(x => x.id === sid)?.ex || [], e.orig || e.id)) history.length = 0;
   const trend = exerciseTrend(history, { protection: g.state, fatigue, light: light(key) });
   const last = trend.rows.at(-1);
   if (g.state === 'ok' && last && !light(key) && (last.n !== plannedSets(key,e) || last.range !== rangeFor(progWeek(key),e).join('-'))) return exerciseTrend([]);
   return trend;
+}
+
+// Repos ajouté ou retour en bas de fourchette suivi : noté dès la 1re série validée, oublié si plus aucune ne l'est
+function rememberMove(log, e, sid) {
+  if (log.done || !e) return;
+  const old = log.move?.[e.id];
+  if (!doneSets(log.ex[e.id]).length) { if (old?.a === 'follow') delete log.move[e.id]; return; }
+  const code = old ? '' : hintFor(e, sid).move?.code;
+  if (code === 'rest' || code === 'low') (log.move ||= {})[e.id] = { a: 'follow', code };
 }
 
 // Une entrée par exercice dans le journal de séance. Aucun conseil inventé à la relecture.
@@ -511,7 +549,7 @@ function plateauActions(e,s,log,w,t) {
   }
   // Nombre de séries changé pour cette séance : pas de décharge en plus
   if(t.state!=='plateau' || VOLUME_SETS[log.volume?.[e.id]]) return '';
-  const options=plateauOptions(t,hintFor(e,s.id).blockAdvice,busy);
+  const options=plateauOptions(t,!volumeFits(hintFor(e,s.id)),busy); // plateau vu par nextMove() : choix sous « Pourquoi ? »
   if(!options) return '';
   const button=(v,label)=>'<button data-a="plateau" data-ex="'+e.id+'" data-v="'+v+'">'+esc(label)+'</button>';
   const variants=swapOptions(e,s,log,w);
@@ -533,10 +571,10 @@ function trendCard(e, s, log, w) {
     const line = (label,fn) => `<tr><th style="text-align:left">${label}</th>${rows.map(r => '<td>'+esc(fn(r))+'</td>').join('')}</tr>`;
     h += '<table style="width:100%;font-size:13px;text-align:right"><caption>Séances terminées</caption>' +
       line('Date', r => shortDate(r.date)) +
-      line('Charge (kg)', r => r.kg === null ? 'Mixte' : r.kg ? num(r.kg) : 'Corps') +
+      line(isAid(e.id) ? 'Aide (kg)' : 'Charge (kg)', r => r.kg === null ? 'Mixte' : r.kg ? num(r.kg) : 'Corps') +
       line('Répétitions', r => r.reps) + line('RIR moyen', r => num(r.rir)) + line('RIR min.', r => num(r.min)) +
-      line('RIR cible', r => r.target || '—') + line('Volume (kg)', r => num(r.volume || null)) +
-      line(lex('rm','1RM estimé'), r => num(r.best || null)) + line('Dernière série vs 1re (rép.)', r => r.gap === null ? '—' : r.gap > 0 ? '+'+r.gap : r.gap) + '</table>';
+      line('RIR cible', r => r.target || '—') + (isAid(e.id) ? '' : line('Volume (kg)', r => num(r.volume || null)) +
+      line(lex('rm','1RM estimé'), r => num(r.best || null))) + line('Dernière série vs 1re (rép.)', r => r.gap === null ? '—' : r.gap > 0 ? '+'+r.gap : r.gap) + '</table>';
     if (rows.some(r => r.rir === null)) h += '<p>RIR incomplet : pour les séances concernées, seules les charges et les répétitions sont comparées.</p>';
     if (rows.some(r => r.calibrated)) h += '<p>Pour comparer les séances, ce tableau s’arrête au point d’estimation de chaque étalonnage. L’historique inclut toutes les répétitions.</p>';
   }
@@ -578,6 +616,14 @@ function beforeWork(key, s, log) {
   return viewPlanNote(s.id) + (kneeSids(P, db.rehab).includes(s.id) ? viewIso() : '') + viewKneePre(s, log) + (soon ? `<div class="banner mid"><b>⚠ Séance genou trop proche</b><br>${esc(soon)}</div>` : '');
 }
 
+// Séance terminée : prochains objectifs, repliés pour garder un écran court. Rien si la semaine suivante n'est pas connue
+function viewNextGoals(key, exs, sid, log) {
+  const next = addDays(key, 7);
+  if (key !== wk() || db.pendingEdit || db.next || next < mondayOf(P.start) || cycleState(next, db.shifts) === 'over') return '';
+  const list = exs.filter(e => e.unit !== 's' && !e.jump && doneSets(log.ex[e.id]).length && plannedSets(next, e)).map(e => ({ e, hint: hintFor(e, sid, next) }));
+  if (!list.length) return '';
+  return `<details class="more card"><summary>Prochains objectifs</summary>${list.map(({ e, hint }) => `<div style="padding:8px 0;border-top:1px solid var(--line)"><b>${esc(e.n)}</b><div>${esc(hint.text)}</div></div>`).join('')}<p class="mut">Peut encore changer selon ton bilan de fatigue.</p></details>`;
+}
 function viewWork() {
   if (ui.focus) return viewFocus();
   const { key, w, f, sid, s, log, exs, pages, pct } = sessionState();
@@ -596,12 +642,13 @@ function viewWork() {
     return `<button class="${cls} row rowbtn" data-a="focus-ex" data-ex="${e.id}"><span class="dot ${nDone >= n ? 'done' : ''}"></span>${tag ? `<span class="ssb ssb-${tag.toLowerCase()}" aria-hidden="true">${tag}</span>` : ''}<div style="flex:1">${esc(e.n)}${e.unit === "s" ? "" : trendBadge(trendFor(e,sid))}</div><span class="mut">${nDone}/${n} · ${n} x ${rangeTxt(r)}${e.unit === 's' ? ' s' : ''}</span></button>`;
   };
   for (const pg of pages) h += pg.length === 2 ? `<div class="card ssbox" role="group" aria-label="Superset : ${esc(pg[0].n)} et ${esc(pg[1].n)}"><div class="sslab">Superset</div>${line(pg[0], 'ssline', 'A')}${line(pg[1], 'ssline', 'B')}</div>` : line(pg[0], 'card');
+  if (log.done) h += viewNextGoals(key, exs, sid, log);
   h += `<button class="${log.done ? '' : 'ghost'}" style="width:100%;margin-top:8px" data-a="finish">${log.done ? 'Séance terminée ✓' : 'Terminer la séance'}</button>`;
   if (log.start && !log.done) h += `<button class="ghost" style="width:100%;min-height:44px;margin-top:8px;color:var(--danger)" data-a="cancel-session">Annuler la séance</button>`;
   return h + viewJoints(log);
 }
 
-// Page séance : un exercice, ou un superset (A et B, séries alternées), grand chrono circulaire
+// Page séance : un exercice, ou un superset (A et B, séries alternées)
 function viewFocus() {
   const { key, w, f, sid, s, log, exs, pages, pct } = sessionState();
   const pi = pages.findIndex(p => p.some(e => e.id === ui.open)), page = pages[pi];
@@ -619,7 +666,7 @@ function viewFocus() {
   for (const x of info) h += exHead(x, { s, log, w, f, sid, two, ssr });
   for (const x of info) h += warmTable(x, exs, log);
   for (const { e } of info) if (e.plan && !e.jump && !log.done && tempoSteps(e.tempo, 1).length) h += `<button class="ghost swapbtn" data-a="tempo" data-ex="${e.id}" aria-haspopup="dialog">Guide de tempo</button>`;
-  if (!two) h += info[0].e.unit === 's' ? `<div class="sethead t" aria-hidden="true"><span></span><span style="text-align:center">secondes</span><span></span><span></span><span></span></div>` : info[0].e.jump ? `<div class="sethead j" aria-hidden="true"><span></span><span style="text-align:center">reps</span><span></span><span></span></div>` : `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">kg</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
+  if (!two) h += info[0].e.unit === 's' ? `<div class="sethead t" aria-hidden="true"><span></span><span style="text-align:center">secondes</span><span></span><span></span><span></span></div>` : info[0].e.jump ? `<div class="sethead j" aria-hidden="true"><span></span><span style="text-align:center">reps</span><span></span><span></span></div>` : `<div class="sethead" aria-hidden="true"><span></span><span style="text-align:center">${isAid(info[0].e.id) ? 'aide kg' : 'kg'}</span><span></span><span style="text-align:center">reps</span><span style="text-align:center">RIR</span><span></span></div>`;
   for (const [k, i] of order) {
     const x = info[k];
     if (i === 1 && !log.done) h += `<div role="status" data-advice="${esc(x.e.id)}">${seriesAdvice(x.e, x.sets, x.hint)}</div>`;
@@ -634,17 +681,15 @@ function viewFocus() {
   h += `<div id="holdsr" class="sr" aria-live="polite"></div>`;
   for (const x of info) {
     const st = setStats(x.sets.slice(0, x.n), x.e.unit);
-    h += `${ui.err[x.e.id] ? `<div class="err">${x.tag ? x.tag + ' · ' : ''}${esc(ui.err[x.e.id])}</div>` : ''}${x.e.unit === 's' || x.e.jump ? '' : `<div class="exsum">${x.tag ? `<span class="ssb ssb-${x.tag.toLowerCase()}" aria-hidden="true">${x.tag}</span> ` : ''}Volume total : <b>${fmt(st.volume)} kg</b> · ${lex('rm', 'e1RM')} max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`}`;
+    h += `${ui.err[x.e.id] ? `<div class="err">${x.tag ? x.tag + ' · ' : ''}${esc(ui.err[x.e.id])}</div>` : ''}${x.e.unit === 's' || x.e.jump || isAid(x.e.id) ? '' : `<div class="exsum">${x.tag ? `<span class="ssb ssb-${x.tag.toLowerCase()}" aria-hidden="true">${x.tag}</span> ` : ''}Volume total : <b>${fmt(st.volume)} kg</b> · ${lex('rm', 'e1RM')} max : <b>${st.best ? fmt(st.best) + ' kg' : '—'}</b></div>`}`;
   }
   for (const x of info) h += exFoot(x, { s, log, w, two });
   // Muscles de la page : le plus fort coefficient de chaque muscle
   const em = {};
   for (const x of info) for (const [m, k] of Object.entries(x.e.muscles || exMuscles(x.e.id))) em[m] = Math.max(em[m] || 0, k);
   h += `<div class="row" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px"><div style="display:flex;gap:4px">${bodySvg(sex(), 'front', em, null, 46)}${bodySvg(sex(), 'back', em, null, 46)}</div><div style="flex:1"><div class="mut">Muscles travaillés</div>${Object.entries(em).map(([m, k]) => `<div${k < 1 ? ' class="mut"' : ''}>${esc(MUSCLES[m])}${k < 1 ? ' (secondaire)' : ''}</div>`).join('')}</div></div></div>`;
-  const rest = two ? ssr : info[0].e.rest;
-  h += `<div class="timer"><button data-a="rest-skip">Passer</button><div class="ring"><svg viewBox="0 0 180 180" width="180" height="180" aria-hidden="true"><circle cx="90" cy="90" r="80" fill="none" stroke="#242730" stroke-width="10"/><circle id="bigRing" cx="90" cy="90" r="80" fill="none" stroke="#f59e0b" stroke-width="10" stroke-linecap="round" stroke-dasharray="502.7" stroke-dashoffset="0" transform="rotate(-90 90 90)"/></svg><div class="ringtxt"><b id="bigT" data-rest="${rest}">${mmss(rest)}</b><span class="mut" id="bigL">Temps de repos</span></div></div><button data-a="rest-add">+30 s</button></div>`;
   const last = pi === pages.length - 1;
-  h += `<div class="bottom"><button class="${cur ? 'primary' : ''}" data-a="next-set" style="flex:1">${cur ? 'Terminer la série' : two ? 'Superset terminé ✓' : 'Exercice terminé ✓'}</button><button class="${cur ? '' : 'primary'}" data-a="next-ex" style="flex:1">${last ? 'Terminer la séance' : 'Suivant'}</button></div>`;
+  h += `<div class="bottom"><button class="${cur ? 'primary' : ''}" data-a="next-set" style="flex:1">${cur ? 'Terminer la série' : two ? 'Superset terminé ✓' : 'Exercice terminé ✓'}</button><button class="${cur ? '' : 'primary'}" data-a="next-ex" style="flex:1">${last ? 'Terminer la séance' : 'Suivant'}</button></div><div id="restRoom"></div>`;
   return h;
 }
 
@@ -658,13 +703,55 @@ function exHead({ e, tag, n, r, hint }, { s, log, w, f, sid, two, ssr }) {
   const al = guardOf(e, sid), names = esc(al.labels.join(', '));
   if (al.state === 'protect') h += `<div class="banner high" style="margin:10px 0 0"><b>Mode Protection${hint.cut ? ' (-10 %)' : ''} : amplitude contrôlée / variante sécurisée</b><br>Zone : ${names}. Sortie : « Rien » au check-in d'une séance complète, sans arrêt.</div>`;
   if (al.state === 'watch') h += `<div class="banner mid" style="margin:10px 0 0">Gêne signalée à la dernière séance : ${names}. Charge maintenue.</div>`;
-  h += `<div><span class="tag c">${n} x ${rangeTxt(r)}${sec ? ' s' : ''}</span>${sec || e.jump ? '' : lex('rir', `RIR visé ${rirFor(w, e, f)} · dernière série`, 'tag c')}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${e.plan ? `<span class="tag">Rééducation · étape ${stepId(e.level, e.step)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest)}</span>`}</div>`;
+  h += `<div><span class="tag c">${n} x ${rangeTxt(r)}${sec ? ' s' : ''}</span>${sec || e.jump ? '' : lex('rir', `RIR visé ${rirFor(w, e, f)} · dernière série`, 'tag c')}${e.tempo ? `<span class="tag">Tempo ${esc(e.tempo)}</span>` : ''}${e.plan ? `<span class="tag">Rééducation · étape ${stepId(e.level, e.step)}</span>` : ''}${two && tag === 'A' ? '<span class="tag">Sans repos</span>' : `<span class="tag">Repos ${mmss(two ? ssr : e.rest + (hint.move?.rest || 0))}</span>`}</div>`;
   if (hint.knee && !log.done) h += `<div class="banner ${PLAN_STATES[hint.knee.state][0]}" style="margin:10px 0 0"><b>${PLAN_STATES[hint.knee.state][1]}</b><br>${esc(hint.knee.text)}</div>`;
   h += `<div class="goalpill">${esc(hint.text)}</div>`;
-  if (hint.noRir && !hint.blockAdvice && !log.done && !isRir((log.ex[e.id] || [])[n - 1]?.rir)) h += `<div class="banner mid" style="margin:10px 0 0"><b>⚠ Hausse de charge en attente</b><br>Tu as atteint le haut de la fourchette, mais le RIR de la dernière série n’a pas été noté. Refais l’objectif et note-le aujourd’hui : la hausse sera proposée si l’effort est dans la cible.</div>`;
-  if (!sec) h += volumeActions(e, s, log);
+  const volume = sec ? '' : volumeActions(e, s, log);
+  if (!log.done) h += moveWhy(e, log, hint, volume);
+  if (hint.noRir && !hint.blockAdvice && !log.done && !isRir((log.ex[e.id] || [])[n - 1]?.rir)) h += `<div class="banner mid" style="margin:10px 0 0"><b>⚠ ${isAid(e.id) ? 'Baisse de l’aide' : 'Hausse de charge'} en attente</b><br>Tu as atteint le haut de la fourchette, mais le RIR de la dernière série n’a pas été noté. Refais l’objectif et note-le aujourd’hui : la ${isAid(e.id) ? 'baisse' : 'hausse'} sera proposée si l’effort est dans la cible.</div>`;
+  if (!log.done && hint.kg === null && !hint.blockAdvice && !sec && !e.jump && !e.rehab && !e.plan && !isAid(e.id) && !doneSets(log.ex[e.id]).length) h += viewStart(e, log, r);
+  h += volume;
   if (plateauTop(e, s, log, w)) h += trendCard(e, s, log, w);
   return h + `</div>`;
+}
+
+// Première fois : charge de départ estimée à partir d'une série connue, jamais d'un test maximal. Remplit la 1re série, modifiable
+function viewStart(e, log, r) {
+  const sets = doneSets(lastReference(db.logs, e.id)?.sets).filter(s => s.kg > 0 && isRir(s.rir)), known = sets[0] || {}, got = ui.start?.id === e.id && log.ex[e.id]?.[0]?.kg === ui.start.kg;
+  return `<details class="more" data-start${got ? ' open' : ''}><summary>Estimer ma charge de départ</summary>${got ? `<div class="banner info">Départ estimé : ${kgNum(ui.start.kg)} kg pour ${r[0]} reps. Ajuste dès la 1re série.</div>` : ''}<p class="mut" style="margin:6px 0">Seulement si tu connais déjà une série de cet exercice. Ne fais pas de test maximal. Pas pour un exercice au poids du corps ou lesté.</p>
+    <div class="grid2"><label class="mut">Charge (kg)<input type="number" inputmode="decimal" min="0" step="any" data-sl="kg" value="${esc(known.kg ?? '')}"></label><label class="mut">Reps faites<input type="number" inputmode="numeric" min="1" max="20" data-sl="reps" value="${esc(known.reps ?? '')}"></label></div>
+    <label class="mut" style="display:block;margin-top:8px">Reps encore possibles<select data-sl="rir" style="width:100%;min-height:44px;font:inherit;color:var(--txt);background:var(--bg);border:1px solid var(--field);border-radius:8px;padding:8px">${[0, 1, 2, 3, 4].map(v => `<option${known.rir === v ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+    <p class="err" role="alert"></p><div class="pe-tools"><button data-a="start-load" data-ex="${esc(e.id)}">Calculer et remplir la 1re série</button></div></details>`;
+}
+
+const kgNum = v => String(v).replace('.', ',');
+// Avancée dans le palier : reps de la dernière séance, du bas au haut de la fourchette à cette charge
+function tierBar(t) {
+  if (!t || t.max <= t.min) return '';
+  const pct = Math.max(0, Math.min(100, Math.round(100 * (t.reps - t.min) / (t.max - t.min))));
+  return `<div class="tier"><div class="row"><span>Palier ${t.aid ? aidName(t.kg) : t.kg ? 'à ' + kgNum(t.kg) + ' kg' : 'au poids du corps'}</span><b>${t.reps} / ${t.max} reps</b></div><div class="bar" aria-hidden="true"><div style="width:${pct}%"></div></div></div>`;
+}
+
+// « Pourquoi ? » : raison de l'objectif, et autre choix tant qu'aucune série n'est validée. Un seul bloc de choix : la série de plus ou de moins passe devant
+function moveWhy(e, log, hint, volume) {
+  const m = hint.move;
+  if (!m) return '';
+  const chosen = log.move?.[e.id]?.a !== 'follow' && log.move?.[e.id], free = !doneSets(log.ex[e.id]).length && !volume, btn = (v, label, code = '', a = 'move') => `<button data-a="${a}" data-v="${v}" data-code="${code}" data-ex="${esc(e.id)}">${esc(label)}</button>`;
+  let order = '', opts = !free ? '' : chosen ? btn('undo', 'Reprendre la proposition') : m.options.map(o => btn(o.a, o.label, o.code)).join('');
+  // Plateau : décharge d'une séance et variantes, comme avant
+  if (free && !chosen && MOVE_STALL.includes(m.code)) {
+    const { target } = plateauOptions({ state: 'plateau', rows: [{ kg: m.tier?.kg }] }, false, false), { s, w } = sessionState();
+    if (target) opts += btn('ease', `Décharge ponctuelle · −10 % (${kgNum(target)} kg)`, '', 'plateau');
+    if (swapOptions(e, s, log, w)?.length) opts += btn('swap', 'Voir les variantes compatibles', '', 'plateau');
+    // Bloqué depuis 6 semaines : changer l'ordre, jamais tout seul. Pas pour un débutant
+    const o = m.code === 'review' && !e.orig && practicePhase(db.profile.since, today())?.key !== 'debutant' && orderStep(s.ex, e.id);
+    if (o) {
+      order = o.pair ? 'Cet exercice est en superset : sépare-le d’abord dans « Modifier le programme » si tu veux le changer de place.'
+        : `${o.to === 'last' ? 'Tu fais cet exercice en premier : tu peux l’essayer en fin de séance.' : `Tu fais cet exercice en position ${o.at} : tu peux l’essayer en premier, quand tu es frais.`} Garde le nouvel ordre 3 semaines avant de juger.`;
+      if (!o.pair) opts += btn(o.to, 'Changer l’ordre', '', 'order');
+    }
+  }
+  return `<details class="more"><summary>Pourquoi ?${opts ? ' · Modifier' : ''}</summary>${chosen ? '<p>Tu as modifié la proposition pour cette séance.</p>' : ''}${m.why.map(t => `<p style="margin:6px 0">${esc(t)}</p>`).join('')}${order && `<p style="margin:6px 0">${esc(order)}</p>`}${tierBar(m.tier)}${opts ? `<div class="pe-tools">${opts}</div>` : ''}</details>`;
 }
 
 // Tendance avec un choix de plateau : gardée au-dessus des séries, il se fait avant la 1re
@@ -682,7 +769,7 @@ function exFoot({ e, tag }, { s, log, w, two }) {
 
 // Séries W d'un exercice de la page (superset : repérées A ou B)
 function warmTable({ e, tag, sets, hint }, exs, log) {
-  if (e.unit==='s' || e.jump) return '';
+  if (e.unit==='s' || e.jump || isAid(e.id)) return '';
   const warm = warmupFor(exs, exs.indexOf(e),log), wDone = log.warm?.[e.id] || [], wKg = sets[0]?.kg ?? hint.kg;
   const name = `Échauffement${tag ? ` · ${tag} ${esc(e.n)}` : ''}`;
   const add = !log.done && warm.length<6 ? `<button class="ghost warm-add" data-a="warm-edit" data-ex="${e.id}" aria-label="Ajouter une série d’échauffement · ${esc(e.n)}">+ ${warm.length?'Ajouter':name}</button>` : '';
@@ -709,7 +796,7 @@ function adviceText(e, sets, hint) {
   const target = rirFor(progWeek(wk()), e, prevFatigue(wk()));
   const advice = firstSetAdvice(e, sets, target, hint.blockAdvice && !hint.kneeOnly);
   if (!advice) return '';
-  return `RIR ${rirLabel(sets[0])} dès la 1re série, pour une cible de ${target} à la dernière. Tu peux réduire la charge de 5 à 10 %.`;
+  return `RIR ${rirLabel(sets[0])} dès la 1re série, pour une cible de ${target} à la dernière. Tu peux ${isAid(e.id) ? 'ajouter un cran d’aide' : 'réduire la charge de 5 à 10 %'}.`;
 }
 function seriesAdvice(e, sets, hint) {
   const text = adviceText(e,sets,hint);
@@ -731,7 +818,7 @@ function calibrationReady(e,sets,n,hint,log,f) {
     && !sets[n-1]?.done && doneSets(sets.slice(0,n-1)).length===n-1 && !sets.slice(0,n).some(s=>s.stop);
 }
 
-function showRir(id,i,startTest=false) {
+function showRir(id,i,startTest=false,after) {
   const {key,log,exs,sid,f,w}=sessionState(), e=exs.find(x=>x.id===id);
   if (!e || e.unit==='s') return;
   const sets=log.ex[id] || (log.ex[id]=[]), x=setAt(sets,i), n=plannedSets(key,e);
@@ -741,7 +828,7 @@ function showRir(id,i,startTest=false) {
   const dlg=document.createElement('dialog');
   dlg.className='hist-dialog rir-dialog';
   dlg.setAttribute('aria-labelledby','rir-title');
-  dlg.onclose=()=>dlg.remove();
+  dlg.onclose=()=>{ dlg.remove(); after?.(); };
   const button=(action,text,cls='')=>`<button type="button" class="${cls}" data-rir="${action}">${text}</button>`;
   const title=text=>`<div class="row"><span class="rir-caption">${esc(e.n)} · Série ${i+1}</span>${button('close','Fermer','ghost mut')}</div><h1 id="rir-title">${text}</h1>`;
   function screen(html) {
@@ -767,6 +854,7 @@ function showRir(id,i,startTest=false) {
       (!x.done && kg.value && count ? `<div class="tag c">Ton choix valide ${esc(kg.value)} kg × ${esc(count)} reps</div>` : '')+
       '<p class="mut">Même charge, même amplitude, sans pause. Ces sensations varient selon la personne et l’exercice.</p>'+
       '<p class="mut">'+(i===n-1?'Dernière série : RIR visé '+esc(rirFor(w,e,f))+'.':'RIR visé '+esc(rirFor(w,e,f))+' à la dernière série. Cette série peut garder plus de réserve.')+'</p>';
+    if (i===n-1 && !e.rehab && !e.plan && !e.jump) html+=`<label class="cfgchk"><input type="checkbox" data-tech${x.tech===false?' checked':''}><span>Technique dégradée sur cette série</span></label>`;
     for (let v=choices.length-1; v>=0; v--) {
       const value=v===choices.length-1?v+'+':String(v);
       html+=button(value,`<b>${value}</b><span>${choices[v]}</span>`,'rir-choice rir-'+v+(rirLabel(x)===value?' selected':''));
@@ -820,7 +908,9 @@ function showRir(id,i,startTest=false) {
       button('close','Retour à la séance','primary rir-wide')+button('test','Corriger les valeurs','ghost rir-wide'));
   }
   function commit(value,calibration,why) {
-    delete x.stop; delete x.why; delete x.rir; delete x.rirPlus; delete x.rirUnknown; delete x.calibration;
+    const tech=dlg.querySelector('[data-tech]');
+    delete x.stop; delete x.why; delete x.rir; delete x.rirPlus; delete x.rirUnknown; delete x.calibration; delete x.tech;
+    if (tech?.checked && value!=='clear' && value!=='stop') x.tech=false;
     if (calibration) x.calibration=calibration;
     if (value==='stop') { x.stop=true; if (why) x.why=why; }
     else if (value==='?') x.rirUnknown=true;
@@ -885,7 +975,7 @@ const setGoal = (hint, r, i) => hint.target?.[i] ?? rangeTxt(r);
 function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
   const x = sets[i] || {}, sec = e.unit === 's', who = two ? `, ${esc(e.n)}` : '';
   let h = `<div class="set-row${sec ? ' t' : e.jump ? ' j' : ''}${isCur ? ' cur' : ''}${two ? ' ss-' + tag.toLowerCase() : ''}">`;
-  if (two) h += `<div class="sr-cap" aria-hidden="true"><span class="ssb ssb-${tag.toLowerCase()}">${tag}</span> S${i + 1} · ${esc(e.n)} · ${sec ? 'secondes' : 'kg × reps · RIR'}</div>`;
+  if (two) h += `<div class="sr-cap" aria-hidden="true"><span class="ssb ssb-${tag.toLowerCase()}">${tag}</span> S${i + 1} · ${esc(e.n)} · ${sec ? 'secondes' : (isAid(e.id) ? 'aide' : 'kg') + ' × reps · RIR'}</div>`;
   h += `<div class="sr-top"><span class="sr-n">${two ? tag + (i + 1) : 'S' + (i + 1)}</span>`;
   const ph = setGoal(hint, r, i);
   // Durée, ou saut (e.jump) : ni charge ni RIR
@@ -900,7 +990,7 @@ function setRow({ e, tag, r, sets, hint }, i, isCur, two) {
     return h + `</div>`;
   }
   const kg = setKg(sets, hint, i);
-  h += `<input ${x.calibration?'readonly':''} type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="Charge en kg, série ${i + 1}${who}"><span class="x" aria-hidden="true">×</span><input ${x.calibration?'readonly':''} type="number" inputmode="numeric" min="0" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}${who}"><button class="rir-pick${isRir(x.rir)?' rir-'+x.rir:''}" data-a="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR série ${i+1}${who} · ${rirLabel(x)}" aria-haspopup="dialog">${rirLabel(x)}</button><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}${who}">${x.done ? '✓' : ''}</button></div>`;
+  h += `<input ${x.calibration?'readonly':''} type="number" inputmode="decimal" step="0.5" min="0" value="${esc(kg)}" data-in="kg" data-ex="${e.id}" data-i="${i}" aria-label="${isAid(e.id) ? 'Aide' : 'Charge'} en kg, série ${i + 1}${who}"><span class="x" aria-hidden="true">×</span><input ${x.calibration?'readonly':''} type="number" inputmode="numeric" min="0" placeholder="${ph}" value="${esc(x.reps ?? '')}" data-in="reps" data-ex="${e.id}" data-i="${i}" aria-label="Reps, série ${i + 1}${who}"><button class="rir-pick${isRir(x.rir)?' rir-'+x.rir:''}" data-a="rir" data-ex="${e.id}" data-i="${i}" aria-label="RIR série ${i+1}${who} · ${rirLabel(x)}" aria-haspopup="dialog">${rirLabel(x)}</button><button class="check ${x.done ? 'on' : ''}" data-a="set" data-ex="${e.id}" data-i="${i}" aria-pressed="${!!x.done}" aria-label="Valider la série ${i + 1}${who}">${x.done ? '✓' : ''}</button></div>`;
   return h + `</div>`;
 }
 
@@ -1107,7 +1197,7 @@ function toggleWarm(id, i) {
     if (rest) startRest(rest);
     else ui.rest=null;
   }
-  save(); render();
+  save(); render(); clearRest();
 }
 
 // Range un champ de la ligne de série. « Arrêt » n'est pas un nombre : il va dans stop, pas dans rir
@@ -1147,6 +1237,7 @@ function toggleSet(exId, i) {
   if (sec && x.reps > 600) { ui.err[exId] = 'Durée de 600 s au plus.'; return render(); }
   delete ui.err[exId];
   x.done = !x.done;
+  rememberMove(log, sessionState().exs.find(e => e.id === exId), ui.sid);
   if (i === 0) rememberStart(log,sessionState().exs.find(e=>e.id===exId),ui.sid);
   if (x.done) {
     if (!log.start) beginLog(log);
@@ -1156,9 +1247,23 @@ function toggleSet(exId, i) {
     // Repos du superset = celui de B, même si A est validée après B ; A seule (B sans cette série) : son propre repos
     const nB = isA ? plannedSets(key, pg[1]) : 0;
     // Repos du superset : pairRest de A, sinon celui de B (ssRest) ; A seule (B sans cette série) : son propre repos
-    if (!(isA && ssNoRest(true, i, nB, log.ex[pg[1].id]))) startRest(pg.length === 2 && (!isA || i < nB) ? ssRest(pg[0], pg[1]) : pg[0].rest);
+    if (!(isA && ssNoRest(true, i, nB, log.ex[pg[1].id]))) startRest(pg.length === 2 && (!isA || i < nB) ? ssRest(pg[0], pg[1]) : pg[0].rest + (hintFor(pg[0], ui.sid).move?.rest || 0));
   }
-  save(); render();
+  save(); render(); clearRest();
+  if (x.done) askLastRir(exId, i);
+}
+// Dernière série validée sans RIR : la fenêtre s'ouvre seule, un toucher suffit (choix de l'utilisateur, 31/12/2026). Fermer = plus tard.
+// Superset : demandé après B, pour A puis B. Pas en semaine allégée, où le RIR ne change pas la suite
+function askLastRir(exId, i) {
+  const { key, log, pages } = sessionState(), page = pages.find(p => p.some(e => e.id === exId)) || [];
+  if (log.done || log.light || i !== plannedSets(key, page.find(e => e.id === exId)) - 1) return;
+  const last = page.map(e => ({ e, i: plannedSets(key, e) - 1 })).filter(({ e, i }) => e.unit !== 's' && !e.jump && i >= 0);
+  if (last.some(({ e, i }) => !log.ex[e.id]?.[i]?.done)) return;
+  const ask = list => {
+    const next = list.find(({ e, i }) => { const x = log.ex[e.id][i]; return x.done && !x.stop && !x.rirUnknown && !isRir(x.rir); });
+    if (next) showRir(next.e.id, next.i, false, () => ask(list.slice(list.indexOf(next) + 1)));
+  };
+  ask(last);
 }
 
 // ---------- Suivi des genoux ----------
@@ -1891,24 +1996,28 @@ function tick() {
   // Carte du niveau 0 restée ouverte après minuit : elle porte encore sur le jour où elle a été dessinée
   const iso = $('#isoDay');
   if (iso) iso.textContent = ui.drawn === today() ? '' : 'Prises du ' + new Date(ui.drawn + 'T12:00:00').toLocaleDateString('fr-FR', { day: 'numeric', month: 'long' });
-  const big = $('#bigT'), left = ui.rest ? Math.max(0, Math.round((ui.rest.pausedMs ?? (ui.rest.end - Date.now())) / 1000)) : 0;
+  const left = ui.rest ? Math.max(0, Math.round((ui.rest.pausedMs ?? (ui.rest.end - Date.now())) / 1000)) : 0;
   if (ui.rest && restWarn(left, ui.rest.total, ui.rest.warned)) { ui.rest.warned = true; if (navigator.vibrate) navigator.vibrate(150); beep(660, [0]); sayRest('Encore 10 secondes'); }
   if (ui.rest && left === 0) { ui.rest = null; ui.restEnd = Date.now(); if (navigator.vibrate) navigator.vibrate([300, 150, 300]); beep(); sayRest('C\'est reparti'); }
-  const over = !ui.rest && Date.now() - ui.restEnd < 15000; // "C'est reparti" reste affiché 15 s
-  if (big) {
-    big.textContent = ui.rest ? mmss(left) : over ? 'GO' : mmss(+big.dataset.rest);
-    $('#bigL').textContent = over ? 'C\'est reparti' : ui.rest?.pausedMs ? 'Repos en pause' : ui.rest?.next || 'Temps de repos';
-    $('#bigRing').setAttribute('stroke', over ? '#10b981' : '#f59e0b');
-    $('#bigRing').setAttribute('stroke-dashoffset', ui.rest ? (502.7 * (1 - left / ui.rest.total)).toFixed(1) : '0');
+  // Page exercice (#restRoom) : grand panneau, « GO » affiché 15 s à la fin. Ailleurs : bandeau compact, pendant le repos seulement
+  const room = $('#restRoom'), over = !!room && !ui.rest && Date.now() - ui.restEnd < 15000, show = !!ui.rest || over;
+  el.style.display = show ? 'flex' : 'none';
+  if (show) {
+    el.classList.toggle('big', !!room); el.classList.toggle('over', over);
+    el.style.bottom = room ? $('.bottom').offsetHeight + 'px' : ''; // barre du bas plus haute sur écran étroit
+    $('#restT').textContent = over ? 'GO' : (ui.rest.pausedMs ? 'Ⅱ ' : '') + mmss(left);
+    $('#restL').textContent = over ? 'C\'est reparti' : ui.rest.next || 'Repos';
+    $('#restBar').style.width = (over ? 100 : Math.min(100, 100 * left / ui.rest.total)).toFixed(1) + '%';
   }
-  // Petit chrono tant que le grand n'est pas visible (écran plus long avec les séries W)
-  const r = big && big.getBoundingClientRect(), seen = r && r.top >= 0 && r.bottom <= $('.bottom').getBoundingClientRect().top;
-  el.style.display = ui.rest && !seen ? 'flex' : 'none';
-  if (ui.rest) {
-    $('#restT').textContent = (ui.rest.pausedMs ? 'Ⅱ ' : '') + mmss(left);
-    $('#restL').textContent = ui.rest.next || 'Repos';
-    $('#ring').setAttribute('stroke-dashoffset', (175.9 * (1 - left / ui.rest.total)).toFixed(1));
-  }
+  // Place sous la page : tout reste atteignable en défilant derrière le panneau
+  if (room) room.style.height = show ? el.offsetHeight + 'px' : '0';
+}
+// Série validée : la série suivante ne reste pas cachée derrière le panneau
+function clearRest() {
+  const row = $('.set-row.cur'), el = $('#rest');
+  if (!ui.rest || !row || !$('#restRoom')) return;
+  const hid = row.getBoundingClientRect().bottom + 12 - el.getBoundingClientRect().top;
+  if (hid > 0) window.scrollBy(0, hid);
 }
 // iPhone : pas de vibration, et le son ne part que s'il a été débloqué par un toucher
 let ac = null;
@@ -2414,7 +2523,7 @@ function stopScan() {
 
 // ---------- Analytics ----------
 const historyDate = r => (r.dated ? '' : 'Semaine du ') + frDate(r.date);
-const loadLabel = kg => kg === 0 ? 'PDC' : String(kg).replace('.',',')+' kg';
+const loadLabel = (kg, id = '') => isAid(id) ? aidName(kg) : kg === 0 ? 'PDC' : String(kg).replace('.',',')+' kg';
 // Saut : ni charge ni RIR. Étape du programme guidé ce jour-là, '' hors du programme
 const isJump = id => !!planDef(id, LIBRARY)?.jump;
 const stepOf = ({ knees }, id) => (knees?.plan && (!id || knees.plan.ids.includes(id)) ? stepId(knees.plan.level, knees.plan.step) : '');
@@ -2427,30 +2536,30 @@ function performanceCard(r, prev) {
   return `<div class="card" data-history="${esc(r.k)}">
     <div class="row"><div><b>${esc(historyDate(r))}</b><div class="mut">${esc(session)}${db.logs[r.k].plateau?.[r.id]?.action==='ease'?' · Décharge ponctuelle':''}${r.light?' · Allégée':''}${r.adapted?' · Adaptée':''}${r.adapted && step?' · étape '+step:''}${r.edited?' · Corrigée':''}</div></div>
     </div><div class="pe-tools"><button class="ghost" data-a="date-edit" data-k="${esc(r.k)}">Modifier la date</button><button class="ghost" data-a="history-edit" data-k="${esc(r.k)}">Modifier les séries</button></div>
-    <div class="hist-sets">${r.sets.map((s,i)=>`<div class="hist-set"><small>Série ${i+1}</small><strong>${esc(s.reps)}</strong>${jump?'':s.kg===0?lex('pdc','PDC'):esc(loadLabel(s.kg))}<small>${s.stop?lex('stop','Arrêt'):jump?'rép.':'RIR '+rirLabel(s)}</small></div>`).join('')}</div>
+    <div class="hist-sets">${r.sets.map((s,i)=>`<div class="hist-set"><small>Série ${i+1}</small><strong>${esc(s.reps)}</strong>${jump?'':s.kg===0 && !isAid(r.id)?lex('pdc','PDC'):esc(loadLabel(s.kg,r.id))}<small>${s.stop?lex('stop','Arrêt'):jump?'rép.':'RIR '+rirLabel(s)}</small></div>`).join('')}</div>
     ${r.sets.filter(s=>s.calibration).map(s=>`<p class="mut">Étalonnage après ${s.calibration.mark} reps · RIR estimé ${s.calibration.guess} · observé ${s.reps-s.calibration.mark}</p>`).join('')}
-    <div class="row"><b>${esc(r.reps)} rép.${change}</b><span class="mut">${r.volume ? fmt(r.volume)+' kg au total':jump?'':'Poids du corps'}</span></div></div>`;
+    <div class="row"><b>${esc(r.reps)} rép.${change}</b><span class="mut">${r.volume ? fmt(r.volume)+' kg au total':jump || isAid(r.id)?'':'Poids du corps'}</span></div></div>`;
 }
 
 // Écart entre la première et la dernière séance normale (ni allégée ni adaptée) : charge d'abord, répétitions à charge et séries égales. rows : de la plus récente à la plus ancienne
 function performanceChange(rows) {
   const normal = rows.filter(r => !r.light && !r.adapted), b = normal[0], a = normal[normal.length - 1];
   if (!b || a === b) return 'Le premier écart s\'affichera à la prochaine séance.';
-  const kg = b.kg - a.kg, reps = b.sets.length === a.sets.length ? b.reps - a.reps : 0, n = kg || reps, sign = n > 0 ? '+' : '−';
-  return `${!n ? 'Stable' : kg ? `${sign}${fmt(Math.abs(kg))} kg` : `${sign}${Math.abs(reps)} répétition${Math.abs(reps) > 1 ? 's' : ''}`} depuis le ${dayMonth(a.date)}${b === rows[0] ? '' : ', sans la dernière séance'}`;
+  const kg = b.kg - a.kg, reps = b.sets.length === a.sets.length ? b.reps - a.reps : 0, n = kg || reps, sign = n > 0 ? '+' : '−', aid = isAid(b.id);
+  return `${!n ? 'Stable' : kg ? `${sign}${fmt(Math.abs(kg))} kg${aid ? ' d’aide' : ''}` : `${sign}${Math.abs(reps)} répétition${Math.abs(reps) > 1 ? 's' : ''}`} depuis le ${dayMonth(a.date)}${b === rows[0] ? '' : ', sans la dernière séance'}`;
 }
 // Deux étages aux mêmes dates : charge en courbe, répétitions en barres. Une colonne par séance, qui mène à sa carte
 function performanceChart(rows) {
-  const jump = isJump(rows[0].id), last = rows[0], R = [...rows].reverse(), C = 54, W = R.length * C, X = i => i * C + C / 2, num = v => fmt(v), grey = r => r.light || r.adapted, loaded = !jump && R.some(r => r.kg > 0);
-  const at = jump ? '' : !last.kg ? 'au poids du corps' : last.low === last.kg ? `à ${num(last.kg)} kg` : `de ${num(last.low)} à ${num(last.kg)} kg`;
+  const jump = isJump(rows[0].id), last = rows[0], R = [...rows].reverse(), C = 54, W = R.length * C, X = i => i * C + C / 2, num = v => fmt(v), grey = r => r.light || r.adapted, loaded = !jump && R.some(r => r.kg > 0), aid = isAid(last.id);
+  const at = jump ? '' : aid && last.low === last.kg ? aidName(last.kg) : !last.kg ? 'au poids du corps' : last.low === last.kg ? `à ${num(last.kg)} kg` : `de ${num(last.low)} à ${num(last.kg)} kg`;
   let h = `<div class="mut" style="margin-top:12px">Dernière séance · ${dayMonth(last.date)}${last.light ? ' · allégée' : last.adapted ? ' · adaptée' : ''}</div><div class="perfval">${last.sets.map(s => esc(s.reps)).join(', ')}${at && ` <small>${at}</small>`}</div><div>${performanceChange(rows)}</div><div class="perf"><div style="width:${W}px">`;
   if (loaded) {
     const kg = R.map(r => r.kg), lo = Math.min(...kg), hi = Math.max(...kg), Y = v => 62 - 34 * (hi === lo ? .5 : (v - lo) / (hi - lo));
-    h += `<div class="perflab">${R.some(r => r.low !== r.kg) ? 'Charge la plus lourde (kg)' : 'Charge (kg)'}</div><svg width="${W}" height="74" aria-hidden="true"><polyline points="${R.map((r, i) => X(i) + ',' + Y(r.kg).toFixed(1)).join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linejoin="round"/>${R.map((r, i) => `<circle cx="${X(i)}" cy="${Y(r.kg).toFixed(1)}" r="5" fill="${grey(r) ? '#9ca3af' : '#f59e0b'}" stroke="#1c1e24" stroke-width="2"/>${!i || i === R.length - 1 || r.kg !== R[i - 1].kg ? `<text class="v" x="${X(i)}" y="${(Y(r.kg) - 10).toFixed(1)}" text-anchor="middle">${num(r.kg)}</text>` : ''}`).join('')}</svg>`;
+    h += `<div class="perflab">${aid ? 'Aide (kg) : plus bas = plus difficile' : R.some(r => r.low !== r.kg) ? 'Charge la plus lourde (kg)' : 'Charge (kg)'}</div><svg width="${W}" height="74" aria-hidden="true"><polyline points="${R.map((r, i) => X(i) + ',' + Y(r.kg).toFixed(1)).join(' ')}" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-linejoin="round"/>${R.map((r, i) => `<circle cx="${X(i)}" cy="${Y(r.kg).toFixed(1)}" r="5" fill="${grey(r) ? '#9ca3af' : '#f59e0b'}" stroke="#1c1e24" stroke-width="2"/>${!i || i === R.length - 1 || r.kg !== R[i - 1].kg ? `<text class="v" x="${X(i)}" y="${(Y(r.kg) - 10).toFixed(1)}" text-anchor="middle">${num(r.kg)}</text>` : ''}`).join('')}</svg>`;
   }
   const max = Math.max(1, ...R.map(r => r.reps)), H = r => Math.round(62 * r.reps / max);
   h += `<div class="perflab">Répétitions (total)</div><svg width="${W}" height="104" aria-hidden="true">${R.map((r, i) => `<rect x="${X(i) - 13}" y="${82 - H(r)}" width="26" height="${H(r)}" rx="4" fill="${grey(r) ? '#9ca3af' : '#f59e0b'}" opacity="${grey(r) ? 1 : .6}"/><text class="v" x="${X(i)}" y="${76 - H(r)}" text-anchor="middle">${num(r.reps)}</text><text x="${X(i)}" y="98" text-anchor="middle">${shortDate(r.date)}</text>`).join('')}</svg>`;
-  h += R.map((r, i) => `<button data-a="history-jump" data-k="${esc(r.k)}" style="left:${i * C}px;width:${C}px" aria-label="${esc(historyDate(r))}, ${num(r.reps)} répétitions${loaded ? ', ' + esc(loadLabel(r.kg)) : ''}"></button>`).join('');
+  h += R.map((r, i) => `<button data-a="history-jump" data-k="${esc(r.k)}" style="left:${i * C}px;width:${C}px" aria-label="${esc(historyDate(r))}, ${num(r.reps)} répétitions${loaded ? ', ' + esc(loadLabel(r.kg, r.id)) : ''}"></button>`).join('');
   return h + `</div></div><div class="mut">Touche une séance pour la voir en détail.${R.some(grey) ? ' En gris, les séances allégées ou adaptées.' : ''}</div>`;
 }
 
@@ -2476,7 +2585,7 @@ function calendarDetail(row) {
     <button data-a="cal-move" data-k="${esc(k)}">Déplacer la séance</button>`;
   for(const [id,a] of exercises) {
     const e=s?.ex.find(x=>x.id===id) || exById(id) || db.oldEx[id];
-    const text=doneSets(a).map(x=>isHold(id)?x.reps+' s'+(x.kg?' · '+loadLabel(x.kg):''):e?.unit==='s'?x.reps+' s':isJump(id)?x.reps+' rép.':x.reps+' × '+loadLabel(x.kg)).join('  ·  ');
+    const text=doneSets(a).map(x=>isHold(id)?x.reps+' s'+(x.kg?' · '+loadLabel(x.kg):''):e?.unit==='s'?x.reps+' s':isJump(id)?x.reps+' rép.':x.reps+' × '+loadLabel(x.kg,id)).join('  ·  ');
     h+=`<button class="cal-ex" data-a="cal-edit" data-k="${esc(k)}" data-ex="${esc(id)}"><span><b>${esc(e?.n || id)}</b><span class="mut">${esc(text)}</span></span><span>Modifier ›</span></button>`;
   }
   return h+late+'</article>';
@@ -2663,7 +2772,7 @@ function editHistory(k,id,calendar=false) {
     ${row.sets.map((s,i)=>`<div class="hist-edit"><div class="row"><b>Série ${i+1}${s.stop?' · Arrêt':jump?'':' · RIR '+rirLabel(s)}</b>
     <button type="button" ${log.done?'':'hidden'} aria-label="Supprimer la série ${i+1}">Supprimer</button></div>
     <label>${timed?'Secondes':'Répétitions'}<input type="number" inputmode="numeric" min="${s.calibration?.mark??1}" ${timed?'max="600"':''} step="1" required value="${esc(s.reps)}"></label>
-    <label ${noLoad?'hidden':''}>Charge (kg)<input type="number" inputmode="decimal" min="0" step="any" required value="${esc(noLoad?0:s.kg)}"></label></div>`).join('')}
+    <label ${noLoad?'hidden':''}>${isAid(id)?'Aide':'Charge'} (kg)<input type="number" inputmode="decimal" min="0" step="any" required value="${esc(noLoad?0:s.kg)}"></label></div>`).join('')}
     <p class="mut">${jump?'':'Le RIR reste inchangé. '}${sets.some(s=>s.calibration)?'Pour un étalonnage, le point d’arrêt reste fixe et la réserve observée suit le total corrigé. ':''} Les prochaines séances tiendront compte de tes corrections.</p>
     <p role="alert"></p><div class="row"><button class="ghost" type="button" data-cancel>Annuler</button><button class="primary" type="submit">Enregistrer</button></div></form>`;
   const lines = [...dlg.querySelectorAll('.hist-edit')], err = dlg.querySelector('[role=alert]');
@@ -2871,11 +2980,19 @@ function viewStats() {
   return h+(page==='body'?viewTracking():viewExerciseStats());
 }
 
+// Part des séries à RIR 0 sur les 4 dernières semaines. Information seule : aucun objectif ne change
+function viewFailShare() {
+  const timed = id => isHold(id) || isJump(id) || (exById(id) || Object.values(db.logs).flatMap(l => l.recorded?.ex || []).find(e => e.id === id))?.unit === 's';
+  const weeks = [0, 7, 14, 21].map(d => addDays(wk(), -d)).map(key => ({ key, ...failShare(db.logs, key, timed) })).filter(x => x.n);
+  if (!weeks.length) return '';
+  return `<details class="more"><summary>Séries à l’échec</summary><p class="mut">Part des séries notées RIR 0. Repère : ${FAIL_LIM.max} % au plus par semaine.</p>${weeks.map(x => `<div class="row" style="padding:8px 0;border-top:1px solid var(--line)"><span>Semaine du ${dayMonth(x.key)}<span class="mut" style="display:block">RIR noté sur ${x.noted} séries sur ${x.n}</span></span><b>${x.pct === null ? 'Pas assez de RIR' : x.pct + ' %' + (x.pct > FAIL_LIM.max ? ' · au-dessus' : '')}</b></div>`).join('')}${weeks.some(x => x.pct === null) ? `<p class="mut">Il faut le RIR de ${Math.round(100 * FAIL_LIM.noted)} % des séries pour afficher un résultat.</p>` : ''}</details>`;
+}
+
 // Records (choix de l'utilisateur, 30/12/2026) : dans Progrès seulement, jamais en séance
 function viewRecords(rows) {
   const r = exRecords(rows), on = x => x.dated ? 'le ' + dayMonth(x.date) : 'semaine du ' + dayMonth(x.date), rep = n => `${n} rép.`;
   if (!r) return '';
-  const lines = r.kg > 0 ? [['Charge la plus lourde', loadLabel(r.kg), r.first], ['Meilleures reps à cette charge', rep(r.reps), r.best]] : [[isJump(rows[0].id) ? 'Meilleures reps' : 'Meilleures reps au poids du corps', rep(r.reps), r.best]];
+  const aid = isAid(rows[0].id), lines = aid ? [['Aide la plus basse', aidName(r.kg), r.first], ['Meilleures reps avec cette aide', rep(r.reps), r.best]] : r.kg > 0 ? [['Charge la plus lourde', loadLabel(r.kg), r.first], ['Meilleures reps à cette charge', rep(r.reps), r.best]] : [[isJump(rows[0].id) ? 'Meilleures reps' : 'Meilleures reps au poids du corps', rep(r.reps), r.best]];
   return `<div class="recs">${lines.map(([l, v, row]) => `<div class="row"><span>${l}<span class="mut" style="display:block">${on(row)}</span></span><b>${v}</b></div>`).join('')}</div>`;
 }
 
@@ -2903,7 +3020,7 @@ function viewFiche() {
   h += `</div><h2>Consigne</h2><div class="card">${cues.length ? cues.map(t => `<div>${esc(t)}</div>`).join('') : '<span class="mut">Aucune consigne pour cet exercice.</span>'}</div>`;
   h += `<h2>Dans ton programme</h2><div class="card">${used.length ? used.map(t => `<div>${esc(t)}</div>`).join('') : '<span class="mut">Pas dans ton programme actuel.</span>'}</div>`;
   if (c) h += `<h2>Remplaçants</h2>${swaps.length ? swaps.map(x => `<button class="card pe-ses" data-a="fiche-show" data-ex="${esc(x.id)}"><span>${esc(x.n)}</span><span class="mut">›</span></button>`).join('') : '<div class="card mut">Aucun remplaçant avec ton matériel et ton profil.</div>'}`;
-  h += `<h2>Historique</h2><div class="card">${rows.length ? `<div>${rows.length} séance${rows.length > 1 ? 's' : ''} · dernière ${rows[0].dated ? 'le ' : 'semaine du '}${dayMonth(rows[0].date)}</div><div class="mut">${rows[0].sets.map(s => esc(jump ? s.reps + ' rép.' : `${s.reps} × ${loadLabel(s.kg)}`)).join(' · ')}</div>${viewRecords(rows)}<button style="width:100%;min-height:44px;margin-top:10px" data-a="report-ex" data-ex="${esc(e.id)}">Voir la progression ›</button>` : `<span class="mut">${e.unit === 's' ? 'Exercice en durée : ses séances se lisent dans le calendrier.' : 'Aucune séance terminée avec cet exercice.'}</span>`}</div>`;
+  h += `<h2>Historique</h2><div class="card">${rows.length ? `<div>${rows.length} séance${rows.length > 1 ? 's' : ''} · dernière ${rows[0].dated ? 'le ' : 'semaine du '}${dayMonth(rows[0].date)}</div><div class="mut">${rows[0].sets.map(s => esc(jump ? s.reps + ' rép.' : `${s.reps} × ${loadLabel(s.kg, e.id)}`)).join(' · ')}</div>${viewRecords(rows)}<button style="width:100%;min-height:44px;margin-top:10px" data-a="report-ex" data-ex="${esc(e.id)}">Voir la progression ›</button>` : `<span class="mut">${e.unit === 's' ? 'Exercice en durée : ses séances se lisent dans le calendrier.' : 'Aucune séance terminée avec cet exercice.'}</span>`}</div>`;
   return h;
 }
 
@@ -2926,12 +3043,14 @@ function viewExerciseStats() {
     const trend = trendFor(active,session.id);
     h += `<details class="more"><summary>${trendBadge(trend)}</summary>${esc(trend.reason)}</details>`;
   }
+  if (active && active.unit !== 's' && !active.jump) h += tierBar(hintFor(active, session.id, sessionDone(wk(), session.id) ? addDays(wk(), 7) : wk()).move?.tier);
   h += (rows.length ? performanceChart(rows) : '<p class="mut">Aucune séance terminée pour cet exercice.</p>')+'</div>';
   if (rows.length) {
     h += '<h2>Historique des séances</h2>'+rows.map((r,i)=>performanceCard(r,rows[i+1])).join('');
     h += '<details class="more"><summary>Analyse et recommandations</summary><p class="mut">Les conseils enregistrés restent ceux du jour de la séance, même après correction.</p>'+decisionJournal(ui.chartEx)+'</details>';
   }
   h += '<details class="more"><summary>Tendances de tous les exercices</summary>'+trendSummary()+'</details>';
+  h += viewFailShare();
   if ((P.keyLifts || []).length) h += `<h2>Objectifs de charge (+7 à 10 %)</h2><div class="card">`;
   for (const id of (P.keyLifts || []).filter(exById)) {
     const d = bestByWeek(id), k = Object.keys(d).sort();
@@ -3453,7 +3572,7 @@ function peCustom() {
   <label>Nom<input id="pcName" maxlength="80"></label>
   <label>Muscle principal<select id="pcMuscle"><option value="">Choisir</option>${Object.entries(MUSCLES).map(([k,n])=>'<option value="'+k+'">'+esc(n)+'</option>').join('')}</select></label>
   <label>Type<select id="pcKind"><option value="poly">Polyarticulaire</option><option value="iso">Isolation</option></select></label>
-  <label>Unité<select id="pcUnit"><option value="rep">Répétitions</option><option value="s">Secondes</option></select></label>
+  <label>Unité<select id="pcUnit"><option value="rep">Répétitions</option><option value="aid">Répétitions, machine assistée</option><option value="s">Secondes</option></select></label><p class="mut">Machine assistée (tractions, dips) : tu notes les kilos d’aide. Moins de kilos veut dire plus difficile. Choix définitif pour cet exercice.</p>
   ${[['Sets','Séries (1–10)'],['Min','Minimum'],['Max','Maximum'],['Rest','Repos en secondes (10–600)'],['Step','Palier en kg (répétitions uniquement)']].map(([k,n])=>'<label>'+n+'<input type="number" step="any" id="pc'+k+'"></label>').join('')}
   <details><summary>Articulations et mouvements</summary>${tags('pcJoint',JOINTS)}${tags('pcPattern',PATTERNS)}</details>
   <p class="mut">Sélectionne les zones concernées pour relier les alertes. Pas de vérification morphologique automatique pour un exercice personnel.</p>
@@ -3478,7 +3597,7 @@ function pePanel(pe, s) {
     return close + '<h1>'+esc(c.n)+'</h1><div class="card"><p>'+esc(c.cue || '')+'</p>' +
       '<label>Séries <input id="peCount" type="number" min="1" max="10" inputmode="numeric" value="'+esc(count)+'"></label>' +
       '<p class="mut">Repos '+mmss(c.rest)+' · Réglages modifiables après l’ajout.</p>' +
-      (last ? '<h2>Dernière séance hors semaine allégée</h2><p>'+esc(last.date)+' · '+last.sets.map(x=>esc(x.reps)+' × '+esc(x.kg)+' kg').join(' · ')+'</p>' +
+      (last ? '<h2>Dernière séance hors semaine allégée</h2><p>'+esc(last.date)+' · '+last.sets.map(x=>esc(x.reps)+' × '+esc(loadLabel(x.kg,c.id))).join(' · ')+'</p>' +
         '<label class="cfgchk"><input type="radio" name="peRef" value="new" checked> Recommencer sans objectif hérité</label>' +
         '<label class="cfgchk"><input type="radio" name="peRef" value="resume"> Reprendre si le format correspond</label>' : '') +
       '<button class="primary" data-a="pe-insert">Ajouter à la séance</button></div>';
@@ -3583,7 +3702,8 @@ function peExForm(p, s, e, k) {
   }
   if (fixedRange(e)) h += `<div class="row" style="gap:8px">${peNum('r0', e.r[0], sec ? 5 : 1, sec ? 600 : 100, sec ? 'Secondes min' : 'Reps min')}${peNum('r1', e.r[1], sec ? 5 : 1, sec ? 600 : 100, sec ? 'Secondes max' : 'Reps max')}</div>`;
   else { const r = manualRange(e); h += `<div class="mut">Fourchette selon le mésocycle : ${r[0]}-${r[1]} en ce moment, non modifiable.</div>`; }
-  if (linked) h += `<div class="mut">Séries et reps aussi appliquées à ${twins.map(x => `« ${esc(x.name)} »`).join(', ')}.</div>`;
+  if (!sec && !e.jump) h += `<div class="row" style="gap:8px">${peNum('inc', incFor(e), 0.25, 20, isAid(e.id) ? 'Baisse de l’aide (kg)' : 'Hausse de charge (kg)', ' step="0.25"').replace('inputmode="numeric"', 'inputmode="decimal"')}<span class="mut" style="flex:1">Le plus petit cran de ta salle.</span></div>`;
+  if (linked) h += `<div class="mut">Séries, reps et hausse de charge aussi appliquées à ${twins.map(x => `« ${esc(x.name)} »`).join(', ')}.</div>`;
   h += `</div>` + pePair(s, k) + (twins.length ? peLink(p, e, twins) : '') + peWarm(s, e, k);
   return h + `</div>`;
 }
@@ -3618,6 +3738,7 @@ function peLink(p, e, twins) {
 function peWarm(s, e, k) {
   let h = `<div class="cfgsec"><div class="cfgt">Échauffement</div>`;
   if (e.unit === 's') return h + `<div class="mut">Pas d'échauffement pour un exercice en durée.</div></div>`;
+  if (isAid(e.id)) return h + `<div class="mut">Pas de calcul sur une machine assistée : échauffe-toi avec plus d’aide.</div></div>`;
   if (!Array.isArray(e.warm)) {
     const auto = warmupFor(s.ex, k);
     return h + `<div class="mut">Calcul automatique : ${auto.length ? auto.map(x => `${x.reps} reps à ${Math.round(x.pct * 100)} %, repos ${mmss(x.rest)}`).join(' · ') : 'aucune série W ici'}.</div><button data-a="pe-warm-own">Personnaliser l'échauffement</button></div>`;
@@ -3752,7 +3873,7 @@ function peClick(a, t) {
   if (a==='pe-custom') return page('custom');
   if (a==='pe-custom-ok') {
     const field=k=>$('#pc'+k).value, checks=k=>Array.from(document.querySelectorAll('input[name="pc'+k+'"]:checked'),x=>x.value);
-    const x=personalExercise('perso-'+crypto.randomUUID().slice(0,20),{
+    const x=personalExercise('perso-'+crypto.randomUUID().slice(0,20)+(field('Unit')==='aid'?AID:''),{
       name:field('Name'),muscle:field('Muscle'),kind:field('Kind'),seconds:field('Unit')==='s',
       sets:+field('Sets'),min:+field('Min'),max:+field('Max'),rest:+field('Rest'),step:+field('Step'),
       joints:checks('Joint'),patterns:checks('Pattern')
@@ -4540,7 +4661,8 @@ document.addEventListener('click', ev => {
     if(!e || log.done || doneSets(log.ex[e.id]).length) return;
     if(action==='undo') delete log.plateau[e.id];
     else {
-      const options=plateauOptions(trendFor(e,s.id),hintFor(e,s.id).blockAdvice,false);
+      const hint=hintFor(e,s.id), stall=MOVE_STALL.includes(hint.move?.code);
+      const options=plateauOptions(stall?{state:'plateau',rows:[{kg:hint.move.tier?.kg}]}:trendFor(e,s.id),!stall && !volumeFits(hint),false);
       if(!options || VOLUME_SETS[log.volume?.[e.id]]) return;
       if(action==='swap') {
         ui.swap=e.id;ui.swapPick=null;render();
@@ -4551,6 +4673,31 @@ document.addEventListener('click', ev => {
       log.plateau[e.id]=action==='ease'?{action,target:options.target}:{action:'keep'};
     }
     save();render();
+  }
+  else if (a === 'order') {
+    openPe();
+    const pe = ui.pe, s = pe.p.sessions.find(x => x.id === ui.sid), i = s ? s.ex.findIndex(x => x.id === t.dataset.ex) : -1;
+    if (i < 0) { ui.pe = null; return; }
+    Object.assign(pe, { sid: s.id, msg: `Déplace « ${s.ex[i].n} » avec ↑ ↓, ${t.dataset.v === 'last' ? 'vers la fin' : 'vers le début'}, puis enregistre.` });
+    render(); document.querySelectorAll('.pe-ex')[i]?.scrollIntoView({ block: 'center' });
+  }
+  else if (a === 'start-load') {
+    const box = t.closest('[data-start]'), { s, log, exs, w } = sessionState(), e = exs.find(x => x.id === t.dataset.ex), v = k => box.querySelector(`[data-sl="${k}"]`).value.replace(',', '.');
+    if (!e || log.done || doneSets(log.ex[e.id]).length) return;
+    const kg = v('kg') && v('reps') ? startLoad({ kg: +v('kg'), reps: +v('reps'), rir: +v('rir') }, rangeFor(w, e)[0], incFor(e)) : null;
+    if (kg === null) { box.querySelector('[role=alert]').textContent = `Note une charge et des reps déjà faites, ${START_LIM.reps} reps au plus avec la réserve.`; return; }
+    setAt(logFor(wk(), s.id).ex[e.id] ||= [], 0).kg = kg; ui.start = { id: e.id, kg };
+    save(); render();
+  }
+  else if (a === 'move') {
+    const { s, log, exs } = sessionState(), e = exs.find(x => x.id === t.dataset.ex), v = t.dataset.v;
+    if (!e || log.done || doneSets(log.ex[e.id]).length) return;
+    if (v === 'undo') delete log.move?.[e.id];
+    else {
+      if (!hintFor(e, s.id).move?.options.some(o => o.a === v && o.code === t.dataset.code)) return;
+      (log.move ||= {})[e.id] = { a: v, code: t.dataset.code };
+    }
+    save(); render();
   }
   else if (a === 'volume') {
     const { s, log, exs } = sessionState(), e = exs.find(x => x.id === t.dataset.ex), v = t.dataset.v, choice = log.volume?.[t.dataset.ex];
@@ -4595,7 +4742,7 @@ document.addEventListener('click', ev => {
     ui.rest = null; ui.err = {};
     save(); applyProgram(); render(); tick(); window.scrollTo(0, 0);
   }
-  else if (a === 'rest-add' && ui.rest) { if (ui.rest.pausedMs) ui.rest.pausedMs += 30000; else ui.rest.end += 30000; ui.rest.total += 30; ui.rest.warned = false; sayRest(''); tick(); }
+  else if ((a === 'rest-add' || a === 'rest-cut') && ui.rest) { shiftRest(ui.rest, a === 'rest-add' ? 30 : -30); sayRest(''); tick(); }
   else if (a === 'rest-skip') { ui.rest = null; sayRest(''); tick(); }
   else if (a === 'peek') { ui.peek = t.dataset.v === '1'; render(); window.scrollTo(0, 0); }
   else if (a === 'go-fatigue') { ui.tab = 'stats'; ui.statsPage='body'; ui.report=false; render(); showFatigue(); }

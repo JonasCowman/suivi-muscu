@@ -13,6 +13,8 @@ La sauvegarde complète contient aussi les séances réalisées, leur contexte e
 
 Les exercices personnels portent un identifiant unique préfixé par `perso-`. Leurs paramètres, muscle principal et associations articulaires font partie de la séance. Ils restent proposés dans le catalogue tant qu’ils figurent dans le programme ou dans une séance archivée.
 
+Un identifiant terminé par `_aide` désigne une machine assistée (tractions, dips) : les kilos notés sont l’aide, donc moins de kilos veut dire plus difficile. `inc` devient alors la baisse d’aide. Jamais avec `unit: "s"`. L’identifiant ne change pas ensuite, sinon l’historique se lit à l’envers.
+
 Un programme créé manuellement (`manual: true`) comprend 6, 12, 18 ou 24 semaines au départ. Le brouillon local `manualDraft` est inclus dans la sauvegarde complète. Seul ce brouillon peut contenir des séances vides. L’activation et l’import d’un programme nécessitent au moins un exercice dans chaque séance.
 
 ## Mésocycles personnalisés (V94)
@@ -113,7 +115,7 @@ Le regroupement de deux semaines allégées est une modification du calendrier. 
 | `cat` | `"postural"` : protocole postural, sans série d'échauffement (W), et son objectif se compare à la séance juste avant au lieu de la même séance la semaine d'avant. Champ facultatif. Sinon : 3 séries W si `big`, 1 si `iso` (0 si le muscle a déjà travaillé dans la séance), 2 pour les autres |
 | `noFail` | Jamais à l'échec (RIR 2-3) |
 | `bonus` | Nombre de séries retirées si le bilan fatigue compte 2 signaux |
-| `inc` | Hausse de charge en kg quand le haut de la fourchette est atteint (par défaut 1 en isolation, 2.5 sinon) |
+| `inc` | Hausse de charge en kg quand le haut de la fourchette est atteint (par défaut 1 en isolation, 2.5 sinon). Modifiable dans « Modifier le programme », de 0,25 à 20 kg |
 | `ranges` | Change la fourchette à partir d'une semaine donnée |
 | `tempo`, `note` | Affichés sur la page séance (20 et 1000 caractères au plus) |
 | `extra` | Séries en plus sur une période, hors semaines allégées : `{ "from": 19, "to": 23, "s": 1 }` (1 à 5 séries) |

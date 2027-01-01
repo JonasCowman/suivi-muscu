@@ -31,9 +31,12 @@ const isWarm = x => isObj(x) && isInt(x.reps, 1, 30) && typeof x.pct === 'number
 // Vérifie un programme importé. Renvoie la liste des erreurs (vide si valide). Ne plante jamais, quel que soit le fichier.
 
 // Édition de la structure. Les identifiants déjà utilisés ne sont jamais renumérotés.
+// Machine assistée (choix de l'utilisateur, 01/01/2027) : les kilos notés sont l'aide, donc moins de kilos = plus difficile.
+// Marque portée par l'identifiant, comme « _hold » : historique, archives et programmes importés la gardent sans champ en plus
+const AID = '_aide', isAid = id => String(id).endsWith(AID);
 function personalExercise(id, v) {
   const {name,muscle,sets,min,max,rest,step,seconds,joints,patterns,kind} = v;
-  if (!isId(id) || !id.startsWith('perso-') || !isText(name) || name.length>80 ||
+  if (!isId(id) || !id.startsWith('perso-') || (seconds && isAid(id)) || !isText(name) || name.length>80 ||
       !Object.hasOwn(MUSCLES,muscle) || !isInt(sets,1,10) || !isRange([min,max],seconds?600:100) ||
       (seconds && min<5) || !isInt(rest,10,600) || (!seconds && !(Number.isFinite(step) && step>0 && step<=20)) ||
       !['poly','iso'].includes(kind) || !Array.isArray(joints) || !Array.isArray(patterns) ||
@@ -224,6 +227,7 @@ function validateProgram(p, allowEmpty=false) {
         if (!isInt(e.s, 1, 10)) err.push(`${w} : "s" = nombre de séries entre 1 et 10.`);
         const top = e.unit === 's' ? 600 : 100;
         if (e.unit !== undefined && e.unit !== 's') err.push(`${w} : "unit" = "s" (durée en secondes) ou supprime le champ.`);
+        if (e.unit === 's' && isAid(e.id)) err.push(`${w} : une machine assistée (identifiant en "${AID}") se note en répétitions, sans "unit".`);
         if (!isRange(e.r, top)) err.push(`${w} : "r" = fourchette ${e.unit === 's' ? 'de secondes [min, max], 600 au plus' : 'de reps [min, max]'}.`);
         if (!isInt(e.rest, 10, 600)) err.push(`${w} : "rest" = repos en secondes (10 à 600).`);
         if (e.bonus !== undefined && !isInt(e.bonus, 1, (e.s || 1))) err.push(`${w} : "bonus" doit être inférieur ou égal à "s".`);
@@ -321,7 +325,7 @@ function cycleBlocks() {
 function plateauOptions(trend, blocked, busy) {
   if (blocked || busy || trend.state!=='plateau') return null;
   const kg=trend.rows.at(-1)?.kg;
-  return {kg, target:kg>0?Math.round(kg*90)/100:null};
+  return {kg, target:kg>0 && !trend.rows.at(-1).aid?Math.round(kg*90)/100:null};
 }
 
 function cleanPlateau(v) {
@@ -450,8 +454,7 @@ function cycleReport(db, from, date) {
       if (!n) continue;
       report.sets+=n;
       if(e?.unit==='s' || isHold(id)) continue;
-      const stats=setStats(sets);
-      report.volume+=stats.volume;
+      if (!isAid(id)) report.volume+=setStats(sets).volume;
       if (isAdapted(l,id)) continue; // séance adaptée : volume compté, hors comparaison
       const ref=sid+'|'+id;
       if(!groups.has(ref)) groups.set(ref,{sid,id,name:e?.n || db.oldEx?.[id]?.n || id,session:l.decisions?.[id]?.session || session?.name || sid,history:[],first:null,last:null});
@@ -466,10 +469,10 @@ function cycleReport(db, from, date) {
       const need=meta?.n || (e && setsFor(slot.w,e,fatigue));
       const range=typeof meta?.range==='string'?meta.range.split('-').map(Number):e && rangeFor(slot.w,e);
       const target=typeof meta?.target==='string'?meta.target:e && rirFor(slot.w,e,fatigue);
-      const row=need && isRange(range) && target ? trendRow(sets,need,range,target,day) : null;
+      const row=need && isRange(range) && target ? trendRow(sets,need,range,target,day,isAid(id)) : null;
       g.history.push(row);
       if (row && row.best>0) { g.first ??= row.best; g.last=row.best; }
-      if (row) { g.now=topSet(sets); g.start ??= g.now; }
+      if (row && !isAid(id)) { g.now=topSet(sets); g.start ??= g.now; }
     }
   }
   for(const slot of weeks.values()) {
@@ -479,7 +482,7 @@ function cycleReport(db, from, date) {
   for(const {history,...g} of groups.values()) {
     const {state,reason,rows}=exerciseTrend(history);
     const ready=rows.length===3 && rows.every(x=>x.kg!==null && x.inRange && x.rir!==null && x.effort==='up' && x.target===rows[0].target);
-    report.exercises.push({...g,state,reason,ready,comparable:history.filter(r=>r?.best>0).length});
+    report.exercises.push({...g,state,reason,ready,comparable:history.filter(r=>r?.best>0 || r?.aid).length});
   }
   report.recommendations=blockRecommendations(report);
   return report;
@@ -759,7 +762,7 @@ function countSignals(f) {
 function incFor(ex) { return ex.inc || (ex.iso ? 1 : 2.5); }
 
 // Analyse descriptive indépendante des objectifs. Les lignes sont chronologiques.
-function trendRow(sets, n, range, target, key) {
+function trendRow(sets, n, range, target, key, aid) {
   const work = doneSets(sets || []).map(trainingSet);
   if (!n || work.length !== n || work.some(s => s.stop || !Number.isFinite(s.kg) || s.kg < 0 || !Number.isFinite(s.reps) || s.reps <= 0)) return null;
   const kg = work.every(s => s.kg === work[0].kg) ? work[0].kg : null;
@@ -770,13 +773,15 @@ function trendRow(sets, n, range, target, key) {
   const drop = kg !== null && n > 1 ? 100 * (1 - work[n-1].reps / work[0].reps) : null;
   const gap = drop === null ? null : work[n-1].reps - work[0].reps; // écart en reps affiché ; drop sert au calcul
   return { key, kg, n, reps, rir, min, target, effort, drop, gap, range: range.join('-'),
-    minKg: kg === null ? Math.min(...work.map(s => s.kg)) : null,
+    minKg: kg === null ? Math[aid ? 'max' : 'min'](...work.map(s => s.kg)) : null, // charge la plus facile
     first: work[0].reps, inRange: work.every(s => s.reps >= range[0] && s.reps <= range[1]),
-    ...(sets.some(s=>s?.done && s.calibration) && {calibrated:true}), ...setStats(work) };
+    ...(sets.some(s=>s?.done && s.calibration) && {calibrated:true}), ...(aid ? { aid: true, volume: 0, best: 0 } : setStats(work)) };
 }
 
 function exerciseTrend(history, { protection = 'ok', fatigue = 0, light = false } = {}) {
-  let rows = [], count = 0, state = 'none', reason = 'Historique insuffisant.';
+  let rows = [], count = 0, from = null, state = 'none', reason = 'Historique insuffisant.';
+  // Plateau : 21 jours au moins depuis le dernier progrès (choix de l'utilisateur, 31/12/2026). Séances sans date : nombre seul
+  const lasts = b => { const d = dayCount((from || b).date || (from || b).key, b.date || b.key); return !Number.isFinite(d) || d >= MOVE_LIM.stall; };
   const result = () => ({ state, reason, rows, count });
   if (protection !== 'ok') {
     state = 'protect';
@@ -784,18 +789,20 @@ function exerciseTrend(history, { protection = 'ok', fatigue = 0, light = false 
     return result();
   }
   const same = (a,b) => a.kg === b.kg && a.reps === b.reps;
+  const harder = (a,b) => (a.aid ? b.kg < a.kg : b.kg > a.kg); // b plus difficile que a
   const comparableRir = (a,b) => a.rir !== null && b.rir !== null && a.target === b.target;
   const loss = (a,b) => (a.kg === b.kg && b.reps < a.reps) ||
-    (b.kg < a.kg && b.reps <= a.reps) ||
+    (harder(b,a) && b.reps <= a.reps) ||
     (same(a,b) && comparableRir(a,b) && a.rir - b.rir >= 1 - 1e-8);
   let reference;
   for (const b of history) {
+    if (count <= 1 && reference) from = reference; // dernier progrès, ou première séance comparable
     if (b && b.kg === null && reference?.kg > 0 && b.minKg === reference.kg &&
         b.n === reference.n && b.range === reference.range) {
       rows = [...rows.slice(-2), b];
       count = 0;
       state = 'build';
-      reason = 'Charge augmentée sur une partie des séries. Nouvelle charge à confirmer.';
+      reason = b.aid ? 'Aide réduite sur une partie des séries. Nouveau réglage à confirmer.' : 'Charge augmentée sur une partie des séries. Nouvelle charge à confirmer.';
       continue;
     }
     const previous = reference;
@@ -818,11 +825,11 @@ function exerciseTrend(history, { protection = 'ok', fatigue = 0, light = false 
       && Math.min(a.rir,b.rir) - p.rir >= 1 - 1e-8;
     if (p && loss(p,a) && loss(a,b)) {
       state = 'down'; reason = 'Deux baisses successives de performance ou de réserve. Vérifie ta récupération.';
-    } else if (b.kg > a.kg) {
+    } else if (harder(a,b)) {
       if (b.inRange && b.reps >= a.reps && !costly && b.effort !== 'soft') {
-        state = 'up'; reason = 'Charge supérieure et répétitions maintenues dans la fourchette.';
+        state = 'up'; reason = b.aid ? 'Moins d’aide et répétitions maintenues dans la fourchette.' : 'Charge supérieure et répétitions maintenues dans la fourchette.';
       } else {
-        state = 'build'; reason = 'Nouvelle charge à confirmer. Vérifie les répétitions et le RIR cible.';
+        state = 'build'; reason = (b.aid ? 'Nouvelle aide' : 'Nouvelle charge') + ' à confirmer. Vérifie les répétitions et le RIR cible.';
       }
     } else if (b.kg === a.kg && b.reps > a.reps) {
       state = costly ? 'build' : 'up';
@@ -833,12 +840,12 @@ function exerciseTrend(history, { protection = 'ok', fatigue = 0, light = false 
       if (confirmed) count = 1;
     } else if (same(a,b) && b.first === a.first && b.drop < a.drop && comparableRir(a,b) && b.rir >= a.rir) {
       state = 'build'; reason = 'Moins de répétitions perdues en dernière série à effort comparable.';
-    } else if (count === 3 && !light && fatigue < 3 && b.kg === a.kg &&
+    } else if (count === 3 && lasts(b) && !light && fatigue < 3 && b.kg === a.kg &&
       a.best <= p.best && b.best <= a.best && !costly && !loss(a,b)) {
-      state = 'plateau'; reason = 'Trois séances sans hausse de charge ni de répétitions, sans gain de réserve confirmé.';
+      state = 'plateau'; reason = 'Au moins trois séances et trois semaines sans hausse de charge ni de répétitions, sans gain de réserve confirmé.';
     } else {
       state = 'steady';
-      reason = loss(a,b) ? 'Baisse isolée à surveiller.' : b.kg !== a.kg ? 'Charge réduite. Nouvelle référence.' : 'Poursuis ton objectif actuel.';
+      reason = loss(a,b) ? 'Baisse isolée à surveiller.' : b.kg !== a.kg ? (b.aid ? 'Aide augmentée. Nouvelle référence.' : 'Charge réduite. Nouvelle référence.') : 'Poursuis ton objectif actuel.';
     }
   }
   if (state === 'steady' && (light || fatigue >= 3)) reason = 'Analyse du plateau suspendue pendant la récupération.';
@@ -989,7 +996,8 @@ function performanceRows(logs,id) {
     const [day,sid] = k.split('|'), date = isDate(log.date) ? log.date : day;
     rows.push({id,k,sid,date,dated:isDate(log.date),sets,light:!!log.light,adapted:isAdapted(log,id),edited:!!log.corrected?.[id],
       time:log.start || 0, reps:sets.reduce((n,s)=>n+s.reps,0),
-      kg:Math.max(...sets.map(s=>s.kg)), low:Math.min(...sets.map(s=>s.kg)), ...setStats(sets)});
+      ...(isAid(id) ? {kg:Math.min(...sets.map(s=>s.kg)), low:Math.max(...sets.map(s=>s.kg)), volume:0, best:0}
+        : {kg:Math.max(...sets.map(s=>s.kg)), low:Math.min(...sets.map(s=>s.kg)), ...setStats(sets)})}); // kg : série la plus difficile
   }
   return rows.sort((a,b)=>b.date.localeCompare(a.date) || b.time-a.time);
 }
@@ -1700,6 +1708,253 @@ function progressionHint(sets, { range, need, inc, light, past, n, efforts = [],
   return { kg, target: null, text: `Même charge (${load}), +1 rep sur une série.` };
 }
 
+// ---------- Prochaine étape d'un exercice (choix de l'utilisateur, 31/12/2026) ----------
+// Complète progressionHint() dans les cas où la progression ne suit pas son cours. La condition de hausse ne change pas.
+// back : séances ratées d'affilée à une charge neuve ; pause, resume : jours entre deux séances ; cut : charge de reprise.
+// Les quatre premiers seuils sont validés par l'utilisateur ; les autres sont proposés, à revoir après un bloc.
+// stall, tries, block : jours et essais sans meilleur total avant un plateau, puis avant de revoir l'exercice ; rest, restMax : secondes de repos en plus ; spare : RIR au-dessus de la cible.
+const MOVE_LIM = { back: 2, pause: 14, resume: 21, cut: 0.9, usual: 1.5, drop: 0.1, slow: 0.05, late: 21, over: 1, refused: 3, stall: 21, tries: 3, block: 42, rest: 15, restMax: 60, spare: 2 };
+// follow : proposition suivie, notée à la 1re série validée (repos ajouté, retour en bas de fourchette) ; reset : repos du programme repris
+const MOVE_CHOICES = ['keep', 'up', 'back', 'follow', 'reset', 'ease'], MOVE_STALL = ['rest', 'low', 'light', 'review'], MOVE_CODES = ['resume', 'range', 'back', 'retry', 'ease', 'load', 'jump', 'tired', 'wide', ...MOVE_STALL];
+// Conseils qui priment sur la série de plus ou de moins et sur les choix de plateau
+const MOVE_FIRST = ['resume', 'pause', 'range', 'back', 'retry', 'ease', 'steady', 'tired', 'tech', ...MOVE_STALL];
+function cleanMove(v) {
+  if (!isObj(v)) return {};
+  return Object.fromEntries(Object.entries(v).filter(([id, x]) => isId(id) && isObj(x) && MOVE_CHOICES.includes(x.a) && MOVE_CODES.includes(x.code)).map(([id, x]) => [id, { a: x.a, code: x.code }]));
+}
+// Reps possibles à la charge to pour une série qui en permettait cap à la charge kg (même formule que e1rm)
+const repsAt = (kg, cap, to) => 30 * (kg * (1 + cap / 30) / to - 1);
+
+// Place d'un exercice dans la séance : autre place à essayer quand il est bloqué. null : rien à changer ; pair : superset, à séparer d'abord
+function orderStep(ex, id) {
+  const i = ex.findIndex(e => e.id === id), list = ex.filter(e => e.cat !== 'postural'), at = list.findIndex(e => e.id === id);
+  if (at < 0 || list.length < 2) return null;
+  return { at: at + 1, to: at ? 'first' : 'last', ...((ex[i].pair || ex[i - 1]?.pair) && { pair: true }) };
+}
+// L'exercice est-il passé avant ou après un autre entre deux versions de la séance ? Un ajout ou un retrait ne compte pas
+function movedIn(a, b, id) {
+  const ids = l => l.map(e => e.id), A = ids(a), B = ids(b);
+  if (!A.includes(id) || !B.includes(id)) return false;
+  const before = (x, y) => x.slice(0, x.indexOf(id)).filter(v => y.includes(v)).sort().join();
+  return before(A, B) !== before(B, A);
+}
+
+// rows : séances de référence, la plus récente en dernier, { date, sets, range, target, effort, move, moved } ; seen : jours où l'exercice a été fait,
+// semaines allégées comprises, dans l'ordre ; rise : progressionHint() propose une hausse ; choice : choix fait pour cette séance.
+// Renvoie { code, why, options } et, si l'objectif change, { kg, target, text }. null : aucune séance de référence
+// fatigue : signaux du dernier bilan ; phase : practicePhase().key ; pause : repos du programme en secondes, absent dans un superset
+// moved : l'exercice a changé de place dans la séance (depuis la séance d'avant, ou depuis la dernière pour ctx) : 3 semaines sans juger
+function nextMove(rows, ctx) {
+  const m = moveOf(rows, { ...ctx, choice: ctx.choice?.a === 'follow' ? undefined : ctx.choice });
+  if (!m) return null;
+  // Repos ajouté : gardé d'une séance à l'autre jusqu'au retour au repos du programme
+  let more = 0;
+  for (const t of rows) if (t.move?.code === 'rest') more = t.move.a === 'follow' ? Math.min(MOVE_LIM.restMax, more + MOVE_LIM.rest) : t.move.a === 'reset' ? 0 : more;
+  if (ctx.choice?.a === 'reset' || !ctx.pause) more = 0;
+  if (m.code === 'rest') more = Math.min(MOVE_LIM.restMax, more + MOVE_LIM.rest);
+  else if (more) { m.why = [...m.why, `Repos allongé de ${more} s sur cet exercice depuis ton plateau.`]; m.options = [...m.options, { a: 'reset', code: 'rest', label: 'Reprendre le repos du programme' }]; }
+  if (freshOrder(rows, ctx)) m.why = [...m.why, 'Ordre de la séance changé : attends 3 semaines avant de juger cet exercice.'];
+  const last = rows.at(-1), kg = last.sets[0].kg, [lo, hi] = ctx.range;
+  // Avancée dans le palier : total de la dernière séance, de n × bas à n × haut de fourchette
+  const tier = last.sets.length === ctx.n && last.sets.every(s => s.kg === kg) && last.range[0] === lo && last.range[1] === hi && { kg, reps: last.sets.reduce((x, s) => x + s.reps, 0), min: ctx.n * lo, max: ctx.n * hi };
+  return { ...m, ...(more && { rest: more }), ...(tier && { tier }) };
+}
+function freshOrder(rows, { moved, today }) {
+  const t = rows.findLast(x => x.moved);
+  return !!moved || (!!t && dayCount(t.date, today) < MOVE_LIM.stall);
+}
+// Arrêt inhabituel : jours depuis la dernière fois, comparés au rythme de l'exercice
+function longGap(seen, today) {
+  const gaps = seen.slice(-5).map((d, i, a) => (i ? dayCount(a[i - 1], d) : 0)).slice(1).sort((a, b) => a - b), gap = seen.length ? dayCount(seen.at(-1), today) : 0;
+  return { gap, away: gap > MOVE_LIM.usual * (gaps.length ? gaps[gaps.length >> 1] : 7) };
+}
+function moveOf(rows, { range: [lo, hi], n, inc, rise, choice, today, seen = [], fatigue = 0, phase, pause: planned, moved }) {
+  const last = rows.at(-1);
+  if (!last || !last.sets.length) return null;
+  const fr = v => String(Math.round(v * 100) / 100).replace('.', ','), name = v => (v ? fr(v) + ' kg' : 'poids du corps');
+  const all = v => Array(n).fill(v), top = t => Math.max(...t.sets.map(s => s.kg)), tot = t => t.sets.reduce((x, s) => x + s.reps, 0), low = t => Math.min(...t.sets.map(s => s.reps));
+  const same = t => t.sets.length === n && t.sets.every(s => s.kg === t.sets[0].kg), sameRange = (a, b) => a[0] === b[0] && a[1] === b[1];
+  const rirs = t => { const m = /^\s*(\d)(?:\s*-\s*(\d))?\s*$/.exec(t.target); return m ? [+m[1], +(m[2] || m[1])] : [0, 5]; };
+  const rir = t => t.sets.at(-1).rir, cap = t => low(t) + (rir(t) ?? rirs(t)[0]);
+  const down = (v, ref) => { const x = Math.max(inc, Math.min(ref - inc, Math.floor(+(v / inc).toFixed(6)) * inc)); return +(x < ref ? x : ref).toFixed(2); };
+  const kg = top(last), goal = t => t.join('-'), plural = (v, w) => `${v} ${w}${v > 1 ? 's' : ''}`;
+  const out = (code, to, target, text, why, options = []) => ({ code, kg: to, target, text, why, options, ...(choice && { chosen: true }) });
+  const keep = (code, label) => ({ a: 'keep', code, label });
+  // Une baisse refusée ne revient pas avant quelques séances à la même charge
+  const refused = code => (choice?.a === 'keep' && choice.code === code) || rows.slice(-MOVE_LIM.refused).some(t => t.move?.a === 'keep' && t.move.code === code && top(t) === kg);
+
+  // Nouvelle fourchette plus haute que la dernière : charge estimée
+  let fit = null;
+  if (kg > 0 && same(last) && !sameRange(last.range, [lo, hi]) && tot(last) < n * lo) {
+    const [r] = rirs(last), near = cap(last) - r >= lo - 1, to = down(kg * (1 + cap(last) / 30) / (1 + (lo + r) / 30), kg);
+    fit = near ? kg : to < kg ? to : null;
+  }
+  const { gap, away } = longGap(seen, today), fresh = freshOrder(rows, { moved, today });
+  const since = `${gap} jours depuis ta dernière séance de cet exercice.`;
+  if (away && gap >= MOVE_LIM.resume && !refused('resume')) {
+    const to = kg ? Math.min(down(kg * MOVE_LIM.cut, kg), fit ?? kg) : 0;
+    return out('resume', to, all(lo), `Reprise en douceur : ${name(to)}, objectif ${goal(all(lo))}.`, [since, `${to < kg ? `Charge baissée depuis ${name(kg)} et bas` : 'Bas'} de fourchette pour cette reprise. La progression repart ensuite normalement.`], [keep('resume', kg ? `Reprendre à ${name(kg)}` : 'Reprendre où j’en étais')]);
+  }
+  if (fit !== null && !refused('range')) {
+    return out('range', fit, all(lo), fit < kg ? `Nouvelle fourchette ${lo}-${hi} : ${name(fit)}, objectif ${goal(all(lo))}.` : `Nouvelle fourchette ${lo}-${hi} : même charge (${name(kg)}), objectif ${goal(all(lo))}.`,
+      [`Ta dernière séance visait ${goal(last.range)} reps : ${goal(last.sets.map(s => s.reps))} à ${name(kg)}.`, fit < kg ? 'Charge estimée pour ce nouveau format. Ajuste-la si le RIR ne correspond pas. Ce n’est pas une régression.' : 'Ta réserve doit suffire pour ce nouveau format.'], fit < kg ? [keep('range', `Garder ${name(kg)}`)] : []);
+  }
+  const stay = same(last) && sameRange(last.range, [lo, hi]) ? last.sets.map(s => s.reps) : null;
+  const pause = away && gap >= MOVE_LIM.pause;
+  const held = () => out('pause', kg, stay, `Reprise : même charge (${name(kg)}), ${stay ? 'objectif ' + goal(stay) : 'mêmes reps'}, sans hausse.`, [since, 'Tu refais ta dernière séance avant de reprendre la progression.']);
+  if (!same(last)) return pause ? held() : { code: 'base', why: ['Les séries de la dernière séance ne sont pas toutes comparables. L’objectif précis revient après une séance complète à la même charge.'], options: [] };
+
+  // Palier en cours : séances d'affilée à la même charge et dans la même fourchette. before : la séance juste avant
+  let from = rows.length - 1;
+  const lowered = t => t.move?.a === 'follow' && t.move.code === 'low';
+  while (from > 0 && !lowered(rows[from]) && same(rows[from - 1]) && top(rows[from - 1]) === kg && sameRange(rows[from - 1].range, last.range)) from--;
+  const seg = rows.slice(from), before = from && same(rows[from - 1]) ? rows[from - 1] : null;
+  // Objectif de la première séance après une hausse : bas de fourchette, moins si le cran est trop grand pour l'atteindre
+  const landing = (t, to, bottom) => (top(t) > 0 ? Math.min(bottom, Math.max(1, Math.floor(repsAt(top(t), cap(t), to) - rirs(t)[0]))) : bottom);
+  const missed = (t, b) => tot(t) < n * landing(b, top(t), t.range[0]);
+  const risen = before && kg > top(before), old = risen && name(top(before));
+  const back = () => {
+    const [a, b] = before.range, r = sameRange(before.range, [lo, hi]) ? before.sets.map(s => Math.min(hi, Math.max(lo, s.reps))) : all(top(before) && low(before) >= b ? hi : lo);
+    return out('back', top(before), r, `Retour à ${old} : objectif ${goal(r)}.`, [`${plural(seg.length, 'séance')} sous l’objectif à ${name(kg)}.`, `Tu consolides à ${old} avant de réessayer.`], [keep('back', `Réessayer ${name(kg)}`)]);
+  };
+  const failed = risen && seg.every(t => missed(t, before));
+  if (failed) {
+    if (choice?.a === 'back' || (seg.length >= MOVE_LIM.back && !refused('back'))) return back();
+    if (pause) return held();
+    const r = all(landing(before, kg, lo));
+    return out('retry', kg, r, `Même charge (${name(kg)}), objectif ${goal(r)}.`, [seg.length < MOVE_LIM.back ? `Première séance à ${name(kg)}, sous l’objectif. Une seule séance ne suffit pas pour juger.` : `Tu as choisi de réessayer ${name(kg)}.`], [{ a: 'back', code: 'retry', label: `Revenir à ${old}` }]);
+  }
+  // Recul : deux baisses de suite, ou baisse durable, à charge égale. Une série gardée loin de l'échec n'est pas un recul
+  const best = seg.reduce((m, t, i) => (tot(t) > tot(seg[m]) ? i : m), 0), a = seg.at(-2), b = seg.at(-3), loss = +(1 - tot(last) / tot(seg[best])).toFixed(6);
+  const twice = !!b && tot(last) < tot(a) && tot(a) < tot(b), easy = rir(last) > rirs(last)[1];
+  const lasting = seg.length - best > 2 && dayCount(seg[best + 1].date, last.date) >= MOVE_LIM.late && loss >= MOVE_LIM.slow;
+  if (kg > 0 && !easy && !fresh && ((twice && loss >= MOVE_LIM.drop) || lasting) && !refused('ease')) {
+    const to = down(Math.round(+(kg * (loss >= MOVE_LIM.drop ? 0.9 : 0.95) / inc).toFixed(6)) * inc, kg);
+    if (to < kg) return out('ease', to, all(lo), `Allège et repars : ${name(to)}, objectif ${goal(all(lo))}.`, [`${tot(seg[best])} puis ${tot(last)} reps au total à ${name(kg)} : ${Math.round(loss * 100)} % de moins.`, 'Vérifie aussi ton sommeil et ton bilan de fatigue.'], [keep('ease', `Garder ${name(kg)}`)]);
+  }
+  if (pause) return held();
+  if (twice && !easy && !rise && !fresh) return out('steady', kg, stay, `Même charge (${name(kg)}), objectif ${goal(stay)}.`, ['Deux baisses de suite. Refais ta dernière séance avant de viser plus.']);
+  // Technique dégradée à la dernière série : on refait la même chose, proprement
+  if (last.sets.at(-1).tech === false) {
+    const t = last.sets.map(s => Math.min(hi, s.reps));
+    return out('tech', kg, t, `Même charge (${name(kg)}), objectif ${goal(t)}, exécution propre.`, ['Technique dégradée à la dernière série de ta dernière séance. La progression attend une séance propre.']);
+  }
+  if (rise) {
+    const up = +(kg + inc).toFixed(2), r = landing(last, up, lo), label = `${name(up)}${kg ? '' : ' de lest'}`, dropped = before && top(before) > kg && top(before) <= up && rows.length > 1 && failedAt(rows, from, missed, same, top);
+    const over = hi + MOVE_LIM.over, big = r < lo, done = goal(last.sets.map(s => s.reps));
+    if (choice?.a === 'keep' && choice.code === 'load') return out('load', kg, all(hi), `Même charge (${name(kg)}), objectif ${goal(all(hi))}.`, ['Tu as choisi d’attendre avant de monter.']);
+    if (fatigue === 2 && choice?.a !== 'up') return out('tired', kg, all(hi), `Hausse reportée : même charge (${name(kg)}), objectif ${goal(all(hi))}.`, ['Tu es prêt à monter, mais ton bilan montre 2 signaux de fatigue. La hausse attend le prochain bilan.'], [{ a: 'up', code: 'tired', label: `Monter à ${label}` }]);
+    if (choice?.a !== 'up' && (big || dropped) && low(last) < over) {
+      const target = repTarget(seg.map(t => t.sets), over, seg.map(t => t.effort));
+      return out('jump', kg, target, `Encore quelques reps : ${goal(target)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [dropped ? `La hausse à ${label} n’est pas passée la dernière fois.` : `Passer de ${name(kg)} à ${name(up)} fait +${Math.round(100 * inc / kg)} % d’un coup.`, `Monte jusqu’à ${goal(all(over))} avant ${dropped ? 'de réessayer' : 'la hausse'}.`, ...(big ? ['Si ta salle a des crans plus fins, règle la hausse de charge dans « Modifier le programme ».'] : [])], [{ a: 'up', code: 'jump', label: `Monter à ${label}` }]);
+    }
+    return out('load', up, all(r), `Haut de fourchette atteint : ${label} (ou le cran suivant), objectif ${goal(all(r))}.`, [`${done} ${kg ? 'à ' + name(kg) : 'au poids du corps'}, effort dans la cible.`, `Arrête-toi à ${r}, même si tu peux en faire plus : tu gardes la même charge sur toutes les séries.`], [keep('load', kg ? `Rester à ${name(kg)}` : 'Rester au poids du corps')]);
+  }
+  // Plateau : aucun meilleur total depuis 21 jours et 3 essais, sans réserve gagnée. Un seul changement à la fois, le moins coûteux d'abord
+  const ref = seg.reduce((m, t, i) => ((t.move?.a === 'follow' && t.move.code === 'rest') || t.moved ? Math.max(m, i) : m), best), stuck = dayCount(seg[best].date, last.date);
+  const eased = rir(last) !== undefined && rir(seg[best]) !== undefined && rir(last) - rir(seg[best]) >= 1;
+  if (!eased && !fresh && seg.length - 1 - ref >= MOVE_LIM.tries && dayCount(seg[ref].date, last.date) >= MOVE_LIM.stall) {
+    const said = `Aucun gain depuis ${stuck} jours à ${name(kg)}.`, near = tot(last) >= n * (hi - 1), stayOn = code => [keep(code, 'Garder mon objectif')];
+    const cutTo = p => (kg ? down(Math.round(+(kg * p / inc).toFixed(6)) * inc, kg) : 0), lighter = cutTo(0.95), again = lowered(seg[0]);
+    if ((stuck >= MOVE_LIM.block || again) && !refused('review')) {
+      const to = cutTo(0.9);
+      if (choice?.a === 'ease') return out('review', to, all(lo), `Nouveau départ : ${name(to)}, objectif ${goal(all(lo))}.`, [said, 'Tu as choisi de repartir plus léger.']);
+      return out('review', kg, last.sets.map(s => s.reps), `Exercice à revoir : même charge (${name(kg)}) en attendant.`, [said, 'Les réglages simples n’ont pas suffi. Tu peux changer de variante ou repartir plus léger.'], [...(to < kg ? [{ a: 'ease', code: 'review', label: `Repartir à ${name(to)}` }] : []), ...stayOn('review')]);
+    }
+    const added = rows.reduce((x, t) => (t.move?.code !== 'rest' ? x : t.move.a === 'follow' ? x + MOVE_LIM.rest : t.move.a === 'reset' ? 0 : x), 0), t = repTarget(seg.map(x => x.sets), hi, seg.map(x => x.effort));
+    if (near && phase !== 'debutant' && planned && added < MOVE_LIM.restMax) {
+      if (!refused('rest')) return out('rest', kg, t, `Ajoute ${MOVE_LIM.rest} s de repos : objectif ${goal(t)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [said, 'Tu es tout près du haut de fourchette. Un seul changement à la fois, le repos d’abord. Le chrono en tient compte.'], [keep('rest', 'Garder mon repos')]);
+    } else if (hi > lo && (near || lighter >= kg)) {
+      if (!refused('low')) return out('low', kg, all(lo), `Repars en bas de fourchette : ${goal(all(lo))} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [said, 'Même charge, moins de répétitions, puis tu remontes.'], stayOn('low'));
+    } else if (lighter < kg && !refused('light')) {
+      return out('light', lighter, all(lo), `Allège un peu et repars : ${name(lighter)}, objectif ${goal(all(lo))}.`, [said, 'Tu plafonnes loin du haut de fourchette : la charge est sans doute un peu lourde.'], stayOn('light'));
+    }
+  }
+  // Grande réserve à la dernière série : +2 reps au total, jamais plus d'une par série, jamais juste après une hausse
+  const want = tot(last) + 2, two = Array.from({ length: n }, (_, i) => Math.floor(want / n) + (i >= n - want % n ? 1 : 0)), plus = repTarget(seg.map(t => t.sets), hi, seg.map(t => t.effort));
+  if (n > 1 && last.effort === 'up' && rir(last) >= rirs(last)[1] + MOVE_LIM.spare && !(risen && seg.length === 1) && want <= n * hi && plus.reduce((x, v) => x + v, 0) === want - 1 && two.every((v, i) => v <= last.sets[i].reps + 1)) {
+    const wide = `${goal(last.sets.map(s => s.reps))} la dernière fois, RIR ${rir(last)} pour une cible de ${last.target}.`;
+    if (choice?.code === 'wide') return out('wide', kg, plus, `Objectif ${goal(plus)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}.`, [wide, 'Tu as choisi une seule répétition de plus.']);
+    return out('wide', kg, two, `Bonne réserve : objectif ${goal(two)} ${kg ? 'à ' + name(kg) : 'au poids du corps'}, soit +2 reps au total.`, [wide, 'Une répétition de plus par série au maximum.'], [keep('wide', '+1 rep seulement')]);
+  }
+  return { code: 'base', why: [`${goal(last.sets.map(s => s.reps))} ${kg ? 'à ' + name(kg) : 'au poids du corps'} la dernière fois, RIR ${rir(last) ?? 'non noté'} pour une cible de ${last.target}.`,
+    last.effort === 'hold' ? 'Effort au-dessus de la cible : tu consolides avant d’ajouter une répétition.' : a && tot(last) < tot(a) ? 'Une baisse isolée ne change pas l’objectif.' : last.sets.every(s => s.reps >= hi) ? 'La hausse attend un RIR noté et dans la cible à la dernière série.' : 'L’objectif monte d’une répétition au total, sur la fin de l’exercice.'], options: [] };
+}
+// Le palier plus lourd juste avant rows[from] avait-il échoué ? (retour après une hausse ratée)
+function failedAt(rows, from, missed, same, top) {
+  let i = from - 1;
+  const kg = top(rows[i]);
+  while (i > 0 && same(rows[i - 1]) && top(rows[i - 1]) === kg) i--;
+  return i > 0 && same(rows[i - 1]) && top(rows[i - 1]) < kg && rows.slice(i, from).every(t => missed(t, rows[i - 1]));
+}
+const dayCount = (a, b) => Math.round((Date.parse(b) - Date.parse(a)) / 864e5);
+
+const aidName = v => (v ? `${String(Math.round(v * 100) / 100).replace('.', ',')} kg d’aide` : 'sans aide');
+// Machine assistée : mêmes conditions que progressionHint(), un cran d'aide en moins au lieu d'un cran de charge en plus. Jamais sous 0.
+// up : baisse de l'aide proposée. Protection : un cran d'aide en plus
+function aidHint(sets, { range, need, inc, light, past, n, efforts = [], guard = { state: 'ok' }, stopped }) {
+  const done = (sets || []).filter(s => s && s.kg >= 0 && s.reps > 0), out = (kg, target, text, more) => ({ kg, target, text, ...more });
+  if (!done.length) return out(null, null, 'Première fois : bas de fourchette, note les kilos d’aide affichés par la machine.');
+  const kg = Math.max(...done.map(s => s.kg)), more = guard.state === 'protect' && guard.cut, use = more ? kg + inc : Math.max(kg, stopped ?? 0);
+  const verb = more ? `Un cran d’aide en plus (${aidName(use)})` : `Même réglage (${aidName(use)})`, calm = guard.state === 'ok' && !guard.exit;
+  if (light) return out(use, null, `Semaine allégée · repère ${aidName(use)}. Ajuste l’aide au RIR cible.`);
+  if (done.some(s => s.stop) || stopped !== undefined) return out(use, null, `${verb}, mêmes reps.`);
+  const effort = efforts.at(-1), same = done.length >= need && done.every(s => s.kg === kg), top = same && done.every(s => s.reps >= range[1]), ok = top && calm && effort !== 'hold' && effort !== 'soft';
+  const noRir = ok && effort === 'missing';
+  if (ok && !noRir) return kg ? out(Math.max(0, +(kg - inc).toFixed(2)), Array(n).fill(range[0]), `Haut de fourchette atteint : ${aidName(Math.max(0, +(kg - inc).toFixed(2)))} (ou le cran suivant), repars à ${range[0]} reps.`, { up: true })
+    : out(0, Array(n).fill(range[1]), 'Haut de fourchette sans aide : tu peux passer à l’exercice au poids du corps.');
+  if (!past || !same || done.length !== n) return out(use, null, `${verb}, mêmes reps${noRir ? ' : RIR de la dernière série manquant' : ''}.`, { noRir });
+  const target = top ? Array(n).fill(range[1]) : repTarget(past.map(p => p.filter(s => s && s.kg >= 0 && s.reps > 0)), range[1], efforts);
+  return out(use, target, `${effort === 'hold' && calm ? 'Consolidation : o' : 'O'}bjectif ${target.join('-')}, ${aidName(use)}${calm ? '' : ', sans baisse de l’aide'}${noRir ? '. RIR de la dernière série manquant' : ''}.`, { noRir });
+}
+// Comme nextMove() pour une machine assistée : reprise après un arrêt, baisse d'aide ratée, fatigue. Ni pourcentage ni charge estimée :
+// le poids réellement soulevé n'est pas connu. rows, ctx et réponse : voir nextMove()
+function aidMove(rows, { range: [lo, hi], n, inc, rise, choice, today, seen = [], fatigue = 0 }) {
+  const last = rows.at(-1);
+  if (!last || !last.sets.length) return null;
+  const top = t => Math.max(...t.sets.map(s => s.kg)), same = t => t.sets.length === n && t.sets.every(s => s.kg === t.sets[0].kg), tot = t => t.sets.reduce((x, s) => x + s.reps, 0);
+  const kg = top(last), all = v => Array(n).fill(v), picked = choice?.a !== 'follow' && choice, sameRange = last.range[0] === lo && last.range[1] === hi;
+  const tier = same(last) && sameRange && { kg, aid: true, reps: tot(last), min: n * lo, max: n * hi };
+  const out = (code, to, target, why, options = []) => ({ code, kg: to, target, why, options, text: `${aidName(to)[0].toUpperCase() + aidName(to).slice(1)} : objectif ${target ? target.join('-') : 'les mêmes reps'}.`, ...(picked && { chosen: true }), ...(tier && { tier }) });
+  const keep = (code, label) => ({ a: 'keep', code, label }), refused = code => (picked?.a === 'keep' && picked.code === code) || rows.slice(-MOVE_LIM.refused).some(t => t.move?.a === 'keep' && t.move.code === code && top(t) === kg);
+  const { gap, away } = longGap(seen, today), since = `${gap} jours depuis ta dernière séance de cet exercice.`, stay = same(last) && sameRange ? last.sets.map(s => s.reps) : null;
+  if (away && gap >= MOVE_LIM.resume && !refused('resume')) return out('resume', +(kg + inc).toFixed(2), all(lo), [since, 'Un cran d’aide en plus et bas de fourchette pour cette reprise.'], [keep('resume', `Reprendre ${kg ? 'avec ' : ''}${aidName(kg)}`)]);
+  if (away && gap >= MOVE_LIM.pause) return out('pause', kg, stay, [since, 'Tu refais ta dernière séance avant de baisser l’aide.']);
+  let from = rows.length - 1;
+  while (same(last) && from > 0 && same(rows[from - 1]) && top(rows[from - 1]) === kg) from--;
+  const seg = rows.slice(from), before = same(last) && from > 0 && same(rows[from - 1]) ? rows[from - 1] : null;
+  if (before && top(before) > kg && seg.every(t => tot(t) < n * t.range[0])) {
+    const old = aidName(top(before));
+    if (picked?.a === 'back' || (seg.length >= MOVE_LIM.back && !refused('back'))) return out('back', top(before), before.sets.map(s => Math.min(hi, Math.max(lo, s.reps))), [`${seg.length} séance${seg.length > 1 ? 's' : ''} sous la fourchette, ${aidName(kg)}.`, 'Tu consolides avant de réessayer.'], [keep('back', `Réessayer ${kg ? 'avec ' : ''}${aidName(kg)}`)]);
+    return out('retry', kg, all(lo), ['Objectif pas encore atteint avec ce réglage. Une seule séance ne suffit pas pour juger.'], [{ a: 'back', code: 'retry', label: `Revenir à ${old}` }]);
+  }
+  if (rise) {
+    const to = Math.max(0, +(kg - inc).toFixed(2));
+    if (picked?.a === 'keep' && picked.code === 'load') return out('load', kg, all(hi), ['Tu as choisi d’attendre avant de baisser l’aide.']);
+    if (fatigue === 2 && picked?.a !== 'up') return out('tired', kg, all(hi), ['Tu es prêt à baisser l’aide, mais ton bilan montre 2 signaux de fatigue. La baisse attend le prochain bilan.'], [{ a: 'up', code: 'tired', label: `Passer à ${aidName(to)}` }]);
+    return out('load', to, all(lo), ['Haut de fourchette atteint, effort dans la cible.', 'Sur cette machine, moins de kilos veut dire plus difficile.'], [keep('load', `Rester à ${aidName(kg)}`)]);
+  }
+  return { code: 'base', why: ['Sur cette machine, les kilos sont une aide : tu progresses quand ils baissent.'], options: [], ...(tier && { tier }) };
+}
+
+// Charge de départ estimée à partir d'une série déjà connue { kg, reps, rir } : lo reps avec START_LIM.spare en réserve, arrondi en dessous.
+// Même formule que e1rm(). null : série absente ou trop longue pour une estimation. Jamais de test maximal
+const START_LIM = { spare: 5, reps: 20 };
+function startLoad({ kg, reps, rir }, lo, inc) {
+  if (!(kg > 0 && kg <= 1000) || !isInt(reps, 1, 100) || !isInt(rir, 0, 5) || reps + rir > START_LIM.reps) return null;
+  const to = Math.floor(+(e1rm(kg, reps + rir) / (1 + (lo + START_LIM.spare) / 30) / inc).toFixed(6)) * inc;
+  return to > 0 ? +to.toFixed(2) : null;
+}
+
+// Part des séries menées à RIR 0 dans la semaine du lundi key, parmi les séries au RIR noté. pct null : trop peu de RIR notés.
+// Séries « Arrêt » exclues ; skip(id) : durées et sauts, sans RIR
+const FAIL_LIM = { noted: 0.7, max: 20 };
+function failShare(logs, key, skip = () => false) {
+  const sets = Object.entries(logs).filter(([k]) => k.startsWith(key + '|')).flatMap(([, l]) => Object.entries(l.ex).filter(([id]) => !skip(id)).flatMap(([, s]) => doneSets(s).filter(x => !x.stop)));
+  const noted = sets.filter(s => isRir(s.rir)).length, fail = sets.filter(s => s.rir === 0).length;
+  return { n: sets.length, noted, fail, pct: noted && noted >= FAIL_LIM.noted * sets.length ? Math.round(100 * fail / noted) : null };
+}
+
 // Objectif d'un exercice en durée : règle des reps appliquée aux secondes, jamais de charge ni de hausse de charge
 function timeHint(done, { range, need, light, past, n, efforts, guard }) {
   if (!done.length) return { kg: 0, target: null, text: `Première fois : bas de fourchette (${range[0]} s), note ta durée.` };
@@ -1944,7 +2199,7 @@ function weekNutrition(foodLogs, monday, target) {
 function exRecords(rows) {
   const sets = [...rows].reverse().flatMap(r => r.sets.filter(s => !s.stop && s.reps > 0).map(s => ({ kg: s.kg || 0, reps: s.reps, row: r })));
   if (!sets.length) return null;
-  const kg = Math.max(...sets.map(s => s.kg)), top = sets.filter(s => s.kg === kg), reps = Math.max(...top.map(s => s.reps));
+  const kg = Math[isAid(rows[0].id) ? 'min' : 'max'](...sets.map(s => s.kg)), top = sets.filter(s => s.kg === kg), reps = Math.max(...top.map(s => s.reps));
   return { kg, first: top[0].row, reps, best: top.find(s => s.reps === reps).row };
 }
 
@@ -2025,19 +2280,20 @@ function cleanLinked(p) {
 // Fourchette modifiable : fixe, ni exercice lourd (bigR du mésocycle) ni fourchettes par semaine (ranges)
 const fixedRange = e => !e.big && !e.ranges;
 // Bornes de saisie de l'écran (pas des règles d'entraînement) : message, ou null si la valeur passe. 'r' = [min, max]
-const EDIT_LIM = { s: [1, 10, 'Séries : de 1 à 10.'], rest: [10, 600, 'Repos : de 10 à 600 secondes.'], reps: [1, 100, 'Reps : de 1 à 100.'], secs: [5, 600, 'Secondes : de 5 à 600.'], wr: [1, 30, 'Reps d\'échauffement : de 1 à 30.'], wp: [10, 95, 'Charge d\'échauffement : de 10 à 95 %.'], wt: [0, 600, 'Repos d\'échauffement : de 0 à 600 secondes.'] };
+const EDIT_LIM = { s: [1, 10, 'Séries : de 1 à 10.'], rest: [10, 600, 'Repos : de 10 à 600 secondes.'], reps: [1, 100, 'Reps : de 1 à 100.'], secs: [5, 600, 'Secondes : de 5 à 600.'], inc: [0.25, 20, 'Hausse de charge : de 0,25 à 20 kg, par quart de kilo.'], wr: [1, 30, 'Reps d\'échauffement : de 1 à 30.'], wp: [10, 95, 'Charge d\'échauffement : de 10 à 95 %.'], wt: [0, 600, 'Repos d\'échauffement : de 0 à 600 secondes.'] };
 function editCheck(k, v, sec) {
   if (k === 'r') return v[0] > v[1] ? `${sec ? 'Secondes' : 'Reps'} : le minimum doit être inférieur ou égal au maximum.` : null;
   const [lo, hi, msg] = EDIT_LIM[k === 'r0' || k === 'r1' ? (sec ? 'secs' : 'reps') : k];
-  return Number.isInteger(v) && v >= lo && v <= hi ? null : msg;
+  return Number.isInteger(k === 'inc' ? v * 4 : v) && v >= lo && v <= hi ? null : msg;
 }
 // Brouillon avec l'exercice i de la séance sid modifié. ch = { s, r, rest, warm } ; warm null = calcul automatique.
-// Exercice lié (linked) : séries et fourchette changent dans toutes ses séances, repos et échauffement dans celle-ci seulement. extra gardé
+// Exercice lié (linked) : séries, fourchette et hausse de charge (inc) changent dans toutes ses séances, repos et échauffement dans celle-ci seulement. extra gardé
 function editEx(p, sid, i, ch) {
   const q = JSON.parse(JSON.stringify(p)), e = q.sessions.find(s => s.id === sid).ex[i];
   const all = !e.separate && (q.linked || []).includes(e.id) ? q.sessions.flatMap(s => s.ex.filter(x => x.id === e.id && !x.separate)) : [e];
   for (const x of all) {
     if ('s' in ch) x.s = ch.s;
+    if ('inc' in ch) x.inc = ch.inc;
     if ('r' in ch && fixedRange(x)) x.r = [...ch.r];
   }
   if ('rest' in ch) e.rest = ch.rest;
@@ -2064,6 +2320,13 @@ function moveEx(p, sid, i, d) {
 
 // Alerte « mets-toi en place » à 10 s de la fin du repos, une fois (de nouveau après +30 s) ; jamais pour un repos de 10 s ou moins
 const restWarn = (left, total, warned) => !warned && total > 10 && left > 0 && left <= 10;
+// ±30 s. −30 s rattrape une série validée en retard : durée totale inchangée, la ligne avance comme si le repos était parti plus tôt ;
+// 30 s ou moins restantes : repos fini. +30 s allonge aussi la durée totale
+function shiftRest(r, sec) {
+  if (r.pausedMs) r.pausedMs = Math.max(0, r.pausedMs + sec * 1000); else r.end += sec * 1000;
+  if (sec > 0) { r.total += sec; r.warned = false; }
+  return r;
+}
 
 // Remplacements du jour : { id d'origine : id de la variante }, jamais un exercice par lui-même
 function cleanSwap(v) {
@@ -2169,7 +2432,7 @@ function warmRest(pct, heavy) { return pct <= 0.55 ? 45 : pct <= 0.75 ? 60 : hea
 const WARM_HEAVY = [['10', 0.4], ['6', 0.65], ['3', 0.85]], WARM_SECOND = [['10', 0.5], ['5', 0.75]], WARM_ISO = [['10-12', 0.5]];
 function warmupFor(list, idx, log) {
   const e = list[idx];
-  if (e.unit === 's' || e.jump) return [];
+  if (e.unit === 's' || e.jump || isAid(e.id)) return []; // un pourcentage de l'aide n'a pas de sens
   if (log?.warmPlan?.[e.id]) return log.warmPlan[e.id];
   // Liste perso (écran Modifier le programme) : remplace le calcul, [] = aucune série W
   if (Array.isArray(e.warm)) return e.warm.map(x => ({ reps: String(x.reps), pct: x.pct, rest: x.rest }));
@@ -2204,7 +2467,7 @@ function setStats(sets, unit) {
   return { volume: ok.reduce((t, s) => t + s.kg * s.reps, 0), best: ok.length ? Math.max(...ok.map(s => e1rm(s.kg, s.reps))) : 0 };
 }
 // Fin de séance : poids total soulevé (somme des volumes des exercices, séries prévues seulement)
-function sessionTonnage(exs, log, nOf) { return exs.reduce((t, e) => t + setStats((log.ex[e.id] || []).slice(0, nOf(e)), e.unit).volume, 0); }
+function sessionTonnage(exs, log, nOf) { return exs.reduce((t, e) => t + (isAid(e.id) ? 0 : 1) * setStats((log.ex[e.id] || []).slice(0, nOf(e)), e.unit).volume, 0); }
 // Comparaison ludique : objet le plus lourd dépassé (nombre entier), plus l'objet le plus proche du reste si celui-ci fait 10 % du total ou plus. Poids moyens, ordres de grandeur
 const FIN_OBJ = [[20000, '🚛', 'semi-remorque', 'semi-remorques'], [15000, '🚒', 'camion de pompiers', 'camions de pompiers'], [12000, '🚌', 'bus', 'bus'], [10000, '🚜', 'tracteur', 'tracteurs'], [8000, '🦖', 'T. rex', 'T. rex'], [7000, '🦣', 'mammouth', 'mammouths'], [6000, '🐘', 'éléphant', 'éléphants'], [5000, '🐋', 'orque', 'orques'], [2500, '🚐', 'fourgon', 'fourgons'], [1200, '🚗', 'voiture', 'voitures'], [900, '🦬', 'bison', 'bisons'], [250, '🎹', 'piano', 'pianos'], [200, '🏍️', 'moto', 'motos'], [70, '🧊', 'frigo', 'frigos']];
 function weightCompare(kg) {
@@ -2323,7 +2586,7 @@ function lastCalibration(logs, id) {
 // Garde la série, sans son RIR ou son arrêt s'ils ne sont pas valides
 function cleanSet(s) {
   if (!isObj(s)) return {};
-  const { rir, stop, calibration:c, rirUnknown, rirPlus, why, ...rest } = s;
+  const { rir, stop, calibration:c, rirUnknown, rirPlus, why, tech, ...others } = s, rest = tech === false && stop !== true ? { ...others, tech } : others;
   if (stop === true) return { ...rest, stop, ...(typeof why === 'string' && Object.hasOwn(STOP_WHY, why) && { why }) };
   if (!isRir(rir)) return rirUnknown===true ? {...rest,rirUnknown} : rest;
   if (rir===4 && rirPlus===true) return {...rest,rir,rirPlus};
@@ -2865,7 +3128,7 @@ function migrate(d, defaultProgram, today, lib) {
       while (logs[key + '|' + sid]) key = addDays(key, -7);
     }
     const { knees: savedKnees, ...kept } = log, knees = cleanKnees(savedKnees);
-    logs[key + '|' + sid] = { ...kept, ex, ...(knees && { knees }), ...('plateau' in log && {plateau:cleanPlateau(log.plateau)}), ...('volume' in log && {volume:cleanVolume(log.volume)}), ...('decisions' in log && { decisions: cleanDecisions(log.decisions) }), ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('warmPlan' in log && { warmPlan: cleanWarmPlan(log.warmPlan) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
+    logs[key + '|' + sid] = { ...kept, ex, ...(knees && { knees }), ...('plateau' in log && {plateau:cleanPlateau(log.plateau)}), ...('volume' in log && {volume:cleanVolume(log.volume)}), ...('move' in log && {move:cleanMove(log.move)}), ...('decisions' in log && { decisions: cleanDecisions(log.decisions) }), ...('warm' in log && { warm: cleanWarm(log.warm) }), ...('warmPlan' in log && { warmPlan: cleanWarmPlan(log.warmPlan) }), ...('checkin' in log && { checkin: cleanCheckin(log.checkin) }), ...('swap' in log && { swap: cleanSwap(log.swap) }) };
   }
   const fatigue = {};
   for (const [k, f] of Object.entries(isObj(d.fatigue) ? d.fatigue : {})) {
@@ -2906,4 +3169,4 @@ function migrate(d, defaultProgram, today, lib) {
   return { v: 2, ...(isDate(d.saved) && d.saved <= today && { saved: d.saved }), ...(rehab && { rehab }), ...(earlyEdit && {earlyEdit}), ...(isDate(d.earlyStart) && d.earlyStart<=today && {earlyStart:d.earlyStart}), logs, daily, fatigue, mesures, shifts, profile, program, oldEx, prev, next, ...(pendingEdit && {pendingEdit}), ...(profile && validManualDraft(d.manualDraft) && {manualDraft:d.manualDraft}), notes: cleanNotes(d.notes), foods: cleanFoods(d.foods), foodLogs: fillExtras(cleanFoodLogs(d.foodLogs), cleanFoods(d.foods)), macroGoal: cleanGoal(d.macroGoal), ...(cleanBodyGoal(d.bodyGoal) && { bodyGoal: cleanBodyGoal(d.bodyGoal) }), mealSplit: cleanMealSplit(d.mealSplit) };
 }
 
-if (typeof module !== 'undefined') module.exports = { cleanBodyGoal, goalAt, goalGap, weekNutrition, exRecords, lateSets, lateSessions, nextUp, autoSignals, weekChange, nextSession, bodyRows, weekMeans, bodyWeight, putMeasure, checkMeasure, scaleFrame, backupDue, KNEE_SID, cleanPlan, cleanRehab, cleanKnees, cleanIso, isoPending, isoState, adjFor, kneeSids, withKneeSession, dayGaps, bestDow, kneeSoon, planVolume, quadsDone, kneeSeen, kneeRole, kneeDay, kneeStart, kneeExs, planHint, planState, levelCheck, planRises, planMove, planResume, kneeBreak, jumpBreak, rehabFor, quadsOf, quadParts, strictest, kneePending, kneeZones, kneeVerdict, capHint, rehabEx, isHold, hasAdj, kneePast, adjOk, kneeSwap, kneeRows, kneeGap, cutOffer, volumeOffer, addedSetTarget, cleanVolume, practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, pendingBlock, topSet, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, calendarInitials, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, planEx, planChoices, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, tempoSteps, guideAt, isRir, navyBodyFat, getProgram: () => P };
+if (typeof module !== 'undefined') module.exports = { aidHint, aidMove, isAid, orderStep, movedIn, startLoad, failShare, nextMove, cleanMove, MOVE_LIM, shiftRest, cleanBodyGoal, goalAt, goalGap, weekNutrition, exRecords, lateSets, lateSessions, nextUp, autoSignals, weekChange, nextSession, bodyRows, weekMeans, bodyWeight, putMeasure, checkMeasure, scaleFrame, backupDue, KNEE_SID, cleanPlan, cleanRehab, cleanKnees, cleanIso, isoPending, isoState, adjFor, kneeSids, withKneeSession, dayGaps, bestDow, kneeSoon, planVolume, quadsDone, kneeSeen, kneeRole, kneeDay, kneeStart, kneeExs, planHint, planState, levelCheck, planRises, planMove, planResume, kneeBreak, jumpBreak, rehabFor, quadsOf, quadParts, strictest, kneePending, kneeZones, kneeVerdict, capHint, rehabEx, isHold, hasAdj, kneePast, adjOk, kneeSwap, kneeRows, kneeGap, cutOffer, volumeOffer, addedSetTarget, cleanVolume, practicePhase, lastCalibration, correctedSets, changeAdvance, trainingMonday, canAdvanceWeek, canUndoAdvance, cycleGroups, cyclePlan, blockStarted, blockOptions, earlyRestart, pendingBlock, topSet, cancelManualPlan, manualProgram, manualSummary, validManualDraft, programCalendar, calendarDate, calendarDays, adjacentMonth, calendarColor, calendarInitials, comparablePerformance, performanceRows, sessionStartDay, setSessionDone, sessionDateIssues, withSessionDate, plateauOptions, cleanPlateau, blockRecommendations, cycleReport, cycleBlocks, draftVolume, personalExercise, canResume, editorSession, editorWeek, removePart, installEdit, lastReference, editorStatus, referenceAllowed, exerciseTrend, trendRow, firstSetAdvice, MUSCLES, TAGS, exTags, cleanZones, MESURES, checkWeight, NAME_HASHES, normName, nameOk, setProgram, validateProgram, programTooLong, cleanNotes, BASE_FOODS, MEALS, MEAL_SPLIT, EXTRA, EXTRA_LABELS, nutriRefs, fillExtras, rescale, renameFood, portionGrams, setServing, shareCode, readShare, cleanMealSplit, mealBudgets, TRAIN_TIMES, MACRO_SPLITS, cleanFood, cleanFoods, cleanFoodLogs, cleanQuick, recentFoods, pastMeals, cleanGoal, scaleMacros, entryFood, cleanRecipe, recipeFood, correctFood, dayNutrition, parseOffProduct, parseOffSearch, searchFoods, brandsOf, byBrand, isImg, offImgUrl, NUTRI_GOALS, ACTIVITY, calcBaseNutrition, isTrainingDay, dailyTargets, migrate, exMuscles, oldExFrom, zoneMuscle, periodWeeks, plannedWeekly, addDays, mondayOf, weekIndex, weekOf, cycleState, mesoOf, nextDeload, isLight, rirFor, rangeFor, setsFor, incFor, fatigueAdvice, countSignals, progressionHint, doneSets, oddSets, pastTimes, effortOf, guard, finishNote, applyGuard, protectKg, e1rm, setStats, sessionTonnage, weightCompare, generateProgram, pagesOf, ssOrder, ssNoRest, ssRest, pairInfo, setPair, linkable, linkTwins, cleanLinked, fixedRange, editCheck, editEx, moveEx, restWarn, timeHint, variantsFor, swapEx, planEx, planChoices, sessionEx, setSwap, cleanSwap, morphoTags, morphoSessions, warmRest, warmupFor, warmKg, tempoSteps, guideAt, isRir, navyBodyFat, getProgram: () => P };
